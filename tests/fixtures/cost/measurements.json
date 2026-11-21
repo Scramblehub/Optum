@@ -1,0 +1,60 @@
+{
+ "measured_at": "2026-11-21T20:39:46Z",
+ "basis": "measured on the test company (docker stats every second; database sizes; a compressed backup)",
+ "window_seconds": 15.2,
+ "orders": 8,
+ "containers": {
+  "generated-orders": {
+   "cpu_avg_vcpu": 0.0168,
+   "cpu_peak_vcpu": 0.0308,
+   "cpu_seconds": 0.26,
+   "mem_avg_mb": 29.2,
+   "mem_peak_mb": 30.4,
+   "samples": 5
+  },
+  "generated-webhook": {
+   "cpu_avg_vcpu": 0.0129,
+   "cpu_peak_vcpu": 0.0291,
+   "cpu_seconds": 0.2,
+   "mem_avg_mb": 28.3,
+   "mem_peak_mb": 29.4,
+   "samples": 5
+  },
+  "owned": {
+   "cpu_avg_vcpu": 0.0012,
+   "cpu_peak_vcpu": 0.0034,
+   "cpu_seconds": 0.02,
+   "mem_avg_mb": 28.9,
+   "mem_peak_mb": 29.6,
+   "samples": 5
+  },
+  "owned-db": {
+   "cpu_avg_vcpu": 0.0369,
+   "cpu_peak_vcpu": 0.0702,
+   "cpu_seconds": 0.56,
+   "mem_avg_mb": 53.3,
+   "mem_peak_mb": 55.0,
+   "samples": 5
+  }
+ },
+ "databases": {
+  "gen_orders": {
+   "service": "generated-orders",
+   "bytes": 8100887,
+   "cases_handled": 26,
+   "backup_bytes": 12116
+  },
+  "gen_webhook": {
+   "service": "generated-webhook",
+   "bytes": 8117271,
+   "cases_handled": 26,
+   "backup_bytes": 12368
+  },
+  "owned": {
+   "service": "owned",
+   "bytes": 8068119,
+   "cases_handled": 25,
+   "backup_bytes": 14424
+  }
+ }
+}

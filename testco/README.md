@@ -465,3 +465,27 @@ against every recorded order.
 Equivalent means the candidate made the old component's writes from the same starting state and
 event; it says nothing about orders not covered, or inputs never recorded (seasonal flows:
 docs/plans/dormant-scope.md).
+
+## What it costs (`optum cost`)
+
+Stage 1's business case, from what the generated replacements were measured using and the inputs no
+measurement gives:
+
+```sh
+python3 testco/measure_costs.py --orders 8          # CPU and memory per service during a business day,
+                                                     # database sizes, a compressed backup's size
+optum cost --measurements testco/costs/measurements.json --inputs testco/costs/inputs.json
+```
+
+`inputs.json` holds host prices (an *estimate*), the test company's bills (*illustrative*: made up),
+and what only the company can set (*assumption*: staff hours and rate, the cost of downtime, its
+volume). Every line of the case shows its basis, and the case says how firm it is.
+
+On the first measurement (8 orders): the generated services use about 0.03 vCPU and 60 MB between
+them, so running them costs the smallest host's floor (2.00 a month as this stage's share); storage
+and backups are pennies. The case turns on people: half an hour a month of upkeep and a quarter of
+securing outweigh a 25-a-month subscription on their own (**keep**), until the old way's staff time
+is counted (an hour a month running the nightly script by hand, which the model found is started by
+a person): then owning costs 44% less, break-even after 5.6 months (**replace**), and it flips back
+if upkeep passes 0.9 hours a month. Both answers rest on assumptions a real company would set; the
+report says so.
