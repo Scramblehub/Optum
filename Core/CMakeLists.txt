@@ -11,6 +11,7 @@ add_library(optum_core
   src/verify.cpp
   src/infer.cpp
   src/model.cpp
+  src/audit.cpp
   src/diagnose.cpp
   src/clones.cpp
   src/entities.cpp

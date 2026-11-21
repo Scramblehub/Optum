@@ -9,7 +9,14 @@ service (docs/plans/phase3.md, "Each stage, in five steps"). Rough: it exists be
     python3 testco/stages/stage1.py retire      # old glue archived and stopped
     python3 testco/stages/stage1.py check       # the checks every step must pass
     python3 testco/stages/stage1.py measure     # payment to posted invoice: the old glue against the owned service
+    python3 testco/stages/stage1.py approve switch --by "Ana" --by "Ben"   # people approve a step (two: regulated)
+    python3 testco/stages/stage1.py audit       # the harness's audit log: chain intact? and its head
     python3 testco/stages/stage1.py status
+
+Approvals (docs/plans/access-and-permissions.md): switch and retire run only under an unused,
+unexpired approval by two different people (stage 1 touches regulated records); the checks run
+first, so a failing check doesn't use one up. Fallback never waits for approval. Every step goes
+into a hash-chained audit log (testco/data/stage1/harness-audit.jsonl, `optum audit`).
 
 Checks (exit 1 on any failure):
   orders      every live order completed, with exactly one posted invoice of its total
@@ -34,6 +41,8 @@ sys.path.insert(0, TESTCO)
 OLD_HOOK = "http://hooks.testco.internal:3000/stripe-events"
 OWNED_HOOK = "http://owned.testco.internal:7000/stripe-events"
 OLD_FLOW = "orders-to-accounting"
+AUDIT = os.path.join(DATA, "stage1", "harness-audit.jsonl")
+APPROVERS = 2  # stage 1 changes who writes regulated records (tax invoices): two people approve
 
 
 def compose(*args):
@@ -56,6 +65,30 @@ def n8n_flow(active):
         sys.exit(f"n8n: {out.stderr[-300:]}")
     compose("restart", "automation")
     compose("up", "-d", "--wait", "automation")
+
+
+def optum_audit(*args):
+    return subprocess.run([optum_binary(), "audit", *args], capture_output=True, text=True)
+
+
+def audit(action, **detail):
+    import getpass
+    out = optum_audit("append", AUDIT, "--actor", f"stage-harness ({getpass.getuser()})", "--action", action,
+                      "--subject", "stage1", "--detail", json.dumps(detail))
+    if out.returncode:
+        sys.exit(f"audit log: {out.stderr.strip()}")
+
+
+def require_approval(step):
+    """Use an approval for this step, or stop. Called after the checks, before any change."""
+    import getpass
+    out = optum_audit("use-approval", AUDIT, "--stage", "stage1", "--step", step, "--approvers", str(APPROVERS),
+                      "--actor", f"stage-harness ({getpass.getuser()})")
+    if out.returncode:
+        audit("refused", step=step, reason=(out.stderr or out.stdout).strip())
+        sys.exit(f"not running {step}: {(out.stderr or out.stdout).strip()}\n"
+                 f"  approve it: python3 testco/stages/stage1.py approve {step} --by NAME --by NAME")
+    print((out.stdout or "").strip())
 
 
 def record(step, **info):
@@ -125,10 +158,12 @@ def check_contract():
                                                  + reads)
 
 
-def check():
+def check(results_out=None):
     results = {"orders": check_orders(), "regulated": check_regulated(), "contract": check_contract()}
     for name, (ok, detail) in results.items():
         print(f"{'ok  ' if ok else 'FAIL'}  {name:9} {detail}")
+    if results_out is not None:
+        results_out.update({name: ("ok" if ok else "FAIL") + ": " + detail for name, (ok, detail) in results.items()})
     return all(ok for ok, _ in results.values())
 
 
@@ -205,6 +240,26 @@ def measure():
 # -------------------------------------------------------------------------------------- steps
 
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "approve":
+        import argparse
+        ap = argparse.ArgumentParser(prog="stage1.py approve")
+        ap.add_argument("step", choices=["switch", "retire"])
+        ap.add_argument("--by", action="append", required=True, help="an approver (two different people)")
+        ap.add_argument("--valid-hours", type=float, default=24)
+        a = ap.parse_args(sys.argv[2:])
+        seen = {}
+        print("The checks, as the approvers see them now:")
+        check(seen)
+        args = ["approve", AUDIT, "--stage", "stage1", "--step", a.step, "--checks", json.dumps(seen),
+                "--valid-hours", str(a.valid_hours)]
+        for b in a.by:
+            args += ["--by", b]
+        out = optum_audit(*args)
+        if out.returncode:
+            sys.exit(out.stderr.strip())
+        print(f"approved: {a.step}, by {', '.join(sorted(set(a.by)))}, for {a.valid_hours:g} h"
+              + ("" if len(set(a.by)) >= APPROVERS else f" (not enough: {a.step} needs {APPROVERS} different people)"))
+        return
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     step = sys.argv[1]
@@ -214,6 +269,7 @@ def main():
         set_endpoints(OLD_HOOK, OWNED_HOOK)  # Stripe sends to both; the old glue still counts
         n8n_flow(True)
         record("shadow")
+        audit("shadow")
         print("shadow: the owned service gets every payment event and only writes drafts; the old glue counts")
     elif step == "reconcile":
         agree, differ = reconcile()
@@ -225,16 +281,19 @@ def main():
             sys.exit(f"not switching: needs 5+ agreeing orders and none differing (have {agree}, {len(differ)} differing)")
         if not check():
             sys.exit("not switching: a check fails before the switch")
+        require_approval("switch")
         set_endpoints(OWNED_HOOK)
         set_mode("live")
         n8n_flow(False)  # the nightly script stays unscheduled: it's run by hand, and no longer is
         record("switch", agreed=agree)
+        audit("switch", agreed=agree)
         print("switch: the owned service is live; the n8n flow is off, Stripe sends to the owned service only")
     elif step == "fallback":
         set_endpoints(OLD_HOOK, OWNED_HOOK)  # the owned service keeps shadowing: a new switch needs fresh agreement
         set_mode("shadow")
         n8n_flow(True)
         record("fallback")
+        audit("fallback", note="no approval needed: getting back to safety never waits")
         print("fallback: the old glue counts again (webhook and n8n flow on); the owned service is back to shadowing")
     elif step == "retire":
         state = json.load(open(os.path.join(STATE, "state.json")))
@@ -242,17 +301,23 @@ def main():
             sys.exit("not retiring: the stage must be switched (and its checks green) first")
         if not check():
             sys.exit("not retiring: a check fails")
+        require_approval("retire")
         archive = os.path.join(STATE, "archive")
         os.makedirs(archive, exist_ok=True)
         out = compose("exec", "-T", "automation", "n8n", "export:workflow", "--all")
         open(os.path.join(archive, "n8n-workflows.json"), "w").write(out.stdout[out.stdout.find("["):])
         compose("stop", "automation", "hooks")
         record("retire", archived="archive/n8n-workflows.json")
+        audit("retire", archived="archive/n8n-workflows.json")
         print("retire: the n8n flows are archived and the automation tool and old webhook stopped")
     elif step == "check":
         sys.exit(0 if check() else 1)
     elif step == "measure":
         measure()
+    elif step == "audit":
+        out = optum_audit("verify", AUDIT)
+        print((out.stdout or out.stderr).strip())
+        sys.exit(out.returncode)
     elif step == "status":
         print(json.dumps(json.load(open(os.path.join(STATE, "state.json"))), indent=1))
     else:

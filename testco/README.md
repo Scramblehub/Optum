@@ -139,6 +139,14 @@ python3 testco/stages/stage1.py check       # orders, regulated, contract (below
 python3 testco/stages/stage1.py measure     # payment to posted invoice, old glue against owned service
 ```
 
+**Approvals.** `switch` and `retire` need an approval by two different people (stage 1 changes
+who writes the tax invoices), given with `python3 testco/stages/stage1.py approve switch --by Ana
+--by Ben`: the checks run, and what the approvers saw is kept in the approval. An approval is for
+one step, lasts 24 hours and is used once; the checks run before it's used, so a failing check
+doesn't waste it. `fallback` never waits for one. Every step, approval and refusal goes into a
+hash-chained audit log (`testco/data/stage1/harness-audit.jsonl`; `stage1.py audit` checks it, and
+`optum audit head` gives the hash to keep somewhere else).
+
 Between steps, run a business day (`docker compose -f testco/compose.yaml exec -T driver python
 /driver/business_day.py --orders 8 --seed N`). The driver sends each payment event to every URL in
 `data/stripe_endpoints`, which the steps rewrite: that's how the "Stripe" side is switched.
