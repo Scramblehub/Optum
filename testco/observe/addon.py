@@ -2,6 +2,9 @@
 
 The proxy runs in reverse mode, one port per tool (compose.yaml); the tool is the upstream's host
 name (payments, accounting, automation...). Lines go to $RECORDINGS_DIR/<tool>.jsonl.
+
+Personal data is pseudonymised with the key in $PSEUDONYM_KEY_FILE (held by the company, never
+next to the recordings); without one, personal values are withheld.
 """
 import datetime
 import json
@@ -10,9 +13,10 @@ import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from record import make_record  # noqa: E402
+from record import Pseudonymiser, load_key, make_record  # noqa: E402
 
 DIR = os.environ.get("RECORDINGS_DIR", "/recordings")
+PSEUDO = Pseudonymiser(load_key(os.environ.get("PSEUDONYM_KEY_FILE", "/keys/pseudonym.key")))
 
 
 class Recorder:
@@ -54,7 +58,8 @@ class Recorder:
             tool, started.replace("+00:00", "Z"), (end - start) * 1000.0, req.method, req.path.split("?")[0],
             dict(req.query.items(multi=False)) if req.query else {}, dict(req.headers.items(multi=False)),
             req.get_content(strict=False), req.headers.get("content-type"), resp.status_code,
-            dict(resp.headers.items(multi=False)), resp.get_content(strict=False), resp.headers.get("content-type"))
+            dict(resp.headers.items(multi=False)), resp.get_content(strict=False), resp.headers.get("content-type"),
+            PSEUDO)
         rec["client"] = self.client(flow)
         harness = req.headers.get("x-optum-harness")
         if harness:  # our own loading and checking tools, not the company's traffic

@@ -110,7 +110,7 @@ Each of these sharpens existing work rather than starting a new track.
 
 | # | Piece | Builds on | Test |
 |---|---|---|---|
-| 1 | **Pseudonymisation at capture:** a keyed hash for personal data, with a field policy | the recorder's redaction | in the test company, workflows, same-entity links and the model come out the same on pseudonymised recordings as on clear ones; no email or name appears in any recording |
+| 1 | **Pseudonymisation at capture** (done: `testco/observe/record.py`): a keyed hash for personal data, with a field policy | the recorder's redaction | in the test company, workflows, same-entity links and the model come out the same on pseudonymised recordings as on clear ones; no email or name appears in any recording |
 | 2 | **`optum access-plan`:** the exact access request per phase (identity, system, read or write, duration), generated from the deployment file and the stage plan | `deployment.json`, the model's operations | for stage 1 it lists only the switch points stage 1 changes; reviewed by hand against the stage |
 | 3 | **Approvals in the stage harness** | `stage1.py`'s gates | a switch without an approval record is refused; fallback works without one |
 | 4 | **A hash-chained audit log** for Optum's own actions | the owned service's audit log | removing or editing a line is detected |

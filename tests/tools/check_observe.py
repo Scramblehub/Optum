@@ -21,13 +21,13 @@ assert is_secret_key("number", card_context=True) and is_secret_key("card[number
 v, _ = body_value(json.dumps({"email": "a@b.c", "password": "p", "invoice": {"number": "INV-7"},
                               "card": {"number": "4242424242424242", "exp_month": 12, "cvc": "123"},
                               "items": [{"api_key": "k", "sku": "S1"}]}).encode(), "application/json")
-assert v == {"email": "a@b.c", "password": REDACTED, "invoice": {"number": "INV-7"},
+assert v == {"email": "[personal]", "password": REDACTED, "invoice": {"number": "INV-7"},
              "card": {"number": REDACTED, "exp_month": 12, "cvc": REDACTED},
              "items": [{"api_key": REDACTED, "sku": "S1"}]}, v
 
 # Form bodies (Stripe's style).
 v, _ = body_value(b"email=a%40b.c&card[number]=4242&amount=500", "application/x-www-form-urlencoded")
-assert v == {"email": "a@b.c", "card[number]": REDACTED, "amount": "500"}, v
+assert v == {"email": "[personal]", "card[number]": REDACTED, "amount": "500"}, v
 
 # Odoo's JSON-RPC: the password is an argument, not a key.
 rpc = {"jsonrpc": "2.0", "method": "call", "params": {"service": "object", "method": "execute_kw",
@@ -63,3 +63,37 @@ recs = har_to_records(har, lambda host: "accounting" if host == "127.0.0.1" else
 assert len(recs) == 1 and recs[0]["tool"] == "accounting" and recs[0]["query"] == {"debug": "1"}
 assert recs[0]["request"]["headers"]["cookie"] == REDACTED and recs[0]["request"]["body"]["params"]["args"][2] == REDACTED
 print("observe: secrets redacted, the rest readable; HAR import in the same format")
+
+# Personal data: keyed tokens, stable, email-shaped; fail closed without a key.
+from record import WITHHELD, Pseudonymiser, is_personal_key  # noqa: E402
+P = Pseudonymiser(b"k" * 32)
+for k in ["email", "receipt_email", "billing_email", "phone", "first_name", "lastName", "address_1", "postcode",
+          "postal_code", "street"]:
+    assert is_personal_key(k), k
+for k in ["status", "total", "sku", "address_type", "company", "ref", "currency", "name"]:
+    assert not is_personal_key(k), k
+t1, t2 = P.token("Jane@Example.com", email=True), P.token(" jane@example.com", email=True)
+assert t1 == t2 and t1.startswith("pii_") and t1.endswith("@pseudonym.invalid"), (t1, t2)
+assert Pseudonymiser(b"j" * 32).token("jane@example.com", email=True) != t1  # another key, other tokens
+order = {"billing": {"first_name": "Jane", "last_name": "Doe", "email": "jane@example.com", "phone": "07700 900123",
+                     "address_1": "12 High St", "city": "Leeds", "postcode": "LS1 1AA", "country": "GB"},
+         "line_items": [{"name": "Mug", "quantity": 2}], "status": "pending", "total": "18.00",
+         "customer_note": "please email jane@example.com first"}
+out = P.apply(order)
+b = out["billing"]
+assert b["email"] == t1 and b["first_name"].startswith("pii_") and b["address_1"].startswith("pii_"), b
+assert b["city"] == "Leeds" and b["country"] == "GB", b  # city and country kept: coarse, and useful
+assert out["line_items"][0]["name"] == "Mug" and out["status"] == "pending", out  # a product's name stays
+assert out["customer_note"] == f"please email {t1} first", out["customer_note"]
+partner = P.apply({"name": "Jane Doe", "email": "jane@example.com"})  # a name beside an email: a person
+assert partner["name"].startswith("pii_") and partner["email"] == t1, partner
+assert "jane" not in json.dumps(out).lower() and "high st" not in json.dumps(out).lower()
+assert Pseudonymiser(None).apply(order)["billing"]["email"] == WITHHELD  # no key: withheld, not recorded
+v, _ = body_value(b"receipt_email=jane%40example.com&amount=500", "application/x-www-form-urlencoded", pseudo=P)
+assert v == {"receipt_email": t1, "amount": "500"}, v
+r = make_record("shop", "2026-11-21T10:00:00Z", 1, "GET", "/customers", {"email": "jane@example.com"}, {}, None,
+                None, 200, {}, json.dumps([{"id": 7, "email": "Jane@example.com"}]).encode(), "application/json", P)
+assert r["query"]["email"] == t1 and r["response"]["body"][0]["email"] == t1 and r["response"]["body"][0]["id"] == 7, r
+assert r["personal"] == f"pseudonymised:{P.key_id}" and make_record(
+    "shop", "t", 1, "GET", "/", {}, {}, None, None, 200, {}, None, None)["personal"] == "withheld"
+print("observe: personal data pseudonymised (stable, keyed, email-shaped), withheld without a key")
