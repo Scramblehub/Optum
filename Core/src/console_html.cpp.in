@@ -1,0 +1,7 @@
+// Generated from Core/console/console.html by CMake: the console page, compiled into optum.
+#include <string_view>
+
+namespace optum {
+extern const std::string_view kConsoleHtml;
+const std::string_view kConsoleHtml = R"OPTUMHTML(@OPTUM_CONSOLE_HTML@)OPTUMHTML";
+}  // namespace optum

@@ -88,7 +88,7 @@ Functionality first, so the suite and console have something solid to show:
 
 | # | Piece | Depends on | Size |
 |---|---|---|---|
-| 1 | Console skeleton: system map and findings, over today's graph and diagnose JSON | nothing new | 1–2 weeks |
+| 1 | Console skeleton (first version done: `optum console`, one self-contained page over `optum model`: overview, what could go, capabilities, the workflow as a process map, the stage and audit log; the system map view is next) | nothing new | 1–2 weeks |
 | 2 | Builder's suite: what's used today, task maps | recordings (done) | 1 week |
 | 3 | `feat/infer-spec` (Phase 3) | recordings | 2 weeks |
 | 4 | Builder's suite: contract, rules, roles, mock back end | infer-spec, platform | 2 weeks |

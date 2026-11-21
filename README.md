@@ -47,6 +47,7 @@ Commands:
 | `optum verify <graph.json> <trace.json>` | How many calls observed at runtime the graph has ([docs/verify.md](docs/verify.md)) |
 | `optum infer <recordings> [--n8n flows] -o out/` | Each tool's behaviour learned from recorded traffic: operations, callers, fields, status changes; automation flows that never ran ([testco/README.md](testco/README.md)) |
 | `optum model <dir> --deployment d.json [--recordings r/] [--n8n flows/]` | What each component does to which data, and whether it could go: a class (removable, essential, unknown...) with its reasons, evidence and confidence; `--check model.json` lists conclusions whose inputs changed ([docs/plans/capabilities.md](docs/plans/capabilities.md)) |
+| `optum console model.json [--stage state.json] [--audit log.jsonl] -o console.html` | One self-contained HTML page over a saved model: what could go and why, capabilities, the workflow as a process map, the stage and its audit log; no server, nothing sent anywhere ([docs/plans/builders-suite.md](docs/plans/builders-suite.md)) |
 
 Both `graph` and `export` take view options (`--level module`, `--focus <node>`, `--edges calls,reads`,
 `--no-inferred`); see [docs/diagrams.md](docs/diagrams.md).

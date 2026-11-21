@@ -208,3 +208,15 @@ first run's recordings: 60 orders. The old glue's path (webhook marks the order 
 n8n flow invoices it, posts it, completes the order) and the owned service's are both there, as
 are the rehearsed fallback and the replayed bug orders. The n8n flow's polling shows up as the
 slowest transition.
+
+**The console.** One page over all of the above:
+
+```sh
+optum model testco/company ... -f json -o model.json
+optum console model.json --stage testco/data/stage1/state.json --audit testco/data/stage1/harness-audit.jsonl -o console.html
+```
+
+Open `console.html` in a browser: an overview (what could go, capabilities, the workflow, the audit
+chain), each component's class with its evidence and the files it rests on, the capabilities, the
+orders' process map (hover a line for its median time; a table view for every number), and the
+stage's steps with its audit log. The data is in the page: no server, nothing fetched or sent.
