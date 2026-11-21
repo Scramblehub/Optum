@@ -62,6 +62,21 @@ with tempfile.TemporaryDirectory() as d:
           f"links: own ids, the invoice by its ref, posting by the invoice's id; got {w['linked_by']}")
     check(all(t["median_seconds"] >= 0 for t in w["transitions"]), "timings on every transition")
 
+    # Capabilities, matched by what is done to which data (never by names): several implementations
+    # of one, partial coverage, and code that matches none left unclassified.
+    caps = {c["name"]: {i["component"]: i for i in c["implementations"]} for c in m["capabilities"]}
+    check(set(caps.get("billing", {})) == {"n8n:orders-to-accounting", "py:nightly_sync"},
+          f"billing: the flow and the script (each creates and posts the regulated invoice); got {sorted(caps.get('billing', {}))}")
+    life = caps.get("orders lifecycle", {})
+    check(life.get("js:payments_webhook.js", {}).get("covers") == ["sets status processing"] and
+          life.get("n8n:orders-to-accounting", {}).get("covers") == ["sets status completed"],
+          f"the orders lifecycle, split between the webhook (processing) and the glue (completed); got {life}")
+    check(set(caps.get("reporting", {})) == {"py:vip_report"}, "reporting: the VIP report")
+    check(set(caps.get("shop → accounting synchronisation", {})) == {"n8n:orders-to-accounting", "py:nightly_sync"},
+          "synchronisation shop -> accounting: the flow and the script")
+    check(comps["py:common"]["capabilities"] == [] and comps["n8n:abandoned-cart-reminder"]["capabilities"] == [],
+          "shared code and the never-run flow match no capability")
+
     # Pseudonymised recordings (personal data as keyed tokens, as the recorder writes them at a real
     # company) give the same answers: classes, operations, the workflow and its links.
     sys.path.insert(0, os.path.join(ROOT, "testco", "observe"))

@@ -208,3 +208,10 @@ first run's recordings: 60 orders. The old glue's path (webhook marks the order 
 n8n flow invoices it, posts it, completes the order) and the owned service's are both there, as
 are the rehearsed fallback and the replayed bug orders. The n8n flow's polling shows up as the
 slowest transition.
+
+**Capabilities.** On top of the workflows, the model names what the business gets done, matched by
+structural signatures (what is done to which data, tied to the order), never by names: *billing*
+(an invoice of a regulated kind created and posted per order) is implemented twice, by the n8n flow
+and the nightly script; the *orders lifecycle* is split between the webhook (processing) and the
+glue (completed); *shop → accounting synchronisation*; *reporting* (the VIP report). Shared code
+and the never-run cart flow match none and stay unclassified.

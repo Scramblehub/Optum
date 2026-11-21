@@ -221,6 +221,7 @@ void flatten(const json& v, const std::string& prefix, std::vector<std::pair<std
 
 struct Event {
   double at;
+  std::string actor, action;
   std::string step, record, refs_field, refs_text;  // record: "system|resource|id"
   std::string resource_key;                          // "system|resource" of its own record
   bool lifecycle = false;                            // it sets a status on its record
@@ -283,7 +284,9 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       const auto ait = actor_of.find(client + "|" + tool + "|" + method + " " + path);
       Event e;
       e.at = epoch_seconds(r.value("started", ""));
-      e.step = (ait == actor_of.end() ? client : ait->second) + ": " + action;
+      e.actor = ait == actor_of.end() ? client : ait->second;
+      e.action = action;
+      e.step = e.actor + ": " + action;
       e.resource_key = tool + "|" + resource;
       e.record = own.empty() ? "" : e.resource_key + "|" + own;
       e.lifecycle = action.starts_with("set status");
@@ -320,6 +323,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
   std::map<std::string, std::string> linked;  // record -> case id
   std::map<std::string, std::vector<std::pair<double, std::string>>> steps;  // case id -> (time, step)
   std::map<std::string, long long> basis;
+  std::map<std::string, std::map<std::string, std::set<std::string>>> by_actor;  // actor -> action -> cases
   long long unlinked = 0;
   for (const std::size_t i : order) {
     const Event& e = events[i];
@@ -365,6 +369,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
     if (!e.record.empty() && !linked.count(e.record)) linked[e.record] = c;
     basis[why]++;
     steps[c].emplace_back(e.at, e.step);
+    by_actor[e.actor][e.action].insert(c);
   }
 
   // Variants (each case's sequence of steps, repeats collapsed) and transitions with timings.
@@ -402,6 +407,13 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
   out["more_variants"] = vs.size() > 10 ? static_cast<long long>(vs.size() - 10) : 0;
   out["transitions"] = trans_json;
   out["linked_by"] = basis_json;
+  ojson actors = ojson::object();
+  for (const auto& [actor, acts] : by_actor) {
+    ojson a = ojson::object();
+    for (const auto& [act, cs] : acts) a[act] = static_cast<long long>(cs.size());
+    actors[actor] = a;
+  }
+  out["by_actor"] = actors;  // what each actor did, in how many cases
   out["writes_not_linked"] = unlinked;
   return out;
 }
@@ -838,6 +850,139 @@ ojson build_model(const ModelInputs& in) {
     unattributed.push_back(u);
   }
 
+
+  // ---------------------------------------------------------------------------- capabilities
+  //
+  // What the business gets done, matched by structural signatures (what is done to which data,
+  // tied to the case), never by names. A component can implement several, or part of one; most
+  // code matches none, and that's fine.
+  ojson capabilities = ojson::array();
+  std::map<std::string, std::vector<std::string>> caps_of;  // component -> capability names
+  if (workflows.contains("case") && workflows["case"].is_string()) {
+    const std::string case_name = workflows["case"].get<std::string>();
+    const std::string case_system = case_name.substr(0, case_name.find(' '));
+    const std::string case_resource = case_name.substr(case_name.find(' ') + 1);
+    const ojson& by_actor = workflows["by_actor"];
+    const long long all_cases = workflows["cases"].get<long long>();
+    auto actions_of = [&](const std::string& comp) {
+      std::map<std::string, long long> acts;  // action -> cases
+      for (const auto& [actor, a] : by_actor.items()) {
+        bool mine = actor == comp;
+        for (std::size_t pos = 0; !mine && (pos = actor.find(comp, pos)) != std::string::npos; ++pos) {
+          const bool start = pos == 0 || actor.compare(pos - 4, 4, " or ") == 0;
+          const bool end = pos + comp.size() == actor.size() || actor.compare(pos + comp.size(), 4, " or ") == 0;
+          mine = start && end;
+        }
+        if (!mine) continue;
+        for (const auto& [act, n] : a.items()) acts[act] = std::max(acts[act], n.get<long long>());
+      }
+      return acts;
+    };
+    auto regulated = [&](const std::string& resource) {
+      for (const auto& [sys, rs] : dep.regulated) {
+        if (rs.count(resource)) return sys;
+      }
+      return std::string();
+    };
+    struct Impl {
+      std::string component;
+      std::vector<std::string> covers, evidence;
+      long long cases = 0;
+    };
+    std::map<std::string, std::vector<Impl>> found;
+    for (const auto& [id, c] : comps) {
+      if (c.ops.empty()) continue;
+      const auto acts = actions_of(id);
+      // Case lifecycle: it sets the case's status.
+      std::set<std::string> statuses;
+      for (const auto& [k, o] : c.ops) {
+        if (o.system == case_system && o.resource == case_resource) statuses.insert(o.status_sent.begin(), o.status_sent.end());
+      }
+      if (!statuses.empty()) {
+        Impl im{id, {}, {}, 0};
+        for (const auto& st : statuses) {
+          im.covers.push_back("sets status " + st);
+          const auto it = acts.find("set status " + st);
+          if (it != acts.end()) im.cases = std::max(im.cases, it->second);
+        }
+        im.evidence.push_back("writes the " + case_name + " status (" + join(sorted(statuses), ", ") + ")");
+        found[case_resource + " lifecycle"].push_back(im);
+      }
+      // Billing: it creates, for each case, a record of a regulated resource in another system.
+      // Synchronisation: it reads the case's system and writes linked records into another one.
+      bool reads_case_system = false;
+      for (const auto& [k, o] : c.ops) reads_case_system |= o.system == case_system && o.access == "read";
+      for (const auto& [act, n] : acts) {
+        if (!act.starts_with("create ")) continue;
+        const std::string res = act.substr(7);
+        std::string sys;
+        for (const auto& [k, o] : c.ops) {
+          if (o.resource == res) sys = o.system;
+        }
+        if (sys.empty() || sys == case_system) continue;
+        if (regulated(res) == sys) {
+          Impl im{id, {"creates " + res + " per " + case_resource.substr(0, case_resource.size() - (case_resource.ends_with("s") ? 1 : 0))}, {}, n};
+          for (const auto& [a2, n2] : acts) {
+            if (a2 != act && a2.ends_with(" " + res)) im.covers.push_back(a2.substr(0, a2.size() - res.size() - 1) + " " + res);
+          }
+          im.evidence.push_back(res + " records created and linked to " + std::to_string(n) + " " + case_resource +
+                                ", in " + sys + ", where " + res + " is declared regulated");
+          found["billing"].push_back(im);
+        }
+        if (reads_case_system) {
+          Impl im{id, {"reads " + case_system, "writes " + sys + " " + res}, {}, n};
+          im.evidence.push_back("reads " + case_system + " and creates " + sys + " " + res + " for " + std::to_string(n) +
+                                " " + case_resource);
+          found[case_system + " → " + sys + " synchronisation"].push_back(im);
+        }
+      }
+      // Customer records: it writes a record that carries an email address (a person's record).
+      for (const auto& [k, o] : c.ops) {
+        if (o.access != "write" || o.system == case_system) continue;
+        bool email = false;
+        for (const auto& f : o.request_fields) email |= last_name(f).find("email") != std::string::npos;
+        if (email && o.op.ends_with(".create")) {
+          found["customer records"].push_back({id, {"creates " + o.resource}, {o.system + ": " + o.op + " with an email field"}, 0});
+        }
+      }
+      // Reporting: it only reads, and what it produces leaves the recorded systems.
+      bool any_write = false;
+      for (const auto& [k, o] : c.ops) any_write |= o.access != "read";
+      if (!any_write && !c.never_ran) {
+        found["reporting"].push_back({id, {"reads " + c.ops.begin()->second.system}, {"reads only; its output goes to people or files"}, 0});
+      }
+    }
+    static const std::map<std::string, std::string> signature_of = {
+        {"billing", "creates, for each case, a record of a regulated resource in another system"},
+        {"customer records", "creates records carrying an email address (a person's record)"},
+        {"reporting", "only reads; what it produces leaves the recorded systems"}};
+    for (const auto& [name, impls] : found) {
+      ojson cap = ojson::object();
+      cap["name"] = name;
+      const auto sit = signature_of.find(name);
+      cap["signature"] = sit != signature_of.end() ? sit->second
+                         : name.ends_with("lifecycle") ? "sets the status of the case (" + case_name + ")"
+                                                       : "reads the case's system and writes linked records into another";
+      ojson im_json = ojson::array();
+      for (const auto& im : impls) {
+        ojson j = ojson::object();
+        j["component"] = im.component;
+        j["covers"] = im.covers;
+        if (im.cases) j["cases"] = im.cases;
+        j["evidence"] = im.evidence;
+        im_json.push_back(j);
+        caps_of[im.component].push_back(name);
+      }
+      cap["implementations"] = im_json;
+      cap["of_cases"] = all_cases;
+      capabilities.push_back(cap);
+    }
+  }
+  for (auto& comp : components) {
+    const auto it = caps_of.find(comp["id"].get<std::string>());
+    comp["capabilities"] = it == caps_of.end() ? std::vector<std::string>{} : it->second;
+  }
+
   ojson m = ojson::object();
   m["model_version"] = "0.1";
   m["source"] = g.source;
@@ -846,6 +991,7 @@ ojson build_model(const ModelInputs& in) {
   m["systems"] = systems;
   m["outside_the_code"] = unattributed;
   m["workflows"] = workflows;
+  m["capabilities"] = capabilities;
   m["classes"] = {
       {"independently_removable", "nothing depends on it, and it never ran or everything it writes is also written by another component (the condition says which must stay)"},
       {"replaceable_after_dependents_change", "covered like the above, but other components depend on it and must change first"},
@@ -874,6 +1020,17 @@ std::string model_markdown(const ojson& m) {
     const auto& r = sys["replaceability"];
     s << "| " << sys["name"].get<std::string>() << " | " << r["class"].get<std::string>() << " | "
       << r["reason"].get<std::string>() << " |\n";
+  }
+  if (m.contains("capabilities") && !m["capabilities"].empty()) {
+    s << "\n## Capabilities\n\n| Capability | Implemented by | Covers |\n|---|---|---|\n";
+    for (const auto& c : m["capabilities"]) {
+      for (const auto& im : c["implementations"]) {
+        std::string covers;
+        for (const auto& x : im["covers"]) covers += (covers.empty() ? "" : ", ") + x.get<std::string>();
+        s << "| " << c["name"].get<std::string>() << " | `" << im["component"].get<std::string>() << "` | " << covers
+          << (im.contains("cases") ? " (" + im["cases"].dump() + " cases)" : "") << " |\n";
+      }
+    }
   }
   if (m.contains("workflows") && m["workflows"].contains("cases")) {
     const auto& w = m["workflows"];
