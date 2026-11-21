@@ -53,6 +53,12 @@ with tempfile.TemporaryDirectory() as d:
     platform = types.ModuleType("optum_platform")
     platform.Platform = type("Platform", (), {"__init__": lambda self, *a, **k: None, "migrate": lambda self: 1})
     sys.modules["optum_platform"] = platform
+    # The store's clients import requests; the test replaces the clients, so a stand-in is enough
+    # where it isn't installed (CI's Python, for one).
+    try:
+        import requests  # noqa: F401
+    except ImportError:
+        sys.modules["requests"] = types.ModuleType("requests")
     os.environ.update({"SERVICE_DSN": "x", "MODE": "live"})
     spec = importlib.util.spec_from_file_location("generated", os.path.join(d, "a", "service.py"))
     svc = importlib.util.module_from_spec(spec)
