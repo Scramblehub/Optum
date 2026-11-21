@@ -13,7 +13,7 @@ import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from record import Pseudonymiser, load_key, make_record  # noqa: E402
+from record import Pseudonymiser, client_label, load_key, make_record  # noqa: E402
 
 DIR = os.environ.get("RECORDINGS_DIR", "/recordings")
 PSEUDO = Pseudonymiser(load_key(os.environ.get("PSEUDONYM_KEY_FILE", "/keys/pseudonym.key")))
@@ -26,17 +26,14 @@ class Recorder:
 
     def client(self, flow):
         """Who called: the calling container's service name (testco-automation-1... -> automation), from
-        its address; the address itself if it has no name."""
+        its address; any other machine as a keyed token (record.client_label), never its name."""
         ip = flow.client_conn.peername[0] if flow.client_conn.peername else ""
         if ip not in self.names:
             try:
                 name = socket.gethostbyaddr(ip)[0].split(".")[0]
-                parts = name.split("-")
-                if len(parts) >= 3 and parts[-1].isdigit():  # compose names: <project>-<service>-<n>
-                    name = "-".join(parts[1:-1])
             except (OSError, IndexError):
                 name = ip
-            self.names[ip] = name
+            self.names[ip] = client_label(name, PSEUDO)
         return self.names[ip]
 
     @staticmethod
