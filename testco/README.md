@@ -404,3 +404,35 @@ a comment with its source and support; credentials come from the environment; `M
 default) records each write as a draft instead of making it. The `testco_generate` ctest runs the
 generated code with stand-in clients: its accounting calls for an order equal the ones the n8n flow
 was recorded making for it.
+
+## Stage 1, generated (`testco/stages/generated.py`)
+
+The same stage, with the replacements Optum generated (`testco/generated/`: each service with its
+plan, answers and provenance) instead of the hand-written owned service: the generated **webhook**
+marks orders paid (its plan: the event's charge id, a pending order), the generated **orders**
+service invoices and completes them (five steps, one invoice per order). The owned service stays
+as the fallback.
+
+```sh
+python3 testco/stages/generated.py shadow    # generated in shadow (drafts), owned live
+python3 testco/stages/generated.py compare   # the generated webhook's drafts against what owned did
+python3 testco/stages/generated.py switch    # needs two approvals in testco/data/testbench-audit.jsonl
+python3 testco/stages/generated.py fallback  # no approval: back to owned
+python3 testco/stages/generated.py check
+```
+
+First run (2026-11-21): in shadow the generated webhook's drafts equalled what the owned service did
+on 5 of 5 orders (the generated orders service can't be shadowed beside the owned one, which
+finishes each order at once; it was proved live, and its calls already matched the old flow's in
+the `testco_generate` test). Switched live: a business day with every check green, the contract
+showing the same writes and invoice fields as the old glue; a rehearsed fallback with a day on the
+owned service; switched back, another day, all green: 117 orders, each with one posted invoice.
+
+**The test bench.** The plans and the switch were approved by the test bench's automated approver
+(`optum audit approve-test`), as asked for the test company: it writes only into a log declared as
+a test-bench log when it was created (`optum audit init-test-bench`), its approvals count only where
+a caller explicitly accepts them on such a log (`--test-bench`), and generated code approved this way
+says so in its header. A real company's plans and switches need two people.
+
+The driver delivers payment events like Stripe: an endpoint answering 409 or 5xx gets the event again
+with backoff.

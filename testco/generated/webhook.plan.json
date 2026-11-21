@@ -1,0 +1,88 @@
+{
+  "plan_version": "0.1",
+  "target": "js:payments_webhook.js",
+  "case": "shop orders",
+  "cases": 33,
+  "cases_on_main_path": 33,
+  "calls_tied_to_cases_by": {
+    "its own id": 33
+  },
+  "trigger": {
+    "old": "not in the code (started by a person or a scheduler outside it)",
+    "observed_event": {
+      "method": "POST",
+      "path": "/stripe-events",
+      "case_id_at": "data.object.metadata.order_id",
+      "events": 33
+    },
+    "work_follows": "driver: send to stripe-events",
+    "follows_in": 25,
+    "suggestion": "run on the event behind \"driver: send to stripe-events\" instead of not in the code (started by a person or a scheduler outside it): the work can start as soon as it happens"
+  },
+  "preconditions": [
+    {
+      "field": "order.status",
+      "value": "pending",
+      "support": "33 of 33 orders",
+      "meaning": "the work only ever started on a order in this state"
+    }
+  ],
+  "lifecycle": [
+    "pending",
+    "processing",
+    "completed"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "system": "shop",
+      "operation": "PUT /wp-json/wc/v3/orders/{}",
+      "label": "PUT /wp-json/wc/v3/orders/{} (status processing)",
+      "access": "write",
+      "fields": [
+        {
+          "path": "body.set_paid",
+          "source": {
+            "kind": "constant",
+            "value": true
+          },
+          "support": "33 of 33 orders"
+        },
+        {
+          "path": "body.status",
+          "source": {
+            "kind": "constant",
+            "value": "processing"
+          },
+          "support": "33 of 33 orders"
+        },
+        {
+          "path": "body.transaction_id",
+          "source": {
+            "kind": "copy",
+            "from": "event.data.object.id"
+          },
+          "support": "33 of 33 orders"
+        },
+        {
+          "path": "path.id",
+          "source": {
+            "kind": "copy",
+            "from": "event.data.object.metadata.order_id"
+          },
+          "support": "33 of 33 orders"
+        }
+      ]
+    }
+  ],
+  "standards": [
+    "step 1 (PUT /wp-json/wc/v3/orders/{} (status processing)): a transaction and an audit entry; idempotent under the trigger's key; check first before writing (the recordings show no natural key: confirm one)"
+  ],
+  "questions": [
+    {
+      "about": "trigger",
+      "question": "start the replacement on the event behind \"driver: send to stripe-events\" (seen before this component's work in 25 orders) instead of not in the code (started by a person or a scheduler outside it)?"
+    }
+  ],
+  "approval": "two people approve a plan before code is generated from it (docs/plans/generator.md)"
+}

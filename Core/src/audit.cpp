@@ -201,8 +201,40 @@ json audit_approve(const std::filesystem::path& log, const std::string& stage, c
   return audit_append(log, *names.begin(), "approve", stage + "/" + step, detail, when);
 }
 
+void audit_init_test_bench(const std::filesystem::path& log) {
+  if (std::filesystem::exists(log) && std::filesystem::file_size(log) > 0) {
+    throw IrError(log.string() + ": a test-bench log must be new and empty (an existing log is never turned into one)");
+  }
+  audit_append(log, "optum audit init-test-bench", "test_bench_log", "test bench",
+               {{"note", "a test-bench log: approvals in it may come from the test bench's automated approver, not "
+                         "people. For the test company only; never for a real company."}});
+}
+
+bool audit_is_test_bench(const std::filesystem::path& log) {
+  const auto entries = read_log(log);
+  return !entries.empty() && entries.front().value("action", "") == "test_bench_log" && audit_verify(log).ok;
+}
+
+json audit_approve_test(const std::filesystem::path& log, const std::string& stage, const std::string& step,
+                        const std::string& reason, double valid_hours) {
+  if (!audit_is_test_bench(log)) {
+    throw IrError(log.string() + ": not a test-bench log; the test bench's approver can't approve anything here");
+  }
+  const std::string when = now_utc();
+  json detail = {{"stage", stage},
+                 {"step", step},
+                 {"approvers", {"test bench approver 1", "test bench approver 2"}},
+                 {"test_bench", true},
+                 {"reason", reason},
+                 {"checks", json::object()},
+                 {"expires_at", iso(epoch(when) + valid_hours * 3600.0)}};
+  return audit_append(log, "test bench approver", "approve", stage + "/" + step, detail, when);
+}
+
 ApprovalResult audit_use_approval(const std::filesystem::path& log, const std::string& stage, const std::string& step,
-                                  std::size_t min_approvers, const std::string& actor, const std::string& at) {
+                                  std::size_t min_approvers, const std::string& actor, const std::string& at,
+                                  bool accept_test_bench) {
+  const bool test_log = audit_is_test_bench(log);
   ApprovalResult r;
   const AuditCheck c = audit_verify(log);
   if (!c.ok) {
@@ -227,6 +259,11 @@ ApprovalResult audit_use_approval(const std::filesystem::path& log, const std::s
     if (e.value("action", "") != "approve" || e.value("subject", "") != subject) continue;
     const std::string h = e.value("hash", "");
     const json& d = e["detail"];
+    if (d.value("test_bench", false) && !(accept_test_bench && test_log)) {
+      because("the approval for " + subject + " is the test bench's, not people's; it counts only on a test-bench log, "
+              "when the test bench is asked for");
+      continue;
+    }
     if (used.count(h)) {
       because("the approval for " + subject + " has already been used; a new run needs a new approval");
       continue;

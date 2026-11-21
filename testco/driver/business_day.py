@@ -36,6 +36,22 @@ def endpoints():
     return urls or [HOOKS + "/stripe-events"]
 
 
+def deliver(url, event):
+    """Like Stripe: an endpoint that answers 409 or 5xx (or doesn't answer) gets the event again, with
+    backoff, a few times; the status of the last try is returned."""
+    import time
+    status = 0
+    for wait in (0, 1, 2, 4, 8):
+        time.sleep(wait)
+        try:
+            status = requests.post(url, json=event, timeout=60).status_code
+        except requests.RequestException:
+            status = 0
+        if 200 <= status < 300:
+            break
+    return status
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--orders", type=int, default=20)
@@ -57,7 +73,7 @@ def main():
         event = {"type": "charge.succeeded", "data": {"object": {"id": charge["id"], "amount": cents,
                                                                  "metadata": {"order_id": str(order["id"])}}}}
         # Stripe sends each event to every endpoint the company has configured (data/stripe_endpoints).
-        statuses = [requests.post(url, json=event, timeout=60).status_code for url in endpoints()]
+        statuses = [deliver(url, event) for url in endpoints()]
         hook = type("R", (), {"status_code": max(statuses) if statuses else 0})
         live.append({"order": order["id"], "email": c["email"], "total_cents": cents, "charge": charge["id"],
                      "webhook_status": hook.status_code})

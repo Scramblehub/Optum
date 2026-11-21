@@ -18,6 +18,7 @@ struct GenerateInputs {
   std::filesystem::path audit_log;           // where the plan's approval is
   std::vector<std::filesystem::path> stores; // function stores (in-house entries win)
   std::filesystem::path out;                 // where the service goes
+  bool test_bench = false;                   // accept the test bench's approvals (on a test-bench log only)
 };
 
 // The plan's hash as people approve it: optum audit approve LOG --stage plan:<target> --step <hash>.

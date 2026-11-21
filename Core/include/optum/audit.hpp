@@ -32,6 +32,16 @@ nlohmann::json audit_append(const std::filesystem::path& log, const std::string&
 
 AuditCheck audit_verify(const std::filesystem::path& log);
 
+// The test bench (the test company only). A log is a test-bench log if, and only if, its first entry
+// says so: init_test_bench writes that entry, and only into a new, empty log. Only there can the
+// test bench's automated approver record approvals (approve_test); they are tagged test_bench, name
+// "test bench approver 1/2" (never a person), and count only where a caller explicitly accepts them
+// on a test-bench log. A real company's log never has the mark, so these can never apply to it.
+void audit_init_test_bench(const std::filesystem::path& log);
+bool audit_is_test_bench(const std::filesystem::path& log);
+nlohmann::json audit_approve_test(const std::filesystem::path& log, const std::string& stage, const std::string& step,
+                                  const std::string& reason, double valid_hours = 24);
+
 // An approval: `approvers` (distinct names) allow `step` of `stage`, for `valid_hours`.
 nlohmann::json audit_approve(const std::filesystem::path& log, const std::string& stage, const std::string& step,
                              const std::vector<std::string>& approvers, const nlohmann::json& checks,
@@ -46,7 +56,9 @@ struct ApprovalResult {
 // Is there an unused, unexpired approval for this step, by at least `min_approvers` distinct
 // people, in an unbroken log? If so, it is used: an entry recording that the step ran under it
 // is appended, and the same approval can't be used again.
+// Test-bench approvals count only with accept_test_bench, on a test-bench log.
 ApprovalResult audit_use_approval(const std::filesystem::path& log, const std::string& stage, const std::string& step,
-                                  std::size_t min_approvers, const std::string& actor, const std::string& at = "");
+                                  std::size_t min_approvers, const std::string& actor, const std::string& at = "",
+                                  bool accept_test_bench = false);
 
 }  // namespace optum
