@@ -21,6 +21,7 @@
 #include "optum/generate.hpp"
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
+#include "optum/suite.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -475,6 +476,11 @@ int main(int argc, char** argv) {
   console_cmd->add_option("model", console_model, "A model from optum model -f json")->required();
   console_cmd->add_option("--stage", console_stage, "The stage harness's state.json");
   console_cmd->add_option("--audit", console_audit, "An optum audit log");
+  std::string console_cost;
+  std::vector<std::string> console_replays, console_generated;
+  console_cmd->add_option("--cost", console_cost, "A business case (optum cost -f json)");
+  console_cmd->add_option("--replay", console_replays, "A replay report (optum replay run -f json; repeatable)");
+  console_cmd->add_option("--generated", console_generated, "A generated service's folder (repeatable)");
   console_cmd->add_option("-o,--out", out_path, "Output HTML file (default: stdout)");
 
   std::string plan_model, plan_recordings, plan_deployment, plan_target, plan_format = "markdown";
@@ -568,6 +574,16 @@ int main(int argc, char** argv) {
   cost_cmd->add_option("--inputs", cost_inputs, "Prices, bills, staff hours, downtime cost: each with its basis")->required();
   cost_cmd->add_option("-f,--format", cost_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   cost_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
+  std::string suite_model, suite_recordings, suite_out;
+  auto* suite_cmd = app.add_subcommand("suite", "The builder's suite: what the person building the screens needs, from what Optum learned");
+  suite_cmd->footer(
+      "Example: optum suite --model model.json --recordings testco/recordings -o suite/\n"
+      "Writes index.html (what's used, entities, lifecycles, never used), openapi.json, types.ts, and a mock back end\n"
+      "(mock_server.py over data.json: pseudonymised records, the learned lifecycles enforced).");
+  suite_cmd->add_option("--model", suite_model, "A model from optum model -f json")->required();
+  suite_cmd->add_option("--recordings", suite_recordings, "Recorded traffic")->required();
+  suite_cmd->add_option("-o,--out", suite_out, "The suite's folder")->required();
 
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
@@ -722,6 +738,9 @@ int main(int argc, char** argv) {
       if (!console_audit.empty()) require_exists(console_audit, "file");
       ci.stage_state = console_stage;
       ci.audit_log = console_audit;
+      ci.cost = console_cost;
+      for (const auto& r : console_replays) ci.replays.emplace_back(r);
+      for (const auto& g : console_generated) ci.generated.emplace_back(g);
       return write_text(optum::console_page(ci), out_path);
     }
     if (*plan_cmd) {
@@ -823,6 +842,17 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*suite_cmd) {
+      std::ifstream mi(suite_model);
+      if (!mi) throw optum::IrError(suite_model + ": cannot open");
+      optum::SuiteInputs si;
+      si.model = nlohmann::ordered_json::parse(mi);
+      si.recordings = suite_recordings;
+      std::filesystem::create_directories(suite_out);
+      for (const auto& [name, content] : optum::build_suite(si)) write_text(content, (std::filesystem::path(suite_out) / name).string());
+      std::cerr << "builder's suite -> " << suite_out << "\n";
+      return 0;
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");

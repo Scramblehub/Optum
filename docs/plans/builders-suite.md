@@ -89,10 +89,10 @@ Functionality first, so the suite and console have something solid to show:
 | # | Piece | Depends on | Size |
 |---|---|---|---|
 | 1 | Console skeleton (first version done: `optum console`, one self-contained page over `optum model`: overview, what could go, capabilities, the workflow as a process map, the stage and audit log; the system map view is next) | nothing new | 1–2 weeks |
-| 2 | Builder's suite: what's used today, task maps | recordings (done) | 1 week |
+| 2 | Builder's suite: what's used today, task maps (first version done: `optum suite`, what's used today per operation, by whom, and what never ran; task maps are next) | recordings (done) | 1 week |
 | 3 | `feat/infer-spec` (Phase 3) | recordings | 2 weeks |
-| 4 | Builder's suite: contract, rules, roles, mock back end | infer-spec, platform | 2 weeks |
-| 5 | Console: stage board, agreement and drift, sync and safety, cost | stage runner, cost model | 2 weeks |
+| 4 | Builder's suite: contract, rules, roles, mock back end (first version done: OpenAPI 3.1 of the REST operations in use, `types.ts`, each lifecycle with the actions per state, a mock back end over pseudonymised records that refuses a status change never seen; roles and errors are next) | infer-spec, platform | 2 weeks |
+| 5 | Console: stage board, agreement and drift, sync and safety, cost (first version of cost, proof and replacements done: the business case with each line's basis, replay results, generated services with their approvals) | stage runner, cost model | 2 weeks |
 | 6 | Builder's suite: scaffold and UI acceptance checks | 4 | 1–2 weeks |
 
 ## Decisions for you

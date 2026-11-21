@@ -276,6 +276,21 @@ Open `console.html` in a browser: an overview (what could go, capabilities, the 
 chain), each component's class with its evidence and the files it rests on, the capabilities, the
 orders' process map (hover a line for its median time; a table view for every number), and the
 stage's steps with its audit log. The data is in the page: no server, nothing fetched or sent.
+With `--cost`, `--replay` and `--generated` it also shows the business case (each line with its
+basis, what would flip the decision), the replay proof, and the generated services with their plan,
+answers and approvals (a test-bench approval is marked as one).
+
+**The builder's suite.** For whoever builds the company's new screens:
+
+```sh
+optum suite --model model.json --recordings testco/recordings -o suite/
+python3 suite/mock_server.py      # a mock back end on 127.0.0.1:8099
+```
+
+`suite/index.html` shows what's used today (every operation, how often and by whom), the entities,
+each lifecycle with the actions possible in each state (orders: pending → processing → completed),
+and what never ran. `openapi.json` and `types.ts` describe the operations in use. The mock serves
+pseudonymised records only and refuses a status change the recordings never showed (409).
 
 ## The platform standards (`feat/platform`, first slice)
 
