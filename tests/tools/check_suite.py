@@ -76,6 +76,14 @@ with tempfile.TemporaryDirectory() as d:
     assert orders["states"] == ["pending", "processing", "completed"], orders["states"]
 
     html = open(os.path.join(out, "index.html"), encoding="utf-8").read()
+    # The page's script parses (when node is there to check it): a stray bracket would blank the page.
+    import shutil
+    if shutil.which("node"):
+        script = html.rsplit("<script>", 1)[1].split("</script>", 1)[0]
+        js = os.path.join(d, "page.js")
+        open(js, "w", encoding="utf-8").write(script)
+        r = subprocess.run(["node", "--check", js], capture_output=True, text=True)
+        assert r.returncode == 0, "the page's script doesn't parse: " + r.stderr[-400:]
     assert html.startswith("<!DOCTYPE html>") and "/*SUITE_DATA*/" not in html
     assert evil not in html, "a hostile label never appears raw in the page"
     page = json.loads(re.search(r'<script id="suite-data" type="application/json">(.*?)</script>', html, re.S).group(1))
