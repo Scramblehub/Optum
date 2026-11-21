@@ -121,6 +121,18 @@ class Pseudonymiser:
 NO_KEY = Pseudonymiser(None)
 
 
+def client_label(name, pseudo=NO_KEY):
+    """Who called, as recorded. A compose service (<project>-<service>-<n>) is a system and keeps its
+    service name. Anything else (a machine's host name, a bare address) may be a person's own machine:
+    a keyed token, so the same machine is still the same caller across the recordings without
+    naming it; "machine" with no key."""
+    parts = name.split("-")
+    if len(parts) >= 3 and parts[-1].isdigit() and all(parts):
+        return "-".join(parts[1:-1])
+    token = pseudo.token(name.lower())
+    return "machine" if token == WITHHELD else f"machine-{token[4:12]}"
+
+
 def load_key(path):
     """The pseudonymisation key from a file (raw bytes, or hex text), or None if there is none."""
     try:

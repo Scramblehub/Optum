@@ -4,7 +4,8 @@ kept readable (the behaviour spec is learned from it), HAR import in the same fo
 import base64, json, os, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "testco", "observe"))
-from record import REDACTED, body_value, har_to_records, is_secret_key, make_record, redact_headers  # noqa: E402
+from record import (REDACTED, Pseudonymiser, body_value, client_label, har_to_records, is_secret_key,  # noqa: E402
+                    make_record, redact_headers)
 
 # Headers: credentials go, the rest stays.
 h = redact_headers({"Authorization": "Bearer sk_live_x", "Cookie": "s=1", "Content-Type": "application/json"})
@@ -97,3 +98,15 @@ assert r["query"]["email"] == t1 and r["response"]["body"][0]["email"] == t1 and
 assert r["personal"] == f"pseudonymised:{P.key_id}" and make_record(
     "shop", "t", 1, "GET", "/", {}, {}, None, None, 200, {}, None, None)["personal"] == "withheld"
 print("observe: personal data pseudonymised (stable, keyed, email-shaped), withheld without a key")
+
+# Callers: a compose service keeps its name; a machine's own name (a person's laptop) never appears.
+p = Pseudonymiser(b"k" * 32)
+assert client_label("testco-automation-1", p) == "automation"
+assert client_label("testco-generated-orders-1", p) == "generated-orders"
+mine = client_label("JanesLaptop", p)
+assert mine.startswith("machine-") and "jane" not in mine.lower(), mine
+assert client_label("janeslaptop", p) == mine and client_label("OtherDesk", p) != mine, "stable per machine, distinct across"
+assert client_label("172.18.0.1", p).startswith("machine-")
+assert client_label("JanesLaptop") == "machine", "no key: no token either"
+print("client labels ok")
+
