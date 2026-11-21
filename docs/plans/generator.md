@@ -100,11 +100,15 @@ The store is files in the repository (one folder per entry: code, tests, `entry.
 G1 comes first, and on its own it's useful: a plan that says, with evidence, what a replacement
 must do is the brief a person would otherwise write by hand.
 
-## Decisions for you
+## Decisions
 
-- **The language of generated services:** Python (assumed: the platform and the hand-written
-  service are Python) or something else per company.
-- **Who approves plans:** the same two-person rule as stage switches, or one reviewer, since a plan
-  changes nothing by itself.
-- **Third-party code in the store:** allowed under permissive licences (recorded), or only the
-  company's own code and Optum's.
+- **Languages: many, eventually, by the client's preference.** The service plan is language-neutral
+  (steps, sources, standards; no code), so one plan can be emitted in any language that has an
+  emitter, a platform port and store entries. Python first (the platform and the hand-written
+  service are Python); further languages each add an emitter and a platform port, proved by the
+  same drills and gates.
+- **Plan approval: two people,** the same rule as stage switches.
+- **Third-party code in the store: allowed under permissive licences** (recorded with the entry),
+  **but bespoke in-house code is preferred:** when the store has both for the same job, the
+  generator picks the company's own or Optum's, and a third-party entry is used only where there's
+  no in-house one.
