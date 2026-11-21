@@ -36,6 +36,7 @@ add_library(optum_core
   src/replay.cpp
   src/cost.cpp
   src/suite.cpp
+  src/serve.cpp
   src/audit.cpp
   src/retention.cpp
   src/console.cpp
@@ -58,10 +59,13 @@ add_library(optum_core
   src/dwarf.cpp
 )
 target_include_directories(optum_core PUBLIC include)
+# cpp-httplib (header-only) for optum serve; OpenSSL's libcrypto for its password hashes and tokens.
+target_include_directories(optum_core SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 target_link_libraries(optum_core PUBLIC nlohmann_json::nlohmann_json
                       PRIVATE tree_sitter tree_sitter_python tree_sitter_javascript
-                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads)
+                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto)
 target_compile_options(optum_core PRIVATE ${OPTUM_WARNINGS})
 
 add_executable(optum cli/main.cpp)

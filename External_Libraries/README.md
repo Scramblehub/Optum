@@ -13,6 +13,7 @@ After cloning: `git submodule update --init --depth 1`.
 | [tree-sitter-javascript](https://github.com/tree-sitter/tree-sitter-javascript) | v0.25.0 | MIT | JavaScript + JSX grammar (ABI 15) |
 | [tree-sitter-typescript](https://github.com/tree-sitter/tree-sitter-typescript) | v0.23.2 | MIT | TypeScript and TSX grammars (ABI 14) |
 | [tree-sitter-c](https://github.com/tree-sitter/tree-sitter-c) | v0.24.2 | MIT | C grammar (ABI 15) |
+| [cpp-httplib](https://github.com/yhirose/cpp-httplib) | v0.67.0 | MIT | The HTTP server of `optum serve` (header-only) |
 | [capstone](https://github.com/capstone-engine/capstone) | 5.0.9 | BSD-3-Clause | x86-64 disassembly for the binary frontend (built x86-only) |
 
 **Binary corpus sources** (`corpus/`): compiled by `tests/tools/build_corpus.py` into test binaries,
@@ -25,6 +26,9 @@ never linked into Optum.
 | [lz4](https://github.com/lz4/lz4) | v1.11.1 | BSD-2-Clause (lib/) | `liblz4.so`, `lz4_frame`, `lz4_file` (sealed test data) |
 | [parson](https://github.com/kgabis/parson) | `ec53fb6` (no release tags) | MIT | `libparson.so`, `parson_tests` (sealed test data) |
 | sqlite (optional, downloaded and SHA3-checked, not a submodule) | 3.54.1 | public domain | `libsqlite3.so`, local runs only |
+
+From the system, not a submodule: OpenSSL's libcrypto (`libssl-dev`), for `optum serve`'s password
+hashes and session tokens.
 
 Planned: a SQL grammar, capstone (`exp/frontend-binary`).
 A grammar's ABI version must be one the runtime supports; check `LANGUAGE_VERSION` in its `src/parser.c`.

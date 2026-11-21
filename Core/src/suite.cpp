@@ -278,6 +278,8 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
       for (const auto& [p, v] : openapi["paths"].items()) {
         (void)v;
         if (p.ends_with("/" + res)) res_base = p;
+        // Only ever called by id (/orders/{id}): the resource is there all the same.
+        if (res_base.empty() && p.ends_with("/" + res + "/{id}")) res_base = p.substr(0, p.size() - 5);
       }
       if (res_base.empty()) continue;
       ojson records = ojson::object();
@@ -309,7 +311,7 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
                 {"files", {"openapi.json", "types.ts", "mock_server.py", "data.json"}}};
   std::string data = page.dump(-1, ' ', false, ojson::error_handler_t::replace), safe;
   for (char ch : data) safe += ch == '<' ? std::string("\\u003c") : std::string(1, ch);
-  std::string html(kSuiteHtml);
+  std::string html = in.template_html.empty() ? std::string(kSuiteHtml) : in.template_html;
   const auto at = html.find("/*SUITE_DATA*/");
   if (at == std::string::npos) throw IrError("suite template: data marker missing");
   html.replace(at, 14, safe);
