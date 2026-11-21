@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
@@ -219,12 +220,163 @@ void flatten(const json& v, const std::string& prefix, std::vector<std::pair<std
   }
 }
 
+
+// ------------------------------------------------------------------------------ amounts
+//
+// Amount agreement is evidence for billing, so it is reported only when the structure is
+// unambiguous; anything else is "not observable".
+
+// A number, or a string that is entirely a decimal number.
+bool as_amount(const json& v, double& out) {
+  if (v.is_number()) {
+    out = v.get<double>();
+    return true;
+  }
+  if (!v.is_string()) return false;
+  const auto& str = v.get_ref<const std::string&>();
+  const std::size_t start = !str.empty() && str[0] == '-' ? 1 : 0;
+  std::size_t digits = 0, dots = 0;
+  for (std::size_t k = start; k < str.size(); ++k) {
+    if (std::isdigit(static_cast<unsigned char>(str[k]))) ++digits;
+    else if (str[k] == '.' && ++dots == 1 && digits > 0) continue;
+    else return false;
+  }
+  if (!digits || str.back() == '.') return false;
+  out = std::stod(str);
+  return true;
+}
+
+bool id_like(const std::string& name) { return name == "id" || name == "ids" || name.ends_with("_id"); }
+
+// A line item: an object (alone or the last object of an ORM command like [0, 0, {...}]) with
+// exactly two numeric fields, ids aside. Gives the pair's names and product.
+bool line_item(const json& v, std::pair<std::string, std::string>& names, double& product) {
+  const json* o = &v;
+  if (v.is_array()) {
+    o = nullptr;
+    for (const auto& x : v) {
+      if (x.is_object()) o = &x;
+    }
+  }
+  if (!o || !o->is_object()) return false;
+  std::vector<std::pair<std::string, double>> nums;
+  for (const auto& [k, x] : o->items()) {
+    double d;
+    if (!id_like(k) && x.is_number() && as_amount(x, d)) nums.emplace_back(k, d);
+  }
+  if (nums.size() != 2) return false;
+  std::sort(nums.begin(), nums.end());
+  names = {nums[0].first, nums[1].first};
+  product = nums[0].second * nums[1].second;
+  return true;
+}
+
+// Lists of line items in a record's fields: every element must be one, with the same two fields.
+void find_lines(const json& v, std::vector<double>& sums, int depth = 0) {
+  if (depth > 6) return;
+  if (v.is_object()) {
+    for (const auto& [k, x] : v.items()) {
+      if (x.is_array() && !x.empty()) {
+        std::pair<std::string, std::string> first, n;
+        double prod, total = 0;
+        bool all = true;
+        std::size_t items = 0;
+        for (const auto& it : x) {
+          if (!line_item(it, n, prod)) {
+            all = false;
+            break;
+          }
+          if (!items++) first = n;
+          else if (n != first) all = false;
+          total += prod;
+        }
+        if (all) {
+          sums.push_back(total);
+          continue;
+        }
+      }
+      find_lines(x, sums, depth + 1);
+    }
+  } else if (v.is_array()) {
+    for (const auto& x : v) find_lines(x, sums, depth + 1);
+  }
+}
+
+// The amount of a created record: the sum of quantity x unit price over its one list of lines.
+bool record_amount(const json& fields, double& amount) {
+  std::vector<double> sums;
+  find_lines(fields, sums);
+  if (sums.size() != 1) return false;
+  amount = sums[0];
+  return true;
+}
+
+// The case's total: the numeric field of the case records that its own writes and reads carry,
+// constant across them, and not smaller than any other such field. Unique, or nothing.
+std::map<std::string, double> case_totals(const std::map<std::string, std::vector<json>>& by_tool, const std::string& system,
+                                          const std::string& resource, const std::set<std::string>& ids, std::string& field) {
+  std::map<std::string, std::map<std::string, std::vector<double>>> seen;  // field -> case -> values
+  auto observe = [&](const json& rec, const std::string& id) {
+    if (!rec.is_object() || !ids.count(id)) return;
+    for (const auto& [k, x] : rec.items()) {
+      double d;
+      if (id_like(k) || !as_amount(x, d)) continue;
+      if (x.is_string() && x.get_ref<const std::string&>() == id) continue;  // the order number
+      seen[k][id].push_back(d);
+    }
+  };
+  const auto tit = by_tool.find(system);
+  if (tit == by_tool.end()) return {};
+  for (const auto& r : tit->second) {
+    const std::string raw = r.value("path", "");
+    const std::string path = template_path(raw);
+    const bool has_id = path.ends_with("/{}");
+    const std::string res_path = has_id ? path.substr(0, path.size() - 3) : path;
+    const auto cut = res_path.find_last_of('/');
+    if ((cut == std::string::npos ? res_path : res_path.substr(cut + 1)) != resource) continue;
+    const json body = r.contains("request") && r["request"].is_object() && r["request"].contains("body") ? r["request"]["body"] : json();
+    const json resp = r.contains("response") && r["response"].is_object() && r["response"].contains("body") ? r["response"]["body"] : json();
+    std::string own = has_id ? raw.substr(raw.find_last_of('/') + 1) : "";
+    if (own.empty() && resp.is_object() && resp.contains("id")) own = id_text(resp["id"]);
+    observe(body, own);
+    if (resp.is_object() && resp.contains("id")) observe(resp, id_text(resp["id"]));
+    else if (resp.is_array()) {
+      for (const auto& x : resp) {
+        if (x.is_object() && x.contains("id")) observe(x, id_text(x["id"]));
+      }
+    }
+  }
+  std::map<std::string, std::map<std::string, double>> usable;  // field -> case -> its constant value
+  for (const auto& [f, cases] : seen) {
+    for (const auto& [c, vals] : cases) {
+      bool same = true;
+      for (const double d : vals) same = same && std::fabs(d - vals[0]) <= 0.005;
+      if (same) usable[f][c] = vals[0];
+    }
+  }
+  std::vector<std::string> best;
+  for (const auto& [f, cases] : usable) {
+    bool dominates = true;
+    for (const auto& [c, v] : cases) {
+      for (const auto& [g, gc] : usable) {
+        const auto it = gc.find(c);
+        if (g != f && it != gc.end() && it->second > v + 0.005) dominates = false;
+      }
+    }
+    if (dominates) best.push_back(f);
+  }
+  if (best.size() != 1) return {};
+  field = best[0];
+  return usable[best[0]];
+}
+
 struct Event {
   double at;
   std::string actor, action;
   std::string step, record, refs_field, refs_text;  // record: "system|resource|id"
   std::string resource_key;                          // "system|resource" of its own record
   bool lifecycle = false;                            // it sets a status on its record
+  json created;                                      // for a create: the fields of the new record
 };
 
 ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
@@ -290,6 +442,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       e.resource_key = tool + "|" + resource;
       e.record = own.empty() ? "" : e.resource_key + "|" + own;
       e.lifecycle = action.starts_with("set status");
+      if (action.starts_with("create ")) e.created = *fields;
       if (!own.empty()) {
         records[e.resource_key].insert(own);
         if (e.lifecycle) lifecycle_records[e.resource_key].insert(own);
@@ -325,6 +478,11 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
   std::map<std::string, long long> basis;
   std::map<std::string, std::map<std::string, std::set<std::string>>> by_actor;  // actor -> action -> cases
   long long unlinked = 0;
+  struct Created {
+    std::string c, actor, system, resource, record;
+    json fields;
+  };
+  std::vector<Created> created;  // records created in other systems, with the case each belongs to
   for (const std::size_t i : order) {
     const Event& e = events[i];
     std::string c, why;
@@ -370,6 +528,9 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
     basis[why]++;
     steps[c].emplace_back(e.at, e.step);
     by_actor[e.actor][e.action].insert(c);
+    const std::string e_system = e.resource_key.substr(0, e.resource_key.find('|'));
+    if (e.action.starts_with("create ") && e_system != case_system)
+      created.push_back({c, e.actor, e_system, e.action.substr(7), e.record, e.created});
   }
 
   // Variants (each case's sequence of steps, repeats collapsed) and transitions with timings.
@@ -415,6 +576,28 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
   }
   out["by_actor"] = actors;  // what each actor did, in how many cases
   out["writes_not_linked"] = unlinked;
+  // Amounts: each record created for a case, with the case's total and the record's amount where
+  // both are observable (the field the total lives in is named, so the claim can be checked).
+  std::string total_field;
+  const auto totals = case_totals(by_tool, case_system, case_resource, case_ids, total_field);
+  auto cents = [](double d) { return std::round(d * 100.0) / 100.0; };
+  ojson amounts = ojson::array();
+  for (const auto& cr : created) {
+    ojson a = ojson::object();
+    a["case"] = cr.c;
+    a["actor"] = cr.actor;
+    a["system"] = cr.system;
+    a["resource"] = cr.resource;
+    const auto tit = totals.find(cr.c);
+    double amount = 0;
+    const bool has_amount = record_amount(cr.fields, amount);
+    a["case_total"] = tit == totals.end() ? ojson(nullptr) : ojson(cents(tit->second));
+    a["record_amount"] = has_amount ? ojson(cents(amount)) : ojson(nullptr);
+    a["agree"] = tit == totals.end() || !has_amount ? ojson(nullptr) : ojson(std::fabs(tit->second - amount) <= 0.0100001);
+    amounts.push_back(a);
+  }
+  out["created_records"] = amounts;
+  out["case_total_field"] = total_field.empty() ? ojson(nullptr) : ojson(total_field);
   return out;
 }
 
@@ -864,16 +1047,20 @@ ojson build_model(const ModelInputs& in) {
     const std::string case_resource = case_name.substr(case_name.find(' ') + 1);
     const ojson& by_actor = workflows["by_actor"];
     const long long all_cases = workflows["cases"].get<long long>();
+    // An actor is a component, or "a or b" when the traffic can't tell which of several it was.
+    auto is_actor_of = [](const std::string& actor, const std::string& comp) {
+      bool mine = actor == comp;
+      for (std::size_t pos = 0; !mine && (pos = actor.find(comp, pos)) != std::string::npos; ++pos) {
+        const bool start = pos == 0 || actor.compare(pos - 4, 4, " or ") == 0;
+        const bool end = pos + comp.size() == actor.size() || actor.compare(pos + comp.size(), 4, " or ") == 0;
+        mine = start && end;
+      }
+      return mine;
+    };
     auto actions_of = [&](const std::string& comp) {
       std::map<std::string, long long> acts;  // action -> cases
       for (const auto& [actor, a] : by_actor.items()) {
-        bool mine = actor == comp;
-        for (std::size_t pos = 0; !mine && (pos = actor.find(comp, pos)) != std::string::npos; ++pos) {
-          const bool start = pos == 0 || actor.compare(pos - 4, 4, " or ") == 0;
-          const bool end = pos + comp.size() == actor.size() || actor.compare(pos + comp.size(), 4, " or ") == 0;
-          mine = start && end;
-        }
-        if (!mine) continue;
+        if (!is_actor_of(actor, comp)) continue;
         for (const auto& [act, n] : a.items()) acts[act] = std::max(acts[act], n.get<long long>());
       }
       return acts;
@@ -888,6 +1075,42 @@ ojson build_model(const ModelInputs& in) {
       std::string component;
       std::vector<std::string> covers, evidence;
       long long cases = 0;
+      ojson amounts;  // billing: how the created records' amounts compare with the cases' totals
+    };
+    // Amount agreement for the records an actor (or component) created in a resource, per case.
+    // A case counts as agreeing or disagreeing only when it got one record, whose amount and the
+    // case's total are both observable; everything else is "not observable".
+    auto amount_agreement = [&](const std::string& comp, const std::string& res) {
+      std::map<std::string, std::vector<const ojson*>> per_case;
+      if (workflows.contains("created_records")) {
+        for (const auto& cr : workflows["created_records"]) {
+          if (cr["resource"] == res && is_actor_of(cr["actor"].get<std::string>(), comp)) per_case[cr["case"].get<std::string>()].push_back(&cr);
+        }
+      }
+      long long agree = 0, disagree = 0, unseen = 0;
+      ojson differs = ojson::array();
+      for (const auto& [c, recs] : per_case) {
+        const ojson& r = *recs[0];
+        if (recs.size() != 1 || r["agree"].is_null()) ++unseen;
+        else if (r["agree"].get<bool>()) ++agree;
+        else {
+          ++disagree;
+          differs.push_back({{"case", c}, {"case_total", r["case_total"]}, {"record_amount", r["record_amount"]}});
+        }
+      }
+      ojson j = ojson::object();
+      j["of"] = static_cast<long long>(per_case.size());
+      j["agree"] = agree;
+      j["disagree"] = disagree;
+      j["not_observable"] = unseen;
+      if (!differs.empty()) j["disagreements"] = differs;
+      return j;
+    };
+    auto amount_sentence = [&](const ojson& a) {
+      if (a["agree"].get<long long>() + a["disagree"].get<long long>() == 0) return std::string("amounts not observable");
+      std::string t = "amounts agree in " + std::to_string(a["agree"].get<long long>()) + " of " + std::to_string(a["of"].get<long long>()) + " cases";
+      if (a["not_observable"].get<long long>()) t += " (" + std::to_string(a["not_observable"].get<long long>()) + " not observable)";
+      return t;
     };
     std::map<std::string, std::vector<Impl>> found;
     for (const auto& [id, c] : comps) {
@@ -927,6 +1150,8 @@ ojson build_model(const ModelInputs& in) {
           }
           im.evidence.push_back(res + " records created and linked to " + std::to_string(n) + " " + case_resource +
                                 ", in " + sys + ", where " + res + " is declared regulated");
+          im.amounts = amount_agreement(id, res);
+          im.evidence.push_back(amount_sentence(im.amounts));
           found["billing"].push_back(im);
         }
         if (reads_case_system) {
@@ -956,6 +1181,62 @@ ojson build_model(const ModelInputs& in) {
         {"billing", "creates, for each case, a record of a regulated resource in another system"},
         {"customer records", "creates records carrying an email address (a person's record)"},
         {"reporting", "only reads; what it produces leaves the recorded systems"}};
+    // Implementations outside the analysed code: actors in the traffic that are not components (a
+    // client, the owned service, the driver) but whose observed actions match a signature. Only
+    // signatures decidable from the actions observed per case can apply (billing, the case
+    // lifecycle); the others need the code's reads or fields.
+    std::map<std::string, ojson> outside_of;
+    for (const auto& [actor, a] : by_actor.items()) {
+      bool component = false;
+      for (const auto& [id, c] : comps) component = component || is_actor_of(actor, id);
+      if (component) continue;
+      const auto dit = dep.actors.find(actor);
+      const std::string who = dit == dep.actors.end() || dit->second.empty() ? "not declared" : dit->second;
+      std::map<std::string, long long> acts;
+      for (const auto& [act, n] : a.items()) acts[act] = n.get<long long>();
+      std::set<std::string> statuses;
+      long long status_cases = 0;
+      for (const auto& [act, n] : acts) {
+        if (act.starts_with("set status ")) {
+          statuses.insert(act.substr(11));
+          status_cases = std::max(status_cases, n);
+        }
+        if (!act.starts_with("create ")) continue;
+        const std::string res = act.substr(7);
+        const std::string sys = regulated(res);
+        if (sys.empty() || sys == case_system) continue;
+        ojson o = ojson::object();
+        o["actor"] = actor;
+        o["who"] = who;
+        ojson covers = ojson::array();
+        covers.push_back("creates " + res + " per " + case_resource.substr(0, case_resource.size() - (case_resource.ends_with("s") ? 1 : 0)));
+        for (const auto& [a2, n2] : acts) {
+          if (a2 != act && a2.ends_with(" " + res)) covers.push_back(a2.substr(0, a2.size() - res.size() - 1) + " " + res);
+        }
+        o["covers"] = covers;
+        o["cases"] = n;
+        o["amounts"] = amount_agreement(actor, res);
+        o["evidence"] = res + " records created and linked to " + std::to_string(n) + " " + case_resource + ", in " + sys +
+                        ", observed in the traffic only; " + amount_sentence(o["amounts"]);
+        if (!outside_of.count("billing")) outside_of["billing"] = ojson::array();
+        outside_of["billing"].push_back(o);
+        found["billing"];  // the capability exists even if no analysed component implements it
+      }
+      if (!statuses.empty()) {
+        ojson o = ojson::object();
+        o["actor"] = actor;
+        o["who"] = who;
+        ojson covers = ojson::array();
+        for (const auto& st : statuses) covers.push_back("sets status " + st);
+        o["covers"] = covers;
+        o["cases"] = status_cases;
+        o["evidence"] = "sets the " + case_name + " status, observed in the traffic only";
+        const std::string lifecycle = case_resource + " lifecycle";
+        if (!outside_of.count(lifecycle)) outside_of[lifecycle] = ojson::array();
+        outside_of[lifecycle].push_back(o);
+        found[lifecycle];
+      }
+    }
     for (const auto& [name, impls] : found) {
       ojson cap = ojson::object();
       cap["name"] = name;
@@ -969,11 +1250,13 @@ ojson build_model(const ModelInputs& in) {
         j["component"] = im.component;
         j["covers"] = im.covers;
         if (im.cases) j["cases"] = im.cases;
+        if (!im.amounts.is_null()) j["amounts"] = im.amounts;
         j["evidence"] = im.evidence;
         im_json.push_back(j);
         caps_of[im.component].push_back(name);
       }
       cap["implementations"] = im_json;
+      if (outside_of.count(name)) cap["outside_the_code"] = outside_of[name];
       cap["of_cases"] = all_cases;
       capabilities.push_back(cap);
     }
@@ -1029,6 +1312,20 @@ std::string model_markdown(const ojson& m) {
         for (const auto& x : im["covers"]) covers += (covers.empty() ? "" : ", ") + x.get<std::string>();
         s << "| " << c["name"].get<std::string>() << " | `" << im["component"].get<std::string>() << "` | " << covers
           << (im.contains("cases") ? " (" + im["cases"].dump() + " cases)" : "") << " |\n";
+      }
+    }
+  }
+  if (m.contains("capabilities")) {
+    bool header = false;
+    for (const auto& c : m["capabilities"]) {
+      if (!c.contains("outside_the_code")) continue;
+      if (!header) s << "\nImplementations outside the analysed code (observed in the traffic only):\n\n";
+      header = true;
+      for (const auto& o : c["outside_the_code"]) {
+        std::string covers;
+        for (const auto& x : o["covers"]) covers += (covers.empty() ? "" : ", ") + x.get<std::string>();
+        s << "- " << c["name"].get<std::string>() << ": `" << o["actor"].get<std::string>() << "` (" << o["who"].get<std::string>() << "): "
+          << covers << " (" << o["cases"].dump() << " cases)\n";
       }
     }
   }
