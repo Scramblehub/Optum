@@ -17,6 +17,8 @@ service, and each standard is proved by a drill (testco/platform_drills.py).
     else:
         ...do the work (each external effect checks first)...
         claim.finish({"invoice": 7})
+    p.revert(seq, "ana", "wrong total")           # undo one audited change to a row (if the row is still as it left it)
+    p.apply_retention("retention.json", "ana", dry_run=True)   # what the declared retention would delete
 
 The audit table is hash-chained in the same format as `optum audit` (each entry's hash covers the
 one before), so `export_audit` writes a file that `optum audit verify` checks.
@@ -31,6 +33,7 @@ import os
 import re
 
 import psycopg
+import psycopg.sql
 
 PLATFORM_SCHEMA = """
 create table if not exists platform_migrations (version integer primary key, name text not null,
@@ -71,6 +74,60 @@ def migration_files(folder):
     return dict(sorted(found.items()))
 
 
+class Refused(Exception):
+    """A revert or retention the platform won't do; the message says why."""
+
+
+def _ident(name):
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", name or ""):
+        raise Refused(f"{name!r} is not a plain table or column name")
+    return psycopg.sql.Identifier(name)
+
+
+def revert_plan(entry, current):
+    """What reverting an audited row change takes, or why it must be refused. `entry` is the audit
+    entry ({"detail": {"table", "key", "before", "after"}}), `current` the row now (a dict of its
+    columns, or None if absent). Returns ("update", {cols}), ("insert", {cols}) or ("delete", None).
+    A row that no longer equals what the audit says the change left is not touched: someone changed
+    it since, and putting `before` back would undo their change too."""
+    d = entry["detail"]
+    if not d.get("table") or not d.get("key"):
+        raise Refused(f"seq {entry['seq']} ({entry['action']}) records no table and key: not a row change")
+    before, after = d.get("before"), d.get("after")
+    if after is None:
+        if current is not None:
+            raise Refused(f"the row {d['key']} of {d['table']} exists again; seq {entry['seq']} deleted it")
+    else:
+        if current is None:
+            raise Refused(f"the row {d['key']} of {d['table']} is gone; seq {entry['seq']} left it as {after}")
+        changed = {c: (v, current.get(c)) for c, v in after.items() if current.get(c) != v}
+        if changed:
+            what = "; ".join(f"{c}: the audit says {a!r}, now {n!r}" for c, (a, n) in changed.items())
+            raise Refused(f"the row {d['key']} of {d['table']} changed since seq {entry['seq']} ({what}); not reverted")
+    if before is None:
+        return "delete", None
+    return ("insert" if current is None else "update"), before
+
+
+def retention_plan(policy, now=None):
+    """{table: cutoff} for the tables retention may delete from: declared, not regulated, with a
+    period. Regulated tables (tax documents, kept the legal period and never altered) and the
+    platform's own tables never appear."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    plan = {}
+    for table, rule in policy.items():
+        if table.startswith("_"):  # "_comment" and the like
+            continue
+        if table.startswith("platform_"):
+            raise Refused(f"{table}: the platform's own tables are never deleted from by retention")
+        if rule.get("regulated"):
+            continue
+        if not isinstance(rule.get("keep_days"), int) or rule["keep_days"] < 0 or not rule.get("date_column"):
+            raise Refused(f"{table}: needs keep_days (days) and date_column, or regulated: true")
+        plan[table] = now - datetime.timedelta(days=rule["keep_days"])
+    return plan
+
+
 class Tx:
     def __init__(self, conn, actor):
         self.conn, self.actor = conn, actor
@@ -78,9 +135,13 @@ class Tx:
     def execute(self, sql, params=None):
         return self.conn.execute(sql, params)
 
-    def audit(self, action, subject, before=None, after=None, **extra):
+    def audit(self, action, subject, before=None, after=None, table=None, key=None, **extra):
         """An append-only, hash-chained audit entry, written in this transaction: it exists if and
-        only if the change does."""
+        only if the change does. For a change to one row of a service table pass `table` and `key`
+        ({primary key column: value}) with before/after as {column: value} of the columns changed
+        (None for a row that didn't exist / no longer does): Platform.revert can then undo it."""
+        if table:
+            extra = {"table": table, "key": key, **extra}
         self.conn.execute("lock table platform_audit in share row exclusive mode")  # one writer at a time
         last = self.conn.execute("select seq, hash from platform_audit order by seq desc limit 1").fetchone()
         entry = {"seq": (last[0] + 1) if last else 1, "at": _now(), "actor": self.actor, "action": action,
@@ -183,6 +244,74 @@ class Platform:
                 tx.audit("migrate_" + way, f"{self.service} schema", before=v - 1 if way == "up" else v,
                          after=v if way == "up" else v - 1, migration=files[v]["name"])
         return self.schema_version()
+
+    # ------------------------------------------------------------------ revert
+    def revert(self, seq, actor, reason):
+        """Undo the audited change `seq` to one row: the row goes back to `before`, in one
+        transaction that also audits the revert (its detail names the reverted seq). Refused, with
+        what changed, if the row is no longer as that change left it. Returns the revert's entry."""
+        with self.transaction(actor) as tx:
+            row = tx.execute("select seq, action, subject, detail from platform_audit where seq = %s", (seq,)).fetchone()
+            if not row:
+                raise Refused(f"no audit entry {seq}")
+            entry = {"seq": row[0], "action": row[1], "subject": row[2], "detail": row[3]}
+            d = entry["detail"]
+            if not d.get("table") or not d.get("key"):
+                revert_plan(entry, None)  # raises with the reason
+            table, key = _ident(d["table"]), d["key"]
+            where = psycopg.sql.SQL(" and ").join(psycopg.sql.SQL("{} = %s").format(_ident(c)) for c in key)
+            found = tx.execute(psycopg.sql.SQL("select to_jsonb(t) from {} t where {} for update").format(table, where),
+                               list(key.values())).fetchone()
+            way, cols = revert_plan(entry, found[0] if found else None)
+            if way == "delete":
+                tx.execute(psycopg.sql.SQL("delete from {} where {}").format(table, where), list(key.values()))
+            elif way == "update":
+                sets = psycopg.sql.SQL(", ").join(psycopg.sql.SQL("{} = %s").format(_ident(c)) for c in cols)
+                tx.execute(psycopg.sql.SQL("update {} set {} where {}").format(table, sets, where),
+                           list(cols.values()) + list(key.values()))
+            else:
+                names = {**key, **cols}
+                tx.execute(psycopg.sql.SQL("insert into {} ({}) values ({})").format(
+                    table, psycopg.sql.SQL(", ").join(_ident(c) for c in names),
+                    psycopg.sql.SQL(", ").join(psycopg.sql.Placeholder() for _ in names)), list(names.values()))
+            return tx.audit("revert", entry["subject"], before=d["after"], after=d["before"], table=d["table"],
+                            key=key, reverts=seq, reason=reason)
+
+    # ------------------------------------------------------------------ retention
+    def apply_retention(self, policy, actor, dry_run=True):
+        """Delete rows older than their table's retention period. `policy` is a dict or the path of
+        a JSON file: {table: {"keep_days": N, "date_column": col, "regulated": bool}}. Regulated
+        tables are never touched. One transaction; each table's deletion is audited with the count
+        and the rows' keys, never their content. dry_run (the default) deletes and audits nothing.
+        Returns {table: {"count", "keys"}} (what was, or with dry_run would be, deleted)."""
+        if isinstance(policy, (str, os.PathLike)):
+            policy = json.load(open(policy))
+        plan = retention_plan(policy)
+        report = {}
+        with self.transaction(actor) as tx:
+            for table, cutoff in plan.items():
+                if not tx.execute("select to_regclass(%s)", (table,)).fetchone()[0]:
+                    report[table] = {"count": 0, "keys": [], "note": "no such table"}
+                    continue
+                pk = [r[0] for r in tx.execute(
+                    "select a.attname from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey) "
+                    "where i.indrelid = %s::regclass and i.indisprimary order by a.attnum", (table,))]
+                if not pk:
+                    raise Refused(f"{table}: no primary key to name the deleted rows by")
+                cols = psycopg.sql.SQL(", ").join(_ident(c) for c in pk)
+                col = _ident(policy[table]["date_column"])
+                if dry_run:
+                    q = psycopg.sql.SQL("select {} from {} where {} < %s").format(cols, _ident(table), col)
+                else:
+                    q = psycopg.sql.SQL("delete from {} where {} < %s returning {}").format(_ident(table), col, cols)
+                keys = [dict(zip(pk, r)) for r in tx.execute(q, (cutoff,))]
+                keys = sorted(json.loads(json.dumps(keys, default=str)), key=lambda k: [str(v) for v in k.values()])
+                report[table] = {"count": len(keys), "keys": keys}
+                if keys and not dry_run:
+                    tx.audit("retention_delete", f"{table} older than {policy[table]['keep_days']} days",
+                             before={"rows": len(keys)}, after={"rows": 0}, count=len(keys), keys=keys,
+                             table_name=table, cutoff=cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return report
 
     # ------------------------------------------------------------------ audit export
     def export_audit(self, path):

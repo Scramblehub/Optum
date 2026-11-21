@@ -307,5 +307,26 @@ python3 testco/platform_drills.py all
 | every migration down, then up, on a copy | the schema identical |
 | the audit table, exported | `optum audit verify`: chain intact |
 
-Still to come from the plan: point-in-time recovery, reverting one change from the audit, roles,
-retention per record type, GDPR export and erase, encryption and secrets checks, alerts.
+### Second slice (`feat/platform-2`)
+
+- **revert one change:** a row change audited with its table and key (the orders service does this
+  for `handled_orders`) can be undone with `Platform.revert(seq, actor, reason)`: the row goes back to
+  `before` in one transaction that also audits the revert (naming the reverted seq). If the row is no
+  longer as that change left it, the revert is refused and says what changed.
+- **retention per record type:** a small declared policy per service
+  ([`owned/retention.json`](owned/retention.json): table, `keep_days`, `date_column`, `regulated`),
+  applied with `Platform.apply_retention(policy, actor, dry_run)`. Regulated tables are never
+  touched, nor the platform's own tables; each deletion is audited by count and row keys, never content.
+
+| Drill | Result on the first run |
+|---|---|
+| bulk edit of 4 throwaway rows in one transaction, revert 1 | only that row changed back; the other rows, other tables and earlier audit entries unchanged by digest; chain intact; a row edited since was refused, naming the change |
+| rows aged in a scratch restore of the database, retention applied | dry run deleted nothing; apply deleted exactly the 3 rows past 730 days; a regulated table with old rows untouched; live database unchanged |
+
+Limits: revert handles one row per audit entry (a bulk edit is reverted entry by entry, and the
+caller picks which); the audit must have been written with table and key (older entries are
+refused); retention keys are dates in one column per table; there is no legal-hold or per-person
+erase yet (GDPR is a later slice).
+
+Still to come from the plan: point-in-time recovery, roles, GDPR export and erase, encryption and
+secrets checks, alerts.
