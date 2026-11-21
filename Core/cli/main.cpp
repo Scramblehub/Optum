@@ -7,6 +7,9 @@
 #include <iostream>
 #include <optional>
 
+#include <termios.h>
+#include <unistd.h>
+
 #include "optum/diagnose.hpp"
 #include "optum/export.hpp"
 #include "optum/frontend.hpp"
@@ -22,6 +25,7 @@
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
 #include "optum/suite.hpp"
+#include "optum/serve.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -33,6 +37,25 @@ namespace {
 
 // Writes `text` to `out_path` (stdout if empty or "-"). Returns 0, or 2 after saying what failed:
 // the file can't be created, or the write fails part-way (disk full, quota).
+// A password from the terminal without echoing it, or the first line of stdin when it's a pipe.
+std::string read_password(const std::string& prompt) {
+  std::string pw;
+  if (isatty(STDIN_FILENO)) {
+    std::cerr << prompt << std::flush;
+    termios old{};
+    tcgetattr(STDIN_FILENO, &old);
+    termios quiet = old;
+    quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &quiet);
+    std::getline(std::cin, pw);
+    tcsetattr(STDIN_FILENO, TCSANOW, &old);
+    std::cerr << "\n";
+  } else {
+    std::getline(std::cin, pw);
+  }
+  return pw;
+}
+
 int write_text(const std::string& text, const std::string& out_path) {
   if (out_path.empty() || out_path == "-") {
     std::cout << text;
@@ -585,6 +608,32 @@ int main(int argc, char** argv) {
   suite_cmd->add_option("--recordings", suite_recordings, "Recorded traffic")->required();
   suite_cmd->add_option("-o,--out", suite_out, "The suite's folder")->required();
 
+  optum::ServeOptions serve_opt;
+  auto* serve_cmd = app.add_subcommand("serve", "The builder's suite as a web app: sign-in, the suite, the mock back end, hot reload");
+  serve_cmd->footer(
+      "Example: optum serve --model demo/model.json --recordings demo/recordings --users ~/.config/optum/users.json\n"
+      "Listens on 127.0.0.1 only: open http://127.0.0.1:8400/ (the downloadable app), or reach it through a\n"
+      "Cloudflare Tunnel (the web app; docs/serve.md). Add users first: optum users add NAME --role admin --users FILE");
+  serve_cmd->add_option("--model", serve_opt.model, "A model from optum model -f json")->required();
+  serve_cmd->add_option("--recordings", serve_opt.recordings, "Recorded traffic (watched: a change rebuilds the suite)")->required();
+  serve_cmd->add_option("--users", serve_opt.users, "The users file (optum users add)")->required();
+  serve_cmd->add_option("--port", serve_opt.port, "The port on 127.0.0.1 (0: any free one)")->capture_default_str();
+  serve_cmd->add_option("--dev-template", serve_opt.dev_template,
+                        "Read the page template from this file on every build and watch it (front-end work)");
+  serve_cmd->add_flag("--secure-cookies", serve_opt.secure_cookies, "Mark cookies Secure: when it's reached over https (the tunnel)");
+  serve_cmd->add_option("--session-hours", serve_opt.session_hours, "How long a sign-in lasts")->capture_default_str();
+
+  std::string users_file, users_name, users_role = "viewer";
+  auto* users_cmd = app.add_subcommand("users", "Who may sign in to optum serve");
+  users_cmd->require_subcommand(1);
+  auto* users_add = users_cmd->add_subcommand("add", "Add a user, or set an existing one's role and password (asked for, never an argument)");
+  users_add->add_option("name", users_name, "The user name")->required();
+  users_add->add_option("--role", users_role, "admin or viewer")->capture_default_str();
+  auto* users_rm = users_cmd->add_subcommand("remove", "Remove a user");
+  users_rm->add_option("name", users_name, "The user name")->required();
+  auto* users_ls = users_cmd->add_subcommand("list", "The users and their roles");
+  for (auto* c : {users_add, users_rm, users_ls}) c->add_option("--users", users_file, "The users file")->required();
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -842,6 +891,25 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*serve_cmd) {
+      serve_opt.log = [](const std::string& line) { std::cerr << line << std::endl; };
+      return optum::serve(serve_opt);
+    }
+    if (*users_cmd) {
+      if (*users_add) {
+        const std::string pw = read_password("password for " + users_name + " (12 characters or more): ");
+        optum::users_add(users_file, users_name, users_role, pw);
+        std::cerr << users_name << " (" << users_role << ") -> " << users_file << "\n";
+        return 0;
+      }
+      if (*users_rm) {
+        if (!optum::users_remove(users_file, users_name)) throw optum::IrError("no user " + users_name);
+        std::cerr << "removed " << users_name << "\n";
+        return 0;
+      }
+      for (const auto& u : optum::users_list(users_file)) std::cout << u["user"].get<std::string>() << "\t" << u["role"].get<std::string>() << "\n";
+      return 0;
     }
     if (*suite_cmd) {
       std::ifstream mi(suite_model);

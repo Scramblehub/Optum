@@ -21,6 +21,7 @@ namespace optum {
 struct SuiteInputs {
   nlohmann::ordered_json model;       // optum model -f json (never-used components, capabilities)
   std::filesystem::path recordings;   // recorded traffic
+  std::string template_html;          // the page template; empty: the one compiled in (optum serve --dev-template)
 };
 
 // The suite's files: name -> content.

@@ -50,3 +50,7 @@
 	path = External_Libraries/corpus/parson
 	url = https://github.com/kgabis/parson.git
 	shallow = true
+[submodule "External_Libraries/cpp-httplib"]
+	path = External_Libraries/cpp-httplib
+	url = https://github.com/yhirose/cpp-httplib.git
+	shallow = true
