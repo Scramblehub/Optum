@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optum builder's suite</title>
+<style>
+/* The builder's suite (docs/plans/builders-suite.md): for the person building the company's screens.
+   Same tokens as the console: the validated reference palette's roles; status colour only for state. */
+.viz-root { color-scheme: light; --page: #f9f9f7; --surface-1: #fcfcfb; --text-primary: #0b0b0b; --text-secondary: #52514e;
+  --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10); --series-1: #2a78d6; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .viz-root { color-scheme: dark; --page: #0d0d0d;
+  --surface-1: #1a1a19; --text-primary: #f0efec; --text-secondary: #c3c2b7; --grid: #2c2c2a; --axis: #383835;
+  --border: rgba(255,255,255,0.10); --series-1: #3987e5; } }
+:root[data-theme="dark"] .viz-root { color-scheme: dark; --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #f0efec;
+  --text-secondary: #c3c2b7; --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10); --series-1: #3987e5; }
+body { margin: 0; }
+.viz-root { background: var(--page); color: var(--text-primary); min-height: 100vh; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { padding: 20px 28px 4px; } header h1 { font-size: 20px; margin: 0 0 4px; } header p { margin: 0; color: var(--text-secondary); }
+main { padding: 16px 28px 48px; max-width: 1300px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.card h2 { font-size: 16px; margin: 0 0 4px; } .lead { margin: 0 0 12px; color: var(--text-secondary); }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; color: var(--text-secondary); font-size: 13px; border-bottom: 1px solid var(--axis); padding: 6px 8px; }
+td { border-bottom: 1px solid var(--grid); padding: 6px 8px; vertical-align: top; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.nowrap { white-space: nowrap; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.state { border: 1px solid var(--axis); border-radius: 8px; padding: 8px 12px; background: var(--page); }
+.state small { display: block; color: var(--text-secondary); }
+.arrow { color: var(--series-1); font-weight: 700; }
+.bar { display: inline-block; height: 10px; background: var(--series-1); border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
+.empty { color: var(--muted); font-style: italic; }
+details summary { cursor: pointer; color: var(--text-secondary); }
+button { background: none; border: 1px solid var(--border); color: var(--text-secondary); border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; float: right; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<header>
+  <button id="theme" type="button">Light / dark</button>
+  <h1>Builder's suite</h1>
+  <p>For building the company's screens: what's used today, the entities, the rules each screen must respect, and a mock back end. Everything here was learned from recorded traffic.</p>
+</header>
+<main id="main"></main>
+</div>
+<script id="suite-data" type="application/json">{"usage":[{"system":"accounting","operation":"rpc res.partner.search","calls":55,"by":["nightly-sync (55)"],"statuses":{"200":55}},{"system":"accounting","operation":"rpc account.move.create","calls":55,"by":["nightly-sync (55)"],"statuses":{"200":55}},{"system":"accounting","operation":"rpc account.move.action_post","calls":55,"by":["nightly-sync (55)"],"statuses":{"200":55}},{"system":"crm","operation":"POST /api/v1/Contact","calls":38,"by":["nightly-sync (38)"],"statuses":{"200":27,"409":11}},{"system":"crm","operation":"GET /api/v1/Contact","calls":7,"by":["staff-portal (7)"],"statuses":{"200":7}},{"system":"hooks","operation":"POST /stripe-events","calls":71,"by":["stripe (71)"],"statuses":{"200":71}},{"system":"payments","operation":"POST /v1/charges","calls":71,"by":["storefront (71)"],"statuses":{"200":67,"402":4}},{"system":"shop","operation":"PUT /wp-json/wc/v3/orders/{}","calls":160,"by":["payments-webhook (71)","warehouse-app (61)","staff-portal (28)"],"statuses":{"200":160}},{"system":"shop","operation":"GET /wp-json/wc/v3/orders/{}","calls":115,"by":["warehouse-app (61)","staff-portal (30)","machine-ae6485a8 (24)"],"statuses":{"200":108,"404":7}},{"system":"shop","operation":"POST /wp-json/wc/v3/orders","calls":87,"by":["storefront (87)"],"statuses":{"201":81,"400":6}},{"system":"shop","operation":"GET /wp-json/wc/v3/products","calls":7,"by":["storefront (7)"],"statuses":{"200":7}},{"system":"shop","operation":"GET /wp-json/wc/v3/orders","calls":7,"by":["staff-portal (7)"],"statuses":{"200":7}},{"system":"shop","operation":"GET /wp-json/wc/v3/customers","calls":7,"by":["staff-portal (7)"],"statuses":{"200":7}}],"entities":[{"system":"crm","name":"Contact","type":"Contact","fields":23,"schema":{"type":"object","properties":{"accountName":{"type":"null"},"addressCity":{"type":"string"},"createdAt":{"type":"string"},"data":{"type":"object","properties":{"emailAddress":{"type":"string"}}},"description":{"type":"string"},"emailAddress":{"type":"string"},"firstName":{"type":"string"},"id":{"type":"string"},"lastName":{"type":"string"},"list":{"type":"array","items":{"type":"object","properties":{"accountName":{"type":"null"},"addressCity":{"type":"string"},"createdAt":{"type":"string"},"description":{"type":"string"},"emailAddress":{"type":"string"},"firstName":{"type":"string"},"id":{"type":"string"},"lastName":{"type":"string"},"phoneNumber":{"type":"string"}}}},"phoneNumber":{"type":"string"},"reason":{"type":"string"},"total":{"type":"number"}}}},{"system":"hooks","name":"stripe-events","type":"StripeEvent","fields":9,"schema":{"type":"object","properties":{"data":{"type":"object","properties":{"object":{"type":"object","properties":{"amount":{"type":"number"},"failure_code":{"type":"string"},"id":{"type":"string"},"metadata":{"type":"object","properties":{"order_id":{"type":"string"}}}}}}},"received":{"type":"boolean"},"type":{"type":"string"}}}},{"system":"payments","name":"charges","type":"Charge","fields":20,"schema":{"type":"object","properties":{"amount":{"type":"number"},"captured":{"type":"boolean"},"currency":{"type":"string"},"error":{"type":"object","properties":{"charge":{"type":"string"},"code":{"type":"string"},"decline_code":{"type":"string"},"message":{"type":"string"},"type":{"type":"string"}}},"id":{"type":"string"},"metadata":{"type":"object","properties":{"order_id":{"type":"string"}}},"object":{"type":"string"},"outcome":{"type":"object","properties":{"risk_level":{"type":"string"},"type":{"type":"string"}}},"paid":{"type":"boolean"},"receipt_email":{"type":"string"},"source":{"type":"string"},"status":{"type":"string"}}}},{"system":"shop","name":"customers","type":"Customer","fields":16,"schema":{"type":"object","properties":{"billing":{"type":"object","properties":{"address_1":{"type":"string"},"city":{"type":"string"},"country":{"type":"string"},"email":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"phone":{"type":"string"},"postcode":{"type":"string"}}},"date_created":{"type":"string"},"email":{"type":"string"},"first_name":{"type":"string"},"id":{"type":"number"},"is_paying_customer":{"type":"boolean"},"last_name":{"type":"string"},"orders_count":{"type":"number"}}}},{"system":"shop","name":"orders","type":"Order","fields":30,"schema":{"type":"object","properties":{"billing":{"type":"object","properties":{"address_1":{"type":"string"},"city":{"type":"string"},"country":{"type":"string"},"email":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"phone":{"type":"string"},"postcode":{"type":"string"}}},"code":{"type":"string"},"currency":{"type":"string"},"customer_id":{"type":"number"},"customer_note":{"type":"string"},"data":{"type":"object","properties":{"status":{"type":"number"}}},"date_created":{"type":"string"},"date_modified":{"type":"string"},"id":{"type":"number"},"line_items":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price":{"type":"number"},"product_id":{"type":"number"},"quantity":{"type":"number"},"sku":{"type":"string"},"total":{"type":"string"}}}},"message":{"type":"string"},"payment_method":{"type":"string"},"status":{"type":"string"},"total":{"type":"string"},"transaction_id":{"type":"string"}}}},{"system":"shop","name":"products","type":"Product","fields":11,"schema":{"type":"object","properties":{"categories":{"type":"array","items":{"type":"object","properties":{"id":{"type":"number"},"name":{"type":"string"}}}},"id":{"type":"number"},"name":{"type":"string"},"price":{"type":"string"},"regular_price":{"type":"string"},"sku":{"type":"string"},"status":{"type":"string"},"stock_quantity":{"type":"number"},"stock_status":{"type":"string"}}}}],"lifecycles":[{"system":"shop","entity":"orders","states":["pending","processing","cancelled","failed","completed","on-hold","refunded"],"transitions":{"pending -> processing":67,"processing -> completed":61,"processing -> on-hold":8,"on-hold -> processing":8,"pending -> cancelled":6,"completed -> refunded":6,"pending -> failed":4}}],"never_used":[{"component":"n8n:abandoned-basket-email","why":"never ran in the recorded window, and nothing in the code depends on it"},{"component":"cron:christmas-gift-cards","why":"never ran in the recorded window: scheduled for December only (seasonal), so a week in November can't show it"}],"capabilities":[],"files":["openapi.json","types.ts","mock_server.py","data.json","suite.json"]}</script>
+<script>
+"use strict";
+// Labels come from the company's tools: inserted as text only, never as HTML.
+const D = JSON.parse(document.getElementById("suite-data").textContent);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const k of kids.flat()) if (k !== null && k !== undefined) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+};
+const main = document.getElementById("main");
+
+// What's used today: the screens worth building are the operations people's work goes through.
+const max = Math.max(1, ...D.usage.map(u => u.calls));
+main.append(el("div", { class: "card" }, el("h2", {}, "What's used today"),
+  el("p", { class: "lead" }, "Every operation seen in the recordings, how often, and by whom. What isn't here wasn't used: don't build a screen for it."),
+  el("table", {}, el("thead", {}, el("tr", {}, ["System", "Operation", "Calls", "By", "Answers"].map(h => el("th", {}, h)))),
+    el("tbody", {}, D.usage.map(u => el("tr", {}, el("td", { class: "nowrap" }, u.system), el("td", { class: "nowrap" }, el("code", {}, u.operation)),
+      el("td", { class: "nowrap" }, el("span", { class: "bar", style: `width:${Math.max(2, 120 * u.calls / max)}px` }), String(u.calls)),
+      el("td", {}, u.by.join(", ")), el("td", {}, Object.entries(u.statuses).map(([s, n]) => `${s}: ${n}`).join(", "))))))));
+
+// Lifecycles: the buttons a screen shows in each state are the transitions out of it.
+main.append(el("div", { class: "card" }, el("h2", {}, "Rules: lifecycles"),
+  el("p", { class: "lead" }, "Each entity's statuses, in the order seen, with how often each change happened. In a given state, offer only the changes leading out of it: the mock back end refuses any other."),
+  D.lifecycles.length ? D.lifecycles.map(l => el("div", {}, el("strong", {}, `${l.system}: ${l.entity}`),
+    el("div", { class: "flow" }, l.states.flatMap((s, i) => {
+      const out = Object.entries(l.transitions).filter(([t]) => t.startsWith(s + " -> "));
+      const box = el("span", { class: "state" }, s, el("small", {}, out.length ? "can go to " + out.map(([t, n]) => `${t.split(" -> ")[1]} (seen ${n}×)`).join(", ") : "final"));
+      return i < l.states.length - 1 ? [box, el("span", { class: "arrow", "aria-hidden": "true" }, "→")] : [box];
+    })))) : el("p", { class: "empty" }, "No status changes seen.")));
+
+// Entities: the fields a form or a detail view can show.
+main.append(el("div", { class: "card" }, el("h2", {}, "Entities"),
+  el("p", { class: "lead" }, "The fields seen on each entity, with their types (types.ts has them as TypeScript). A field seen once isn't a field always there: treat every one as optional."),
+  D.entities.map(e => el("details", {}, el("summary", {}, `${e.system}: ${e.name} (${e.type}, ${e.fields} fields)`),
+    el("pre", { class: "mono" }, JSON.stringify(e.schema, null, 1).slice(0, 6000))))));
+
+// Never used: screens not to build.
+main.append(el("div", { class: "card" }, el("h2", {}, "Never used"),
+  el("p", { class: "lead" }, "Flows that exist but never ran while the company was recorded: ask before building anything for them (a seasonal flow may simply not have come round yet)."),
+  D.never_used.length ? el("ul", {}, D.never_used.map(n => el("li", {}, el("code", {}, n.component), ": ", n.why))) : el("p", { class: "empty" }, "Nothing.")));
+
+// The files.
+main.append(el("div", { class: "card" }, el("h2", {}, "In this folder"),
+  el("ul", {}, el("li", {}, el("code", {}, "openapi.json"), ": the REST operations in use, as OpenAPI 3.1, request and response fields typed"),
+    el("li", {}, el("code", {}, "types.ts"), ": a TypeScript interface per entity"),
+    el("li", {}, el("code", {}, "mock_server.py"), " and ", el("code", {}, "data.json"), ": a local mock back end (", el("code", {}, "python3 mock_server.py"),
+      ") with pseudonymised records, enforcing the lifecycles above"))));
+
+document.getElementById("theme").addEventListener("click", () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+});
+</script>
+</body>
+</html>

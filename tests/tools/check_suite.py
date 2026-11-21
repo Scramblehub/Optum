@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([OPTUM, "suite", "--model", os.path.join(d, "model.json"), "--recordings", recs, "-o", out],
                    check=True, capture_output=True)
     files = sorted(os.listdir(out))
-    assert files == ["data.json", "index.html", "mock_server.py", "openapi.json", "types.ts"], files
+    assert files == ["data.json", "index.html", "mock_server.py", "openapi.json", "suite.json", "types.ts"], files
 
     api = json.load(open(os.path.join(out, "openapi.json")))
     assert api["openapi"].startswith("3.1"), api["openapi"]
@@ -79,6 +79,7 @@ with tempfile.TemporaryDirectory() as d:
     assert html.startswith("<!DOCTYPE html>") and "/*SUITE_DATA*/" not in html
     assert evil not in html, "a hostile label never appears raw in the page"
     page = json.loads(re.search(r'<script id="suite-data" type="application/json">(.*?)</script>', html, re.S).group(1))
+    assert page == json.load(open(os.path.join(out, "suite.json"))), "suite.json is the page's data"
     assert any(evil in by for u in page["usage"] for by in u["by"]), "the label survives as data"
     assert page["lifecycles"][0]["transitions"] == {"pending -> processing": 8, "processing -> completed": 8}, page["lifecycles"]
     assert page["never_used"] == [{"component": "n8n:winter-sale", "why": "never ran in the recorded window"}], page["never_used"]
