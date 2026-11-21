@@ -105,6 +105,38 @@ This sharpens the builder's suite's "what's used today" and "task maps", and the
 selection kept across them. The isometric view suits the system map. Workflow playback (animated
 paths, thicker where more frequent, before and after a change) suits task maps.
 
+## 8. Workflows by team and person (after the first POC)
+
+The same capability is often done differently by different teams or people, and the differences are
+where the improvements are. Mining workflows with a *who* dimension shows:
+
+- **variants per team:** one team's orders take an extra review step another team's skip, with the
+  same outcome: a step to remove or standardise;
+- **hand-offs and waiting:** where cases wait between people or teams (usually the slowest part);
+- **rework:** loops where a case goes back a step;
+- **manual repetition:** one person doing the same small step many times a day, a prime target
+  for an automation Optum can generate;
+- **natural experiments** for the step combine/split/reorder search: teams that already order the
+  steps differently show from real outcomes which order works better.
+
+It optimises the **process, not the person**:
+
+- findings are about the work ("this path takes an extra step"), never a judgement of a worker;
+  per-person figures are raw numbers (cases, steps, times), with no scores or rankings;
+- a team finding needs a minimum group (five people and enough cases, by default), so a team view
+  can't single anyone out; per-person views exist only where the company switches them on, for the
+  roles it authorises, and each employee can see their own;
+- people are pseudonymous (the company's key, as for customer data); teams come from an org mapping
+  the company declares;
+- a proposed change to a workflow is a plan like any other: replayed and approved before anything
+  changes;
+- where the law requires it (employee data in much of the EU: a stated basis, telling staff,
+  consulting a works council), the company settles it before the view is on; Optum shows numbers
+  and makes no decisions about people.
+
+Needs: each step's actor from the tools' own user fields (as a pseudonymous token), a declared team
+mapping, and the model's workflows grouped by team, each figure with its support.
+
 ## Order
 
 | # | Work | Sharpens | When |
@@ -116,3 +148,4 @@ paths, thicker where more frequent, before and after a change) suits task maps.
 | 5 | Counterfactual architecture | `feat/what-if` | as planned |
 | 6 | Facts and estimates in the cost model | `feat/cost-model` | as planned |
 | 7 | Interface usage and accessibility: navigation graph and mismatch per role, from recorded UI sessions (the shop's admin first) | builder's suite, console | after the console skeleton |
+| 8 | Workflows by team and person: variants, hand-offs, rework, repetition per group; process findings, raw numbers per person, opt-in | the workflow mining in `optum model` | after the first POC |
