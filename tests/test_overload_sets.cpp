@@ -38,6 +38,12 @@ const Edge* call(const Graph& g, const std::string& from, const std::string& to)
   return nullptr;
 }
 
+// The caller's `unresolved_calls`: unnarrowed sets, kept as evidence, not edges.
+nlohmann::json unresolved(const Graph& g, const std::string& id) {
+  const auto i = g.find(id);
+  return i ? g.node(*i).attrs.value("unresolved_calls", nlohmann::json::array()) : nlohmann::json::array();
+}
+
 std::size_t calls_from(const Graph& g, const std::string& from) {
   std::size_t n = 0;
   for (const Edge& e : g.edges()) n += e.kind == EdgeKind::Calls && g.node(e.from).id == from;
@@ -119,8 +125,8 @@ TEST_CASE("overload sets, python: defaults, *args, **kwargs and keyword names") 
   check_set(call(g, "py:m.three", "py:m.C.go"), {"arg_count"}, 2);
   CHECK_FALSE(call(g, "py:m.three", "py:m.A.go"));
   // go(*xs): the count is unknown, nothing is ruled out by it.
-  CHECK(call(g, "py:m.star", "py:m.A.go"));
-  CHECK(call(g, "py:m.star", "py:m.C.go"));
+  CHECK_FALSE(call(g, "py:m.star", "py:m.A.go"));  // unnarrowed: kept on the caller, not an edge
+  CHECK(unresolved(g, "py:m.star").size() == 1);
   // run(fast=1): K has that keyword-only parameter, M takes any keyword; L requires `slow`.
   check_set(call(g, "py:m.kw", "py:m.K.run"), {"arg_count"}, 2);
   check_set(call(g, "py:m.kw", "py:m.M.run"), {"arg_count"}, 2);
@@ -171,9 +177,14 @@ TEST_CASE("overload sets, python: a receiver named after its class") {
           "    other.process(1)\n");
   const Graph g = extract_python(d.root);
   check_set(call(g, "py:m.f", "py:m.Option.process"), {"receiver_name"});
-  // `other` says nothing: both candidates, unnarrowed.
-  check_set(call(g, "py:m.g", "py:m.Argument.process"), nlohmann::json::array(), 2);
-  check_set(call(g, "py:m.g", "py:m.Option.process"), nlohmann::json::array(), 2);
+  // `other` says nothing: nothing narrowed, so no edge; both candidates are kept on the caller.
+  CHECK(calls_from(g, "py:m.g") == 0);
+  const auto u = unresolved(g, "py:m.g");
+  REQUIRE(u.size() == 1);
+  CHECK(u[0]["name"] == "process");
+  CHECK(u[0]["line"] == 10);
+  CHECK(u[0]["candidates"] == nlohmann::json::array({"py:m.Option.process", "py:m.Argument.process"}));
+  CHECK(unresolved(g, "py:m.f").empty());
 }
 
 TEST_CASE("overload sets, python: more than three candidates, no edge; exact edges stay") {
@@ -219,14 +230,19 @@ TEST_CASE("overload sets, js: too many arguments rules a candidate out; rest and
           "class Q { stir(a) {} }\n"
           "function f(x) { x.stir(1, 2, 3); }\n");
   const Graph g = extract_js_files(d.root, {"m.js"});
-  // put(1): A, B and C all take it (JavaScript leaves missing arguments undefined): no narrowing, three left.
-  check_set(call(g, "js:m.js#one", "js:m.js#A.put"), nlohmann::json::array(), 3);
+  // put(1): A, B and C all take it (JavaScript leaves missing arguments undefined): nothing narrowed,
+  // so no edge; the three are kept on the caller.
+  CHECK(calls_from(g, "js:m.js#one") == 0);
+  const auto u = unresolved(g, "js:m.js#one");
+  REQUIRE(u.size() == 1);
+  CHECK(u[0]["candidates"].size() == 3);
   // put(1, 2): A takes one.
   check_set(call(g, "js:m.js#two", "js:m.js#B.put"), {"arg_count"}, 2);
   check_set(call(g, "js:m.js#two", "js:m.js#C.put"), {"arg_count"}, 2);
   CHECK_FALSE(call(g, "js:m.js#two", "js:m.js#A.put"));
   // A spread's count is unknown.
-  CHECK(call(g, "js:m.js#spread", "js:m.js#A.put"));
+  CHECK_FALSE(call(g, "js:m.js#spread", "js:m.js#A.put"));  // unnarrowed: kept on the caller
+  CHECK(unresolved(g, "js:m.js#spread").size() == 1);
   // stir(1, 2, 3): P reads `arguments`; Q declares one.
   check_set(call(g, "js:m.js#f", "js:m.js#P.stir"), {"arg_count"});
   CHECK_FALSE(call(g, "js:m.js#f", "js:m.js#Q.stir"));
@@ -262,7 +278,8 @@ TEST_CASE("overload sets, js: a receiver named after its class") {
   const Graph g = extract_js_files(d.root, {"m.js"});
   check_set(call(g, "js:m.js#Lexer.run", "js:m.js#Tokenizer.br"), {"receiver_name"});
   CHECK_FALSE(call(g, "js:m.js#Lexer.run", "js:m.js#Renderer.br"));
-  check_set(call(g, "js:m.js#Lexer.other", "js:m.js#Renderer.br"), nlohmann::json::array(), 2);
+  CHECK(calls_from(g, "js:m.js#Lexer.other") == 0);
+  CHECK(unresolved(g, "js:m.js#Lexer.other").size() == 1);
 }
 
 TEST_CASE("overload sets, js: TypeScript overload signatures; required parameters count only in TypeScript") {
@@ -285,8 +302,7 @@ TEST_CASE("overload sets, js: TypeScript overload signatures; required parameter
   CHECK_FALSE(call(g, "js:m.ts#f", "js:m.ts#A.put"));
   // lookup(): both need `a` in TypeScript: nothing left.
   CHECK(calls_from(g, "js:m.ts#g") == 0);
-  CHECK(call(g, "js:m.ts#h", "js:m.ts#C.lookup"));
-  CHECK(call(g, "js:m.ts#h", "js:m.ts#D.lookup"));
+  CHECK(unresolved(g, "js:m.ts#h").size() == 1);
 }
 
 TEST_CASE("overload sets, js: a static and an instance member of one class keep the receiver-form edge") {
@@ -350,7 +366,7 @@ TEST_CASE("overload sets: a stronger rule or an exact edge to the same target ke
           "    def put(self, a):\n"
           "        pass\n"
           "class B:\n"
-          "    def put(self, a):\n"
+          "    def put(self, a, b):\n"
           "        pass\n"
           "def f(x):\n"
           "    a = A()\n"
@@ -367,8 +383,7 @@ TEST_CASE("overload sets: a stronger rule or an exact edge to the same target ke
   CHECK(typed->attrs["also_via"] == nlohmann::json::array({"overload_set"}));
   CHECK_FALSE(typed->attrs.contains("candidates"));
   CHECK_FALSE(typed->attrs.contains("narrowed_by"));
-  // B is only in the set.
-  check_set(call(g, "py:m.f", "py:m.B.put"), nlohmann::json::array(), 2);
+  CHECK_FALSE(call(g, "py:m.f", "py:m.B.put"));
   // An exact edge stays exact, without set attributes.
   const Edge* exact = call(g, "py:m.g", "py:m.A.put");
   REQUIRE(exact);

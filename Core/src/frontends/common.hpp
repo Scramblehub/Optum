@@ -6,6 +6,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -140,6 +141,33 @@ inline bool name_hints_class(std::string_view ident, std::string_view cls) {
   if (a.size() < 4 || b.size() < 4) return false;
   return a == b || (a.size() > b.size() ? a.ends_with(b) : b.ends_with(a));
 }
+
+// An unnarrowed set (2-3 candidates, nothing told them apart) is no edge: the candidates are kept
+// on the caller node as `attrs.unresolved_calls: [{name, line, candidates: [ids]}]`, so the evidence
+// stays visible without counting as a call. A frontend emits it as an EdgeOut carrying
+// `attrs.__unresolved` (see unresolved_edge_attrs) and UnresolvedCalls::take()s it when assembling.
+constexpr std::size_t kMaxUnresolvedCalls = 20;  // per caller
+
+inline nlohmann::json unresolved_entry(const std::string& name, std::uint32_t line, const std::vector<std::string>& ids) {
+  return {{"name", name}, {"line", line}, {"candidates", ids}};
+}
+
+struct UnresolvedCalls {
+  std::map<std::string, nlohmann::json> by_caller;
+  void take(const std::string& caller, nlohmann::json entry) {
+    auto& list = by_caller.try_emplace(caller, nlohmann::json::array()).first->second;
+    if (list.size() < kMaxUnresolvedCalls) list.push_back(std::move(entry));
+  }
+  void apply(Graph& g) {
+    for (auto& [caller, list] : by_caller) {
+      const auto idx = g.find(caller);
+      if (!idx) continue;
+      Node n = g.node(*idx);
+      n.attrs["unresolved_calls"] = std::move(list);
+      g.add_node(std::move(n));
+    }
+  }
+};
 
 inline void set_overload_attrs(nlohmann::json& attrs, const std::vector<std::string>& narrowed_by, std::size_t candidates) {
   attrs["via"] = "overload_set";

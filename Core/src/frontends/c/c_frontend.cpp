@@ -1369,8 +1369,17 @@ class Linker {
     const fs::path dir = fs::path(p_.mods[std::size_t(m_)].path).parent_path();
     narrow("same_directory", [&](const FnRef& r) { return fs::path(p_.mods[std::size_t(r.mod)].path).parent_path() == dir; });
     // Several definitions and nothing known to tell them apart (platform variants, interposers like
-    // a test's own fopen) is a name collision, not evidence: no edge. Round-3 tuning: 10k such edges on libuv, under 1% in the compiler's graph.
-    if (by.empty() || cand.size() > frontends::kMaxOverloadCandidates) return;
+    // a test's own fopen) is a name collision, not evidence: no edge (10k of them on libuv, under 1%
+    // in the compiler's graph); the candidates go on the caller (unresolved_calls).
+    if (cand.size() > frontends::kMaxOverloadCandidates) return;
+    if (by.empty()) {  // nothing told the candidates apart: evidence on the caller, no edge
+      if (cand.size() < 2) return;
+      std::vector<std::string> ids;
+      for (const FnRef& r : cand) ids.push_back(p_.id(r));
+      emit(caller(cs), "?unresolved:" + name + ":" + std::to_string(cs.line), EdgeKind::Calls, Confidence::Inferred, cs.line,
+           {{"__unresolved", frontends::unresolved_entry(name, cs.line, ids)}});
+      return;
+    }
     for (const FnRef& r : cand) {
       nlohmann::json a = attrs_for(cs, "overload_set");
       frontends::set_overload_attrs(a, by, cand.size());
@@ -1810,9 +1819,14 @@ Graph extract_c_files(const fs::path& root, const std::vector<fs::path>& rel_fil
       g.add_node(std::move(n));
     }
   }
+  frontends::UnresolvedCalls unresolved;
   for (std::size_t mi = 0; mi < project.mods.size(); ++mi) {
     for (EdgeOut& eo : edges[mi]) {
       if (eo.new_node) g.add_node(std::move(*eo.new_node));
+      if (eo.attrs.contains("__unresolved")) {
+        unresolved.take(eo.from, std::move(eo.attrs["__unresolved"]));
+        continue;
+      }
       const auto from = g.find(eo.from), to = g.find(eo.to);
       if (!from || !to) continue;
       Edge e;
@@ -1826,6 +1840,7 @@ Graph extract_c_files(const fs::path& root, const std::vector<fs::path>& rel_fil
       g.add_edge(std::move(e));
     }
   }
+  unresolved.apply(g);
   if (stats) {
     stats->files = 0;
     stats->build_database = build.found;

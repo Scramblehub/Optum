@@ -77,7 +77,7 @@ share is resolved to the set of candidates and narrowed by what is known (argume
 or TypeScript signatures, receiver form, a receiver named after its class). One to three candidates
 left: an inferred `calls` edge to each with `attrs.via: "overload_set"`; `attrs.narrowed_by` is an
 array of the narrowing kinds that removed at least one candidate (absent when none did) and
-`attrs.candidates` is the number left (2 or 3; absent for one). More than three: no edge. It is the
+`attrs.candidates` is the number left (2 or 3; absent for one). Only when at least one kind applied. More than three: nothing. A set of 2-3 candidates that nothing narrowed adds no edge (such guesses were right about 44% of the time in JS, 77% in Python); the caller node gets `attrs.unresolved_calls`, an array (at most 20) of `{name, line, candidates: [ids]}`, so the evidence stays visible without counting as a call. It is the
 weakest rule: when an exact edge or another rule reaches the same target, `overload_set` is listed in
 `also_via` and the set's `narrowed_by` and `candidates` are dropped.
 

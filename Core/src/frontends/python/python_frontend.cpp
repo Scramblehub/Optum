@@ -1519,6 +1519,13 @@ class Linker {
       }
     }
     if (cand.empty() || cand.size() > frontends::kMaxOverloadCandidates) return;
+    if (by.empty()) {  // nothing told the candidates apart: evidence on the caller, no edge
+      std::vector<std::string> ids;
+      for (const DefRef& r : cand) ids.push_back(p_.id(r));
+      emit(id(cs.scope), "?unresolved:" + cs.callee.text + ":" + std::to_string(cs.line), EdgeKind::Calls, Confidence::Inferred, cs.line,
+           {{"__unresolved", frontends::unresolved_entry(cs.callee.text, cs.line, ids)}});
+      return;
+    }
     nlohmann::json extra = nlohmann::json::object();
     frontends::set_overload_attrs(extra, by, cand.size());
     for (const DefRef& r : cand) call_edge(cs, r, Confidence::Inferred, "overload_set", &extra);
@@ -1901,9 +1908,14 @@ Graph extract_python_files(const fs::path& root, const std::vector<fs::path>& re
       }
     }
   }
+  frontends::UnresolvedCalls unresolved;
   for (std::size_t mi = 0; mi < project.mods.size(); ++mi) {
     for (EdgeOut& eo : edges[mi]) {
       if (eo.new_node) g.add_node(std::move(*eo.new_node));
+      if (eo.attrs.contains("__unresolved")) {
+        unresolved.take(eo.from, std::move(eo.attrs["__unresolved"]));
+        continue;
+      }
       const auto from = g.find(eo.from), to = g.find(eo.to);
       if (!from || !to) continue;
       Edge e;
@@ -1917,6 +1929,7 @@ Graph extract_python_files(const fs::path& root, const std::vector<fs::path>& re
       g.add_edge(std::move(e));
     }
   }
+  unresolved.apply(g);
 
   return g;
 }
