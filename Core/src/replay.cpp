@@ -112,7 +112,14 @@ ojson replay_compare(const ojson& mirror, const json& calls) {
                                               nop.substr(nop.find(' ') + 1) == old_w[i].value("path", ""));
           if (!same_op) why = "write " + std::to_string(i + 1) + ": the candidate did " + nop + ", the old component " + oop;
           else {
-            const std::string d = first_difference(new_w[i]["values"], old_w[i]["values"]);
+            // An RPC call's trailing empty keyword arguments ({}) are the same call as none at all.
+            auto norm = [](json vals) {
+              if (vals.is_array() && !vals.empty() && vals.back().is_object() && vals.back().empty()) vals.erase(vals.size() - 1);
+              return vals;
+            };
+            const bool rpc = old_w[i].value("rpc", false);
+            const std::string d = rpc ? first_difference(norm(new_w[i]["values"]), norm(old_w[i]["values"]))
+                                      : first_difference(new_w[i]["values"], old_w[i]["values"]);
             if (!d.empty()) why = "write " + std::to_string(i + 1) + " (" + nop + ") differs at " + d;
           }
         }

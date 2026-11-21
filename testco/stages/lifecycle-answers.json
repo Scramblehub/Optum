@@ -1,0 +1,91 @@
+{
+ "about": "A person's answers to the plan for the orders-lifecycle capability (the payment webhook, the n8n flow and the nightly script planned as one service), and how to reach each system.",
+ "target": "capability:orders lifecycle",
+ "service": "orders-lifecycle-generated",
+ "systems": {
+  "shop": {
+   "kind": "rest",
+   "url_env": "SHOP_URL",
+   "url_default": "http://shop.testco.internal:8080",
+   "auth_env": [
+    "SHOP_USER",
+    "SHOP_PASSWORD"
+   ]
+  },
+  "accounting": {
+   "kind": "odoo-jsonrpc",
+   "url_env": "ACCOUNTING_URL",
+   "url_default": "http://accounting.testco.internal:8069/jsonrpc",
+   "db_env": "ACCOUNTING_DB",
+   "uid_env": "ACCOUNTING_UID",
+   "password_env": "ACCOUNTING_PASSWORD"
+  }
+ },
+ "case_read": {
+  "system": "shop",
+  "path": "/wp-json/wc/v3/orders/{}",
+  "why": "the old flow found orders by polling the list; a service woken by an event reads its one order by id (the shop's documented order endpoint, also used by the webhook and the stage-1 service)"
+ },
+ "answers": {
+  "rpc account.move.create → args[0][0].invoice_line_ids[*][2].tax_ids[0][2][0]": {
+   "lookup": {
+    "system": "accounting",
+    "model": "account.tax",
+    "domain": [
+     [
+      "name",
+      "=",
+      "VAT 20% (incl.)"
+     ],
+     [
+      "type_tax_use",
+      "=",
+      "sale"
+     ]
+    ]
+   },
+   "why": "the UK sales tax with prices including VAT, found by name: record ids differ between installations"
+  },
+  "rpc account.move.create → args[0][0].partner_id": {
+   "when_not_found": "create",
+   "create": {
+    "system": "accounting",
+    "model": "res.partner",
+    "values": {
+     "name": {
+      "join": [
+       "order.billing.first_name",
+       "order.billing.last_name"
+      ],
+      "sep": " "
+     },
+     "email": {
+      "copy": "order.billing.email"
+     }
+    }
+   },
+   "why": "a first-time customer is created from the order's billing details, as the company's nightly script does"
+  },
+  "trigger": {
+   "event": {
+    "path": "/stripe-events",
+    "type": "charge.succeeded",
+    "case_id": "data.object.metadata.order_id",
+    "key": "data.object.id"
+   },
+   "why": "the payment event: the webhook's trigger, which the n8n flow's work always followed; one service now does both at once"
+  },
+  "path: PUT /wp-json/wc/v3/orders/{} (status processing)": {
+   "decision": "nothing to add",
+   "why": "orders the webhook marked paid but that were invoiced by a service outside this plan (the owned or generated services); the replacement does both steps itself"
+  },
+  "path: PUT /wp-json/wc/v3/orders/{} (status processing) → rpc account.tax.search → rpc account.move.search_count → rpc res.partner.search → rpc account.move.create → rpc account.move.action_post → PUT /wp-json/wc/v3/orders/{} (status completed)": {
+   "decision": "covered",
+   "why": "the nightly script's way: it looked the tax up by name, which is what the replacement does (the tax answer)"
+  },
+  "path: rpc account.move.search_count → rpc res.partner.search → rpc account.move.create → rpc account.move.action_post → PUT /wp-json/wc/v3/orders/{} (status completed)": {
+   "decision": "doesn't arise",
+   "why": "orders marked paid by something outside these components before the old glue invoiced them; in the replacement nothing else marks orders paid, so every order starts pending"
+  }
+ }
+}

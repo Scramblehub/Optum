@@ -487,7 +487,10 @@ int main(int argc, char** argv) {
   plan_cmd->add_option("--model", plan_model, "A model from optum model -f json")->required();
   plan_cmd->add_option("--recordings", plan_recordings, "Folder of recorded traffic")->required();
   plan_cmd->add_option("--deployment", plan_deployment, "What runs where")->required();
-  plan_cmd->add_option("--target", plan_target, "The component to replace (its id in the model)")->required();
+  std::vector<std::string> plan_targets;
+  std::string plan_capability;
+  plan_cmd->add_option("--target", plan_targets, "A component to replace (its id in the model; repeatable: planned as one)");
+  plan_cmd->add_option("--capability", plan_capability, "Or a capability in the model: its implementations, planned as one");
   plan_cmd->add_option("-f,--format", plan_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   plan_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
@@ -543,7 +546,10 @@ int main(int argc, char** argv) {
   rp_prepare->add_option("--model", rp_model, "A model from optum model -f json")->required();
   rp_prepare->add_option("--recordings", rp_recordings, "Recorded traffic")->required();
   rp_prepare->add_option("--deployment", rp_deployment, "What runs where")->required();
-  rp_prepare->add_option("--target", rp_target, "The old component")->required();
+  std::vector<std::string> rp_targets;
+  std::string rp_capability;
+  rp_prepare->add_option("--target", rp_targets, "An old component (repeatable)");
+  rp_prepare->add_option("--capability", rp_capability, "Or a capability in the model: its implementations");
   rp_prepare->add_option("-o,--out", out_path, "The mirror (JSON)");
   auto* rp_run = replay_cmd->add_subcommand("run", "Run a candidate on the mirror and compare, case by case");
   rp_run->add_option("--service", rp_service, "A generated service's folder")->required();
@@ -725,7 +731,8 @@ int main(int argc, char** argv) {
       pi.model = nlohmann::ordered_json::parse(min);
       pi.recordings = plan_recordings;
       pi.deployment = plan_deployment;
-      pi.target = plan_target;
+      pi.targets = plan_targets;
+      pi.capability = plan_capability;
       const auto plan = optum::plan_service(pi);
       if (plan_format == "json") return write_text(plan.dump(indent) + "\n", out_path);
       return write_text(optum::plan_markdown(plan), out_path);
@@ -794,7 +801,8 @@ int main(int argc, char** argv) {
         pi.model = nlohmann::ordered_json::parse(mi);
         pi.recordings = rp_recordings;
         pi.deployment = rp_deployment;
-        pi.target = rp_target;
+        pi.targets = rp_targets;
+        pi.capability = rp_capability;
         return write_text(optum::replay_prepare(pi).dump() + "\n", out_path);
       }
       if (*rp_run) {

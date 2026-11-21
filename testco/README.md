@@ -489,3 +489,21 @@ is counted (an hour a month running the nightly script by hand, which the model 
 a person): then owning costs 44% less, break-even after 5.6 months (**replace**), and it flips back
 if upkeep passes 0.9 hours a month. Both answers rest on assumptions a real company would set; the
 report says so.
+
+## One service per capability
+
+Plans can be made for a **capability** instead of a component: `optum plan-service --capability
+"orders lifecycle"` plans everything the business does for an order across the components that do
+it (the payment webhook, the n8n flow and the nightly script) as one service. Steps are named by
+what they do, so orders invoiced by the n8n flow and by the nightly script land on the same path;
+the plan describes the work, not which old script did it.
+
+The orders-lifecycle plan (36 orders of evidence, 26 on the main path): mark the order paid (with
+the event's charge id), check for an invoice, find the customer, create the invoice, post it,
+complete the order, from a pending order. Its other paths are questions, each answered with a
+decision in `testco/stages/lifecycle-answers.json` (and in the generated code's header).
+
+Generated into `testco/generated/lifecycle` and **replayed: 26 of 26 orders equivalent** to what the
+three old components did between them, at full coverage. **Live** (`generated-lifecycle`, the
+generated pair and the owned service in shadow): a business day with every check green, 131 orders
+each with one posted invoice, no write the old glue never made and the same invoice fields.
