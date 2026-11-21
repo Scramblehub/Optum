@@ -72,6 +72,15 @@ support for an edge that exists: a rule that would reach a different target adds
 support is its `via` (or "exact") plus `also_via`; the edges resting on one rule alone are the
 ones at risk when that rule changes (`tests/plateau/compare.py --sole-support RULE`).
 
+**Overload sets: `overload_set`, `narrowed_by`, `candidates`.** A call whose name several definitions
+share is resolved to the set of candidates and narrowed by what is known (argument count, `@overload`
+or TypeScript signatures, receiver form, a receiver named after its class). One to three candidates
+left: an inferred `calls` edge to each with `attrs.via: "overload_set"`; `attrs.narrowed_by` is an
+array of the narrowing kinds that removed at least one candidate (absent when none did) and
+`attrs.candidates` is the number left (2 or 3; absent for one). More than three: no edge. It is the
+weakest rule: when an exact edge or another rule reaches the same target, `overload_set` is listed in
+`also_via` and the set's `narrowed_by` and `candidates` are dropped.
+
 ## Locations
 
 ```json

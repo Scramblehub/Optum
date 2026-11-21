@@ -55,7 +55,7 @@ function shutdown(engine) {
 }
 
 // `lex` is a static and an instance method of one class: the receiver's form picks one
-// (narrowed_by receiver_form). A call result gives no guess.
+// (narrowed_by receiver_form). A call result gives no form: both are candidates (overload_set).
 class Host {
   constructor(lexer) {
     this.lexer = lexer

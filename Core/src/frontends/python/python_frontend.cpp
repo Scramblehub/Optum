@@ -60,6 +60,19 @@ struct Binding {
   std::string name;    // for `from`: the imported name
 };
 
+// What a function's parameter list accepts (for narrowing overload sets).
+struct Sig {
+  struct Param {
+    std::string name;
+    bool pos = true;  // can be given positionally (false: keyword-only)
+    bool kw = true;   // can be given by keyword (false: positional-only)
+    bool dflt = false;
+  };
+  std::vector<Param> params;
+  bool varargs = false, varkw = false;
+  bool bound = false;  // a method called through an instance or class: the first parameter is supplied
+};
+
 struct Def {
   std::string name;  // short name; "" for the module itself
   std::string qual;  // dotted path inside the module; "" for the module itself
@@ -79,6 +92,8 @@ struct Def {
   std::unordered_set<std::string> locals;
   std::unordered_map<std::string, Expr> values;  // last simple assignment per local name
   std::vector<std::string> params;               // functions: parameter names, in order
+  Sig sig;                                        // functions: what the (implementation's) parameter list accepts
+  std::vector<Sig> overloads;                     // @overload stubs of this function
   std::unordered_map<std::string, Expr> defaults;  // functions: parameter default values
   std::vector<Expr> returns;                       // functions: returned expressions (first few)
   bool decorated = false;  // a decorator receives it as a value (registration, routes, fixtures)
@@ -101,6 +116,11 @@ struct CallSite {
   // passes to each parameter. Positional ones stop at the first *args; others are Kind::Other.
   std::vector<Expr> args;
   std::vector<std::pair<std::string, Expr>> kwargs;
+  // The call's shape, for narrowing overload sets (calls from source only).
+  bool shape_known = false;
+  int npos = 0;                      // positional arguments before the first *splat
+  bool star = false, dstar = false;  // f(*xs), f(**kw)
+  std::vector<std::string> kw_names;  // every keyword argument
   std::uint32_t line = 0;
   // A builtin that calls a dunder on its argument (len(x) -> x.__len__()), or "for" for a loop
   // over x; callee is then x.<dunder>. Empty for ordinary calls.
@@ -262,10 +282,76 @@ class Summarizer {
     return found;
   }
 
+  // `@overload` / `@typing.overload`: a signature stub, not the implementation.
+  bool is_overload(TSNode fn) const {
+    const TSNode parent = ts_node_parent(fn);
+    if (!ts::is(parent, "decorated_definition")) return false;
+    bool found = false;
+    ts::for_named(parent, [&](TSNode c) {
+      if (!ts::is(c, "decorator")) return;
+      const std::string t(ts::text(ts_node_named_child(c, 0), src_));
+      if (t == "overload" || t == "typing.overload" || t == "typing_extensions.overload") found = true;
+    });
+    return found;
+  }
+
+  Sig signature(TSNode params, bool bound) {
+    Sig sig;
+    sig.bound = bound;
+    bool kwonly = false;
+    ts::for_named(params, [&](TSNode p) {
+      const std::string_view pt = ts_node_type(p);
+      Sig::Param pa;
+      pa.pos = !kwonly;
+      if (pt == "identifier") {
+        pa.name = text(p);
+      } else if (pt == "default_parameter" || pt == "typed_default_parameter") {
+        pa.name = text(ts::field(p, "name"));
+        pa.dflt = true;
+      } else if (pt == "typed_parameter") {
+        const TSNode inner = ts_node_named_child(p, 0);
+        const std::string_view it = ts_node_is_null(inner) ? "" : ts_node_type(inner);
+        if (it == "list_splat_pattern") {
+          sig.varargs = true;
+          kwonly = true;
+          return;
+        }
+        if (it == "dictionary_splat_pattern") {
+          sig.varkw = true;
+          return;
+        }
+        pa.name = text(inner);
+      } else if (pt == "list_splat_pattern") {
+        sig.varargs = true;
+        kwonly = true;
+        return;
+      } else if (pt == "dictionary_splat_pattern") {
+        sig.varkw = true;
+        return;
+      } else if (pt == "keyword_separator") {
+        kwonly = true;
+        return;
+      } else if (pt == "positional_separator") {
+        for (auto& q : sig.params) q.kw = false;
+        return;
+      } else {
+        return;
+      }
+      sig.params.push_back(std::move(pa));
+    });
+    return sig;
+  }
+
   void on_function(TSNode n, int ds, int as) {
     const int idx = add_def(n, text(ts::field(n, "name")), DefKind::Function, ds, as);
     if (def(ds).kind == DefKind::Class && is_property(n)) def(idx).property = true;
     const TSNode params = ts::field(n, "parameters");
+    const bool in_class = def(ds).kind == DefKind::Class;
+    if (in_class && is_overload(n)) {  // a stub: its signature narrows calls; the implementation is the def
+      def(idx).overloads.push_back(signature(params, !is_static(n)));
+      return;
+    }
+    def(idx).sig = signature(params, in_class && !is_static(n));
     bool first = true;
     ts::for_named(params, [&](TSNode p) {
       std::string pname;
@@ -385,15 +471,22 @@ class Summarizer {
     const TSNode args = ts::field(n, "arguments");
     if (ts::is(args, "argument_list")) {
       bool positional = true;
+      cs.shape_known = true;
       ts::for_named(args, [&](TSNode a) {
         const std::string_view at = ts_node_type(a);
-        if (at == "comment" || at == "dictionary_splat") return;
+        if (at == "comment") return;
+        if (at == "dictionary_splat") {
+          cs.dstar = true;
+          return;
+        }
         if (at == "list_splat") {
           positional = false;
+          cs.star = true;
           return;
         }
         if (at == "keyword_argument") {
           const std::string kw = text(ts::field(a, "name"));
+          cs.kw_names.push_back(kw);
           Expr v = to_expr(ts::field(a, "value"));
           if (kw == "url") cs.url_kw = v;
           if (v.kind == Expr::Kind::Name || v.kind == Expr::Kind::Attr || v.kind == Expr::Kind::Call ||
@@ -403,6 +496,7 @@ class Summarizer {
           return;
         }
         if (!cs.first_arg) cs.first_arg = to_expr(a);
+        if (positional) ++cs.npos;
         if (positional) {
           Expr v = to_expr(a);
           if (v.kind == Expr::Kind::Str) v = Expr{};
@@ -1006,6 +1100,47 @@ class Project {
     return it == methods_by_name_.end() ? nullptr : &it->second;
   }
 
+  // Whether a call of this shape could bind to a parameter list (Python's own rules: positional
+  // count, keyword names, defaults, *args and **kwargs).
+  static bool accepts(const Sig& sig, const CallSite& cs) {
+    const std::size_t first = sig.bound ? 1 : 0;
+    if (first > sig.params.size()) return sig.varargs;  // def m(*args): the instance goes into args
+    std::vector<const Sig::Param*> slots;  // positional-capable parameters after the bound one
+    std::vector<const Sig::Param*> all;
+    for (std::size_t i = first; i < sig.params.size(); ++i) {
+      all.push_back(&sig.params[i]);
+      if (sig.params[i].pos) slots.push_back(&sig.params[i]);
+    }
+    const std::size_t npos = static_cast<std::size_t>(cs.npos);
+    if (!cs.star && npos > slots.size() && !sig.varargs) return false;
+    for (const std::string& kw : cs.kw_names) {
+      const Sig::Param* hit = nullptr;
+      for (const Sig::Param* q : all) {
+        if (q->kw && q->name == kw) hit = q;
+      }
+      if (!hit) {
+        if (!sig.varkw) return false;
+        continue;
+      }
+      if (!cs.star && hit->pos) {  // given positionally already?
+        for (std::size_t i = 0; i < slots.size() && i < npos; ++i) {
+          if (slots[i] == hit) return false;
+        }
+      }
+    }
+    if (!cs.dstar) {
+      for (const Sig::Param* q : all) {
+        if (q->dflt) continue;
+        const auto it = std::find(slots.begin(), slots.end(), q);
+        const bool by_position = it != slots.end() && static_cast<std::size_t>(it - slots.begin()) < npos;
+        if (by_position || (it != slots.end() && cs.star)) continue;
+        const bool by_keyword = q->kw && std::find(cs.kw_names.begin(), cs.kw_names.end(), q->name) != cs.kw_names.end();
+        if (!by_keyword) return false;
+      }
+    }
+    return true;
+  }
+
   // A string value: literals, f-strings (unknown holes become "{}") and names bound to them,
   // including module constants imported from other project modules.
   std::optional<std::string> eval_str(int m, int scope, const Expr& e, int depth) const {
@@ -1308,7 +1443,8 @@ class Linker {
   }
 
   // `via` says how an inferred edge was found: "override", "local_type" or "unique_method_name".
-  void call_edge(const CallSite& cs, DefRef target, Confidence c, const char* via = nullptr) {
+  void call_edge(const CallSite& cs, DefRef target, Confidence c, const char* via = nullptr,
+                 const nlohmann::json* extra = nullptr) {
     const DefKind k = p_.def(target).kind;
     if (k != DefKind::Function && k != DefKind::Class) return;
     nlohmann::json attrs = nlohmann::json::object();
@@ -1317,6 +1453,7 @@ class Linker {
       via = guess_ == Value::Default ? "param_default" : guess_ == Value::Argument ? "argument" : "return_value";
     }
     if (via) attrs["via"] = via;
+    if (extra) attrs.update(*extra);
     if (protocol_) attrs["protocol"] = protocol_;
     note_alts(attrs, target, via);
     emit(id(cs.scope), p_.id(target), EdgeKind::Calls, c, cs.line, std::move(attrs));
@@ -1347,6 +1484,44 @@ class Linker {
   // obj(...) where obj is an instance of a known class: its __call__.
   void call_dunder(const CallSite& cs, const Value& obj) {
     if (const auto mth = p_.lookup_method(obj.ref, "__call__")) call_edge(cs, *mth, Confidence::Inferred, "call_dunder");
+  }
+
+  // Several project classes define a method of this name and the receiver is unknown: the
+  // candidates the call's shape allows (positional count, keyword names, @overload stubs). One to
+  // three left: an edge to each. More: no edge.
+  void overload_set(const CallSite& cs, const std::vector<DefRef>& ms) {
+    if (!cs.shape_known) return;
+    std::vector<DefRef> cand = ms;
+    std::vector<std::string> by;
+    auto narrow = [&](const char* kind, auto keep) {
+      std::vector<DefRef> out;
+      for (const DefRef& r : cand) {
+        if (keep(p_.def(r))) out.push_back(r);
+      }
+      if (out.size() < cand.size()) by.emplace_back(kind);
+      cand = std::move(out);
+    };
+    narrow("arg_count", [&](const Def& d) { return Project::accepts(d.sig, cs); });
+    narrow("overload_signature", [&](const Def& d) {
+      if (d.overloads.empty()) return true;
+      return std::any_of(d.overloads.begin(), d.overloads.end(), [&](const Sig& sg) { return Project::accepts(sg, cs); });
+    });
+    // A receiver named after one of the classes (`option.process()`, `self.tokenizer.x()`).
+    const Expr& recv = cs.callee.sub[0];
+    if ((recv.kind == Expr::Kind::Name || recv.kind == Expr::Kind::Attr) && !recv.text.empty()) {
+      std::vector<DefRef> named;
+      for (const DefRef& r : cand) {
+        if (frontends::name_hints_class(recv.text, p_.def({r.mod, p_.def(r).parent}).name)) named.push_back(r);
+      }
+      if (!named.empty() && named.size() < cand.size()) {
+        cand = std::move(named);
+        by.emplace_back("receiver_name");
+      }
+    }
+    if (cand.empty() || cand.size() > frontends::kMaxOverloadCandidates) return;
+    nlohmann::json extra = nlohmann::json::object();
+    frontends::set_overload_attrs(extra, by, cand.size());
+    for (const DefRef& r : cand) call_edge(cs, r, Confidence::Inferred, "overload_set", &extra);
   }
 
   void on_call(const CallSite& cs) {
@@ -1419,6 +1594,8 @@ class Linker {
           if (!name.starts_with("__") && !is_builtin_method(name)) {
             if (const auto* ms = p_.methods_named(name); ms && ms->size() == 1) {
               call_edge(cs, ms->front(), Confidence::Inferred, "unique_method_name");
+            } else if (ms && ms->size() > 1) {
+              overload_set(cs, *ms);
             }
           }
           return;

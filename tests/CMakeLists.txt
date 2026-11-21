@@ -13,6 +13,7 @@ add_executable(optum_tests
   test_frontend_robustness.cpp
   test_c_frontend.cpp
   test_multipath.cpp
+  test_overload_sets.cpp
   test_elf.cpp
   test_dwarf.cpp
   test_malformed_graphs.cpp

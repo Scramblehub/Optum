@@ -78,10 +78,21 @@ redis, and on libgit2 and jq (fresh).
   lists, for a rule about to change, the edges whose *only* support is that rule: the ones at risk,
   known before a change ships (round 2's npm regression would have shown up here). Agreement
   between independent rules becomes evidence in its own right.
-- **Overload sets.** A call resolves to the set of candidates for a name, narrowed by what is
-  known (argument count, static or instance, receiver type, TypeScript overload signatures,
-  Python `@overload` and `singledispatch`): one left is exact, several are inferred with their
-  reasons, instead of a single guess or nothing.
+- **Overload sets (done).** A call whose name several methods share resolves to the set of
+  candidates, narrowed by argument count (defaults, `*args`/`**kwargs`, rest, C varargs), Python
+  `@overload` stubs, TypeScript overload signatures, receiver form (JS static or instance) and a
+  receiver named after a class; one to three left become inferred edges (`via: overload_set`,
+  `narrowed_by`, `candidates`; docs/ir.md), more give none. Round-2 tuning traces, 0 calls lost:
+  Python click 80.2% -> 84.3%, boltons 84.7% -> 85.3%, pyparsing 79.0% -> 79.8%, marshmallow +1;
+  JS marked 65.9% -> 81.9%, commander 94.8% -> 96.7%, yargs 88.4% -> 90.9%, semver 91.8% -> 93.0%;
+  C unchanged. Hand-checked precision of the added edges the run never exercised: about 95% for
+  `arg_count` and `receiver_name`; sets nothing narrowed, about 75% (Python) and 45% (JS), which
+  is why `narrowed_by` and `candidates` are recorded. Held-out, one check each, 0 lost: rich +22
+  calls (82.5% -> 84.5%), ws +2 (87.5% -> 89.4%), jq no change (no ambiguous calls).
+  Not done: narrowing C by `#if` conditions (they read platform branches as off; a first version
+  dropped libuv's compiled definition and added 10k edges, under 1% in the compiler's graph, so C
+  sets need a narrowing kind and gain no edges on the tuning repos), narrowing by a receiver's
+  inferred type, `functools.singledispatch` registrations.
 - The analysts' carried-over items: Python stored callables and annotations as receiver types;
   JS `x || new C()` fields and functions held in variables; C `#undef`/`#define` in file order,
   computed includes, macros with calls in their bodies.
