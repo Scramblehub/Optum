@@ -1,0 +1,7 @@
+// Generated from Core/replay/python/replay_runner.py by CMake: the replay runner, compiled into optum.
+#include <string_view>
+
+namespace optum {
+extern const std::string_view kReplayRunner;
+const std::string_view kReplayRunner = R"OPTUMPY(@OPTUM_REPLAY_RUNNER@)OPTUMPY";
+}  // namespace optum

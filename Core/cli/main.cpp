@@ -19,6 +19,7 @@
 #include "optum/plan.hpp"
 #include "optum/store.hpp"
 #include "optum/generate.hpp"
+#include "optum/replay.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -528,6 +529,28 @@ int main(int argc, char** argv) {
   bool gen_test_bench = false;
   gen_cmd->add_flag("--test-bench", gen_test_bench, "Accept the test bench's approval (the test company only; a test-bench log only)");
 
+  // optum replay: recorded days through a candidate, against a mirror of the recordings.
+  auto* replay_cmd = app.add_subcommand("replay", "Replay recorded days through a candidate service and compare it with the old component");
+  replay_cmd->require_subcommand(1);
+  replay_cmd->footer(
+      "Example: optum replay prepare --model m.json --recordings testco/recordings --deployment testco/deployment.json \\\n"
+      "           --target n8n:orders-to-accounting -o mirror.json\n"
+      "         optum replay run --service testco/generated/orders --mirror mirror.json\n"
+      "Nothing is sent to any system: reads come from the recordings, writes are captured.");
+  std::string rp_model, rp_recordings, rp_deployment, rp_target, rp_mirror, rp_service, rp_python = "python3", rp_format = "markdown";
+  auto* rp_prepare = replay_cmd->add_subcommand("prepare", "Build the mirror for a target from the recordings");
+  rp_prepare->add_option("--model", rp_model, "A model from optum model -f json")->required();
+  rp_prepare->add_option("--recordings", rp_recordings, "Recorded traffic")->required();
+  rp_prepare->add_option("--deployment", rp_deployment, "What runs where")->required();
+  rp_prepare->add_option("--target", rp_target, "The old component")->required();
+  rp_prepare->add_option("-o,--out", out_path, "The mirror (JSON)");
+  auto* rp_run = replay_cmd->add_subcommand("run", "Run a candidate on the mirror and compare, case by case");
+  rp_run->add_option("--service", rp_service, "A generated service's folder")->required();
+  rp_run->add_option("--mirror", rp_mirror, "The mirror from replay prepare")->required();
+  rp_run->add_option("--python", rp_python, "Python to run the service with")->capture_default_str();
+  rp_run->add_option("-f,--format", rp_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  rp_run->add_option("-o,--out", out_path, "The report (default: stdout)");
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -750,6 +773,28 @@ int main(int argc, char** argv) {
       gi.test_bench = gen_test_bench;
       std::cout << optum::generate_service(gi).dump(indent) << "\n";
       return 0;
+    }
+    if (*replay_cmd) {
+      if (*rp_prepare) {
+        std::ifstream mi(rp_model);
+        if (!mi) throw optum::IrError(rp_model + ": cannot open");
+        optum::PlanInputs pi;
+        pi.model = nlohmann::ordered_json::parse(mi);
+        pi.recordings = rp_recordings;
+        pi.deployment = rp_deployment;
+        pi.target = rp_target;
+        return write_text(optum::replay_prepare(pi).dump() + "\n", out_path);
+      }
+      if (*rp_run) {
+        std::ifstream mi(rp_mirror);
+        if (!mi) throw optum::IrError(rp_mirror + ": cannot open");
+        const auto mirror = nlohmann::ordered_json::parse(mi);
+        const auto calls = optum::replay_run(rp_service, rp_mirror, rp_python);
+        const auto report = optum::replay_compare(mirror, calls);
+        if (rp_format == "json") write_text(report.dump(indent) + "\n", out_path);
+        else write_text(optum::replay_markdown(report), out_path);
+        return report["summary"]["differs"].get<long long>() == 0 ? 0 : 1;
+      }
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");

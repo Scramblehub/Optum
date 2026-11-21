@@ -23,6 +23,13 @@ struct PlanInputs {
 };
 
 nlohmann::ordered_json plan_service(const PlanInputs& in);
+
+// The per-case evidence behind a plan, for replaying it (optum replay): for each case on the main
+// path, its id, the time and state (the case record as known then) the old component started from,
+// the triggering event recorded for it, and every call the old component made for it (in order,
+// with what it sent and got back); plus every read recorded from any client, to answer a
+// candidate's reads from. Large: it's data, not a plan.
+nlohmann::ordered_json plan_cases(const PlanInputs& in);
 std::string plan_markdown(const nlohmann::ordered_json& plan);
 
 }  // namespace optum
