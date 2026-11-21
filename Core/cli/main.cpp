@@ -18,6 +18,7 @@
 #include "optum/model.hpp"
 #include "optum/plan.hpp"
 #include "optum/store.hpp"
+#include "optum/generate.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -498,6 +499,22 @@ int main(int argc, char** argv) {
   store_verify_cmd->add_option("--code", store_code, "Where the sources live, to re-hash them");
   store_verify_cmd->add_option("--python", store_python, "Python to run cases with")->capture_default_str();
 
+  std::string gen_plan, gen_answers, gen_audit, gen_out;
+  std::vector<std::string> gen_stores;
+  bool gen_hash = false;
+  auto* gen_cmd = app.add_subcommand("generate", "A service from an approved plan and its answers, composed from the function store");
+  gen_cmd->footer(
+      "Example: optum generate --plan plan.json --hash      the hash two people approve:\n"
+      "         optum audit approve LOG --stage plan:<target> --step <hash> --by A --by B\n"
+      "         optum generate --plan plan.json --answers answers.json --audit LOG --store Core/store -o out/\n"
+      "Refuses without the approval or with an unanswered question (docs/plans/generator.md).");
+  gen_cmd->add_option("--plan", gen_plan, "A plan from optum plan-service -f json")->required();
+  gen_cmd->add_flag("--hash", gen_hash, "Print the plan's hash (what people approve) and stop");
+  gen_cmd->add_option("--answers", gen_answers, "A person's answers to the plan's questions");
+  gen_cmd->add_option("--audit", gen_audit, "The audit log holding the plan's approval");
+  gen_cmd->add_option("--store", gen_stores, "A function store (repeatable; in-house entries win)");
+  gen_cmd->add_option("-o,--out", gen_out, "Where the service goes");
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -688,6 +705,28 @@ int main(int argc, char** argv) {
         }
         return r["ok"].get<bool>() ? 0 : 1;
       }
+    }
+    if (*gen_cmd) {
+      std::ifstream pin(gen_plan);
+      if (!pin) throw optum::IrError(gen_plan + ": cannot open");
+      optum::GenerateInputs gi;
+      gi.plan = nlohmann::ordered_json::parse(pin);
+      if (gen_hash) {
+        std::cout << optum::plan_hash(gi.plan) << "\n";
+        return 0;
+      }
+      if (gen_answers.empty() || gen_audit.empty() || gen_out.empty() || gen_stores.empty()) {
+        std::cerr << "optum: generate needs --answers, --audit, --store and -o (or --hash)\n";
+        return 2;
+      }
+      std::ifstream ain(gen_answers);
+      if (!ain) throw optum::IrError(gen_answers + ": cannot open");
+      gi.answers = nlohmann::json::parse(ain);
+      gi.audit_log = gen_audit;
+      for (const auto& s : gen_stores) gi.stores.emplace_back(s);
+      gi.out = gen_out;
+      std::cout << optum::generate_service(gi).dump(indent) << "\n";
+      return 0;
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");

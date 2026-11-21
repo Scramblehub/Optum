@@ -1,0 +1,17 @@
+{
+ "name": "odoo_rpc",
+ "language": "python",
+ "signature": "def odoo_rpc(url, db, uid, password, model, method, args, kwargs=None):",
+ "origin": "in-house:optum",
+ "licence": "Optum's own code",
+ "sources": [],
+ "used_by": [
+  "the stage-1 owned orders service (testco/owned/orders_service.py, its odoo())"
+ ],
+ "evidence": [
+  "the same calls the stage-1 service makes, proved by its business days, the contract check and the platform drills",
+  "no cases: it talks to another system, so it is proved by the drills and gates of the services that use it"
+ ],
+ "cases": 0,
+ "pure": false
+}
