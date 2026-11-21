@@ -20,6 +20,7 @@
 #include "optum/store.hpp"
 #include "optum/generate.hpp"
 #include "optum/replay.hpp"
+#include "optum/cost.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -551,6 +552,17 @@ int main(int argc, char** argv) {
   rp_run->add_option("-f,--format", rp_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   rp_run->add_option("-o,--out", out_path, "The report (default: stdout)");
 
+  std::string cost_measurements, cost_inputs, cost_format = "markdown";
+  auto* cost_cmd = app.add_subcommand("cost", "A stage's business case: owning against the SaaS, every line with its basis");
+  cost_cmd->footer(
+      "Example: python3 testco/measure_costs.py --orders 8     (measured, on the test company)\n"
+      "         optum cost --measurements testco/costs/measurements.json --inputs testco/costs/inputs.json\n"
+      "Every number says its basis: measured, estimate, illustrative or assumption (docs/plans/phase3.md, What it costs).");
+  cost_cmd->add_option("--measurements", cost_measurements, "What the owned services use (measured)")->required();
+  cost_cmd->add_option("--inputs", cost_inputs, "Prices, bills, staff hours, downtime cost: each with its basis")->required();
+  cost_cmd->add_option("-f,--format", cost_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  cost_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -795,6 +807,14 @@ int main(int argc, char** argv) {
         else write_text(optum::replay_markdown(report), out_path);
         return report["summary"]["differs"].get<long long>() == 0 ? 0 : 1;
       }
+    }
+    if (*cost_cmd) {
+      std::ifstream mi(cost_measurements), ii(cost_inputs);
+      if (!mi) throw optum::IrError(cost_measurements + ": cannot open");
+      if (!ii) throw optum::IrError(cost_inputs + ": cannot open");
+      const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
+      if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
+      return write_text(optum::cost_markdown(r), out_path);
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");

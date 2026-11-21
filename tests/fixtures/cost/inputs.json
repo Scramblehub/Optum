@@ -1,0 +1,81 @@
+{
+ "about": "What optum cost needs besides what it measures, each with its basis: estimate (a price someone would quote), illustrative (the test company's made-up bill), assumption (set by the company). Replace these with a real company's figures; measured facts are in measurements.json.",
+ "currency": "GBP",
+ "stage": {
+  "name": "stage 1: the automation glue",
+  "replaces": [
+   "automation tool (n8n)",
+   "payments webhook host"
+  ],
+  "services": [
+   "generated-orders",
+   "generated-webhook"
+  ],
+  "shared": [
+   "owned-db"
+  ],
+  "shared_by": 2,
+  "why_shared": "one platform database serves every owned service; this stage's share is 1/2 (two services so far)"
+ },
+ "volume": {
+  "orders_per_month": 1500,
+  "basis": "assumption",
+  "note": "the company's order volume"
+ },
+ "prices": {
+  "basis": "estimate",
+  "source": "illustrative small-host rates; replace with the host's price list",
+  "vcpu_hour": 0.02,
+  "gb_ram_hour": 0.003,
+  "storage_gb_month": 0.08,
+  "backup_gb_month": 0.03,
+  "min_host_month": 4.0,
+  "backup_copies": 30
+ },
+ "saas": [
+  {
+   "item": "automation tool subscription",
+   "monthly": 20.0,
+   "basis": "illustrative",
+   "note": "the test company's made-up bill"
+  },
+  {
+   "item": "webhook hosting",
+   "monthly": 5.0,
+   "basis": "illustrative",
+   "note": "the test company's made-up bill"
+  },
+  {
+   "item": "staff time: running the nightly script by hand",
+   "hours_per_month": 1.0,
+   "basis": "assumption",
+   "note": "the model found py:nightly_sync is started by a person; how long that takes is the company's figure"
+  }
+ ],
+ "people": {
+  "hourly_rate": 40.0,
+  "basis": "assumption",
+  "upkeep_hours_per_month": 0.5,
+  "note": "generated services are regenerated from a new plan rather than hand-maintained"
+ },
+ "securing": {
+  "hours_per_month": 0.25,
+  "tooling_monthly": 0.0,
+  "basis": "assumption"
+ },
+ "one_time": {
+  "hours": 4,
+  "basis": "assumption",
+  "note": "plan review and approval, the stage's steps, the fallback rehearsal"
+ },
+ "risk": {
+  "downtime_cost_per_hour": 100.0,
+  "expected_downtime_hours_per_year": 0.5,
+  "basis": "assumption",
+  "note": "the drills passed (kill mid-write, duplicates, backup and restore); the fallback is rehearsed"
+ },
+ "decision": {
+  "margin": 0.2,
+  "note": "replace only if owning costs at least 20% less than the SaaS, everything counted"
+ }
+}
