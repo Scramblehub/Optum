@@ -60,6 +60,37 @@ std::string console_page(const ConsoleInputs& in) {
     a["events"] = events;
     data["audit"] = a;
   }
+  if (!in.cost.empty()) data["cost"] = read_json(in.cost);
+  if (!in.replays.empty()) {
+    ojson reps = ojson::array();
+    for (const auto& r : in.replays) reps.push_back(read_json(r));
+    data["replays"] = reps;
+  }
+  if (!in.generated.empty()) {
+    ojson gens = ojson::array();
+    for (const auto& g : in.generated) {
+      ojson e = ojson::object();
+      e["plan"] = read_json(g / "plan.json");
+      if (std::filesystem::exists(g / "answers.json")) e["answers"] = read_json(g / "answers.json");
+      // Who approved, from the generated code's header (written by optum generate).
+      std::ifstream svc(g / "service.py");
+      std::string line;
+      while (std::getline(svc, line) && line.starts_with("#")) {
+        if (line.starts_with("# Plan: ")) {
+          e["hash"] = line.substr(8, line.find(' ', 8) - 8);
+          const auto by = line.find("approved by ");
+          if (by != std::string::npos) {
+            const std::string who = line.substr(by + 12, line.find(" (audit:") - by - 12);
+            const auto andp = who.find(" and ");
+            e["approved_by"] = {who.substr(0, andp), andp == std::string::npos ? "" : who.substr(andp + 5)};
+          }
+        }
+        if (line.find("TEST BENCH") != std::string::npos) e["test_bench"] = true;
+      }
+      gens.push_back(e);
+    }
+    data["replacements"] = gens;
+  }
   // Embedded in <script type="application/json">: every "<" is escaped, so no label from the
   // analysed company's code or traffic can close the script element.
   std::string json = data.dump(-1, ' ', false, ojson::error_handler_t::replace);

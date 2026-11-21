@@ -307,6 +307,82 @@ function processMap(w, minCases) {
   return svg;
 }
 
+views.push(["Business case", () => {
+  const c = DATA.cost;
+  if (!c) return [el("div", { class: "card" }, el("p", { class: "empty" }, "No business case given (optum console --cost cost.json, from optum cost -f json)."))];
+  const money = v => Number(v).toFixed(2);
+  const tiles = el("div", { class: "tiles" },
+    el("div", { class: "tile" }, el("div", { class: "label" }, "Decision"), el("div", { class: "value" }, c.decision),
+       el("div", { class: "sub" }, c.why)),
+    el("div", { class: "tile" }, el("div", { class: "label" }, `Saving per year (${c.currency})`), el("div", { class: "value" }, money(c.yearly.saving)),
+       el("div", { class: "sub" }, `owning ${money(c.yearly.owning)} against ${money(c.yearly.saas)} today`)),
+    el("div", { class: "tile" }, el("div", { class: "label" }, "Break-even"),
+       el("div", { class: "value" }, c.break_even_months >= 0 ? `${money(c.break_even_months)} mo` : "never"),
+       el("div", { class: "sub" }, `one-time ${money(c.one_time.cost)} (${c.one_time.basis})`)),
+    el("div", { class: "tile" }, el("div", { class: "label" }, "How firm"),
+       c.firmness.startsWith("measured") ? status("good", "measured and quoted") : status("warning", c.firmness.split(":")[0]),
+       el("div", { class: "sub" }, c.firmness)));
+  // Monthly cost by line, each side its own bar: one series per side, values labelled directly.
+  const lines = c.lines;
+  const max = Math.max(...lines.map(l => l.monthly), 1);
+  const bars = el("div", {});
+  for (const side of ["owning", "SaaS today"]) {
+    bars.append(el("h3", { style: "font-size:14px;margin:12px 0 6px" }, side === "owning" ? "Owning, per month" : "SaaS today, per month"));
+    for (const l of lines.filter(x => x.side === side)) {
+      const w = Math.max(0.5, 100 * l.monthly / max);
+      const bar = el("div", { style: `height:14px;width:${w}%;max-width:60%;background:var(--series-1);border-radius:0 4px 4px 0;opacity:${side === "owning" ? 1 : 0.55}`, title: `${l.item}: ${money(l.monthly)} (${l.basis})` });
+      bars.append(el("div", { style: "display:grid;grid-template-columns:260px 1fr 80px 150px;gap:10px;align-items:center;margin:3px 0" },
+        el("span", {}, l.item), bar, el("span", { class: "num", style: "text-align:right;font-variant-numeric:tabular-nums" }, money(l.monthly)),
+        el("span", { class: "tag" }, l.basis)));
+    }
+  }
+  const t = el("table", {}, el("thead", {}, el("tr", {}, ["Side", "Item", "Per month", "Basis", "How"].map(h => el("th", {}, h)))),
+    el("tbody", {}, lines.map(l => el("tr", {}, el("td", {}, l.side), el("td", {}, l.item), el("td", { class: "num" }, money(l.monthly)),
+      el("td", {}, el("span", { class: "tag" }, l.basis)), el("td", {}, l.how)))));
+  return [tiles,
+    el("div", { class: "card" }, el("h2", {}, c.stage), el("p", { class: "lead" }, "Flips if: " + c.flips_if.join("; or ") + "."), bars,
+       el("details", {}, el("summary", {}, "Table view"), t))];
+}]);
+
+views.push(["Proof", () => {
+  const out = [];
+  const reps = DATA.replays || [];
+  if (!reps.length && !DATA.audit) return [el("div", { class: "card" }, el("p", { class: "empty" }, "No proof given (optum console --replay report.json, from optum replay run -f json)."))];
+  for (const r of reps) {
+    const m = r.summary;
+    const ok = m.differs === 0 && m.not_covered === 0;
+    out.push(el("div", { class: "card" }, el("h2", {}, `Replay: ${r.target}`),
+      el("p", {}, ok ? status("good", `${m.equivalent} of ${m.cases} equivalent`) : m.differs ? status("critical", `${m.differs} of ${m.cases} differ`) : status("warning", `${m.not_covered} not covered`),
+        `  coverage ${m.coverage}%: recorded ${r.case}, replayed against what the old components wrote.`),
+      el("p", { class: "lead" }, r.meaning + "."),
+      (r.cases || []).filter(c => c.verdict !== "equivalent").length
+        ? el("table", {}, el("thead", {}, el("tr", {}, ["Case", "Verdict", "Why"].map(h => el("th", {}, h)))),
+            el("tbody", {}, r.cases.filter(c => c.verdict !== "equivalent").map(c => el("tr", {}, el("td", {}, c.case), el("td", {}, c.verdict), el("td", {}, c.why || "")))))
+        : null));
+  }
+  return out;
+}]);
+
+views.push(["Replacements", () => {
+  const gens = DATA.replacements || [];
+  if (!gens.length) return [el("div", { class: "card" }, el("p", { class: "empty" }, "No generated replacements given (optum console --generated testco/generated/<service>)."))];
+  return gens.map(g => {
+    const p = g.plan, a = g.answers || {};
+    const qs = (p.questions || []);
+    return el("div", { class: "card" },
+      el("h2", {}, `${a.service || "service"}: replaces ${p.target}`),
+      g.test_bench ? el("p", {}, status("warning", "approved on the TEST BENCH by the automated approver, not by people (test company only)"))
+                   : el("p", {}, status("good", "approved by " + (g.approved_by || []).join(" and "))),
+      el("p", { class: "lead" }, `Plan ${g.hash}: ${p.cases} ${p.case} of evidence, ${p.cases_on_main_path} on the main path. ` +
+        (p.replaces ? `Replaces ${p.replaces.join(", ")}.` : "")),
+      el("ol", {}, (p.steps || []).map(st => el("li", {}, el("strong", {}, st.label), ` (${st.system}, ${st.access}): `,
+        st.fields.map(f => `${f.path.split(".").slice(-1)[0]} ← ${f.source.kind}${f.source.from ? " of " + f.source.from : f.source.value !== undefined ? " " + JSON.stringify(f.source.value) : ""}`).join("; ")))),
+      el("details", {}, el("summary", {}, `Questions and answers (${qs.length})`),
+        el("ul", {}, qs.map(q => el("li", {}, el("strong", {}, q.about.length > 90 ? q.about.slice(0, 90) + "…" : q.about), ": ", q.question,
+          el("div", { class: "mono", style: "margin:4px 0 8px" }, "→ " + JSON.stringify((a.answers || {})[q.about] || "unanswered").slice(0, 300)))))));
+  });
+}]);
+
 views.push(["Stage", () => {
   const out = [];
   const st = DATA.stage;

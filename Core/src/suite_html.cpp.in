@@ -1,0 +1,7 @@
+// Generated from Core/console/suite.html by CMake: the builder's suite page, compiled into optum.
+#include <string_view>
+
+namespace optum {
+extern const std::string_view kSuiteHtml;
+const std::string_view kSuiteHtml = R"OPTUMHTML(@OPTUM_SUITE_HTML@)OPTUMHTML";
+}  // namespace optum
