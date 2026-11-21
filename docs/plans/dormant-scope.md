@@ -119,9 +119,10 @@ capabilities and the workflows behind them, from the model), and it's a long-ter
 
 ## Open questions
 
-- **How much history is enough?** Per line of business, by the saturation curve above; the open
-  part is what to do for cycles longer than any system keeps (a three-year contract renewal in a
-  company that keeps two years): ask, and record the answer as declared evidence?
+- **How much history is enough?** Per line of business, by the saturation curve above. Cycles
+  longer than any system keeps (a three-year contract renewal in a company that keeps two years)
+  are asked about as they come to attention: part of the consulting work, recorded as declared
+  evidence (decided 2026-11-21).
 - **Reading history at rest needs read access** to past records, a broader grant than reading
   recent traffic. It belongs in the access plan's phases, with its own scope and duration.
 - **Sampling and the evidence model:** a sampled operation's support figures need to say they
