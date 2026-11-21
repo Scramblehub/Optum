@@ -357,3 +357,28 @@ Calls are tied to orders by evidence (an order's own id, a value only it has, te
 record created for it, or a search whose result its next call uses); each step sees only what was
 known before it; and a value is only a copy or lookup if its source varies (a field that is always 0
 explains nothing). Pseudonymised recordings give the same plan. Checked by the `testco_plan` ctest.
+
+## The function store (`optum store`)
+
+The generator copies proven code rather than writing new logic (docs/plans/generator.md). The store
+starts with the company's own duplicated helpers:
+
+```sh
+optum store harvest testco/company --store testco/store --recordings testco/recordings \
+  --adapter "python3 Core/adapters/n8n/optum_n8n.py"
+optum store list --store testco/store
+optum store verify --store testco/store --code testco/company
+```
+
+From diagnose's duplicated-logic findings it takes each pure helper (no calls to other systems,
+files, the environment or the company's other modules; anything else is refused, with the reason),
+with only the imports it uses. Every copy is run on the same inputs (examples from pseudonymised
+records only, with upper-case and padded variations, plus empty and missing values); copies that
+give the same outputs become one entry: `clean_address`, `normalize_email` and `to_e164`, each from
+two copies. An entry keeps the code, the cases (its behaviour, pinned), both sources with content
+hashes, who calls it, and its origin: in-house entries are listed before third-party ones. `verify`
+re-runs the cases and flags an entry whose source has changed since.
+
+A limit to know: pseudonymised values lose their format (a phone number becomes a token), so the
+cases of a format-sensitive helper such as `to_e164` pin its behaviour on odd input rather than on
+real phone numbers; format-preserving pseudonyms would fix that.

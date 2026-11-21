@@ -17,6 +17,7 @@
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
 #include "optum/plan.hpp"
+#include "optum/store.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -476,6 +477,27 @@ int main(int argc, char** argv) {
   plan_cmd->add_option("-f,--format", plan_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   plan_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  // optum store: the function store the generator copies from (docs/plans/generator.md).
+  auto* store_cmd = app.add_subcommand("store", "The store of proven functions the generator copies from");
+  store_cmd->require_subcommand(1);
+  store_cmd->footer(
+      "Example: optum store harvest testco/company --store testco/store --recordings testco/recordings\n"
+      "         optum store list --store testco/store\n"
+      "         optum store verify --store testco/store --code testco/company");
+  std::string store_dir, store_code, store_recordings, store_python = "python3";
+  auto* store_harvest_cmd = store_cmd->add_subcommand("harvest", "Take the company's duplicated pure helpers into the store, with evidence");
+  store_harvest_cmd->add_option("code", store_code, "The company's code (directory)")->required();
+  store_harvest_cmd->add_option("--store", store_dir, "The store folder")->required();
+  store_harvest_cmd->add_option("--recordings", store_recordings, "Recordings for example inputs (pseudonymised records only)");
+  store_harvest_cmd->add_option("--python", store_python, "Python to run examples with")->capture_default_str();
+  add_adapter_options(store_harvest_cmd);
+  auto* store_list_cmd = store_cmd->add_subcommand("list", "The store's entries, in-house first");
+  store_list_cmd->add_option("--store", store_dir, "The store folder")->required();
+  auto* store_verify_cmd = store_cmd->add_subcommand("verify", "Re-run every entry's cases; with --code, check its sources haven't changed");
+  store_verify_cmd->add_option("--store", store_dir, "The store folder")->required();
+  store_verify_cmd->add_option("--code", store_code, "Where the sources live, to re-hash them");
+  store_verify_cmd->add_option("--python", store_python, "Python to run cases with")->capture_default_str();
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -633,6 +655,39 @@ int main(int argc, char** argv) {
       const auto plan = optum::plan_service(pi);
       if (plan_format == "json") return write_text(plan.dump(indent) + "\n", out_path);
       return write_text(optum::plan_markdown(plan), out_path);
+    }
+    if (*store_cmd) {
+      if (*store_harvest_cmd) {
+        require_exists(store_code, "directory");
+        const optum::Graph g = build_graph(store_code, adapters, threads, adapter_timeout, true, compile_commands);
+        const optum::Diagnosis d = optum::diagnose(g, store_code);
+        optum::HarvestInputs hi;
+        hi.graph = &g;
+        hi.diagnosis = &d;
+        hi.source_root = store_code;
+        hi.recordings = store_recordings;
+        hi.store = store_dir;
+        hi.python = store_python;
+        std::cout << optum::store_harvest(hi).dump(indent) << "\n";
+        return 0;
+      }
+      if (*store_list_cmd) {
+        for (const auto& e : optum::store_list(store_dir)) {
+          std::cout << e["name"].get<std::string>() << "  [" << e["origin"].get<std::string>() << "]  "
+                    << e["sources"].size() << " source(s), " << e["cases"].dump() << " cases  " << e["signature"].get<std::string>() << "\n";
+        }
+        return 0;
+      }
+      if (*store_verify_cmd) {
+        const auto r = optum::store_verify(store_dir, store_code, store_python);
+        for (const auto& e : r["entries"]) {
+          std::cout << (e["ok"].get<bool>() ? "ok    " : "FAIL  ") << e["name"].get<std::string>() << ": " << e["cases_ok"].dump() << "/"
+                    << e["cases"].dump() << " cases";
+          for (const auto& s : e["stale_sources"]) std::cout << "; " << s.get<std::string>();
+          std::cout << "\n";
+        }
+        return r["ok"].get<bool>() ? 0 : 1;
+      }
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");
