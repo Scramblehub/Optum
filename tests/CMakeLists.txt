@@ -225,6 +225,7 @@ if(Python3_FOUND)
   add_test(NAME testco_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME console_page COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_console.py $<TARGET_FILE:optum>)
   add_test(NAME platform_standards COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_platform.py $<TARGET_FILE:optum>)
+  add_test(NAME testco_plan COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # The plateau loop's gate: before/after per relationship type; a lost call fails (docs/plans/plateau.md).
   add_test(NAME plateau_compare COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plateau_compare.py)
   # The test company's glue: optum diagnose finds its planted waste (static: no Docker needed).

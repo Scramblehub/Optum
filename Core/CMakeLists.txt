@@ -18,6 +18,7 @@ add_library(optum_core
   src/verify.cpp
   src/infer.cpp
   src/model.cpp
+  src/plan.cpp
   src/audit.cpp
   src/console.cpp
   src/diagnose.cpp

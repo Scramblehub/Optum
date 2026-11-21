@@ -274,3 +274,27 @@ python3 testco/platform_drills.py all
 
 Still to come from the plan: point-in-time recovery, reverting one change from the audit, roles,
 retention per record type, GDPR export and erase, encryption and secrets checks, alerts.
+
+## A plan for a replacement (`optum plan-service`)
+
+The first step of generating a replacement (`docs/plans/generator.md`, slice G1): before any code,
+what it must do, from evidence only.
+
+```sh
+optum plan-service --model model.json --recordings testco/recordings --deployment testco/deployment.json \
+  --target n8n:orders-to-accounting
+```
+
+On the test company's recordings (25 orders, all on one path) the plan for the n8n flow is what the
+hand-written owned service does, field by field: check for an invoice by `"order " + id` (so one per
+order); search the customer by the order's billing email; create the invoice with that customer,
+`move_type` `out_invoice`, `ref` `"order " + id` and one line per order line (name, quantity, price
+copied); post it; mark the order completed. Every source says how many orders support it. Three
+questions, and only three: the tax is a hard-coded record id (3) where it should be found by a
+stable key; a customer search that finds nothing was never seen (create, skip or stop?); and the
+work follows the payment webhook, so it could run on that event instead of every 5 minutes.
+
+Calls are tied to orders by evidence (an order's own id, a value only it has, text mentioning it, a
+record created for it, or a search whose result its next call uses); each step sees only what was
+known before it; and a value is only a copy or lookup if its source varies (a field that is always 0
+explains nothing). Pseudonymised recordings give the same plan. Checked by the `testco_plan` ctest.
