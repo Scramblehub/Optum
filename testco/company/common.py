@@ -12,3 +12,5 @@ ACCOUNTING_DB, ACCOUNTING_LOGIN, ACCOUNTING_PASSWORD = "testco", "admin", "admin
 PAYMENTS = os.environ.get("PAYMENTS_URL", "http://payments.testco.internal:12111")
 PAYMENTS_KEY = "sk_test_123"
 HOOKS = os.environ.get("HOOKS_URL", "http://hooks.testco.internal:3000")
+CRM = os.environ.get("CRM_URL", "http://crm.testco.internal:8090/api/v1")
+CRM_AUTH = ("admin", "testcoCrmApiPassword00")  # a fixed test credential, like the others

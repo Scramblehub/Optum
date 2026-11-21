@@ -1,8 +1,10 @@
 {
-  "about": "Answer key for optum diagnose on testco/company (the test company's own glue, with its n8n flows through the adapter): the planted waste. The n8n flow 'Orders to accounting' and nightly_sync.py do the same job (overlapping glue); vip_report.py copies clean_address and normalize_email from nightly_sync.py (duplicated logic). The unused 'Abandoned cart reminder' flow can't be seen from code (it's active and listening); it's left to the recorded traffic.",
+  "about": "Answer key for optum diagnose on testco/company (the test company's own glue, with its n8n flows through the adapter): the planted waste. The n8n flow 'Orders to accounting' and nightly_sync.py do the same job (overlapping glue); vip_report.py copies clean_address and normalize_email from nightly_sync.py (duplicated logic). The unused 'Abandoned cart reminder' flow can't be seen from code (it's active and listening); it's left to the recorded traffic. The CRM glue (slice 2): crm_sync.py (nightly) and crm_catchup.py (weekly) both copy shop customers into the CRM as contacts (overlapping glue: the same 2 endpoints) and share a copied to_e164 helper (duplicated logic). The CRM's custom Contact field 'Loyalty tier' (cLoyaltyTier) is never written or read by anything: schema-only waste, for the recorded traffic and the CRM's own metadata, not for code.",
   "findings": [
     {"kind": "overlapping_glue", "units": ["n8n:orders-to-accounting", "py:nightly_sync"], "targets": ["http:accounting.testco.internal:8069/jsonrpc", "http:shop.testco.internal:8080/wp-json/wc/v3/orders", "http:shop.testco.internal:8080/wp-json/wc/v3/orders/{}"]},
     {"kind": "duplicated_logic", "units": ["py:nightly_sync", "py:vip_report"], "targets": ["py:nightly_sync.clean_address", "py:vip_report.clean_address"]},
-    {"kind": "duplicated_logic", "units": ["py:nightly_sync", "py:vip_report"], "targets": ["py:nightly_sync.normalize_email", "py:vip_report.normalize_email"]}
+    {"kind": "duplicated_logic", "units": ["py:nightly_sync", "py:vip_report"], "targets": ["py:nightly_sync.normalize_email", "py:vip_report.normalize_email"]},
+    {"kind": "overlapping_glue", "units": ["py:crm_catchup", "py:crm_sync"], "targets": ["http:crm.testco.internal:8090/api/v1/Contact", "http:shop.testco.internal:8080/wp-json/wc/v3/customers"]},
+    {"kind": "duplicated_logic", "units": ["py:crm_catchup", "py:crm_sync"], "targets": ["py:crm_catchup.to_e164", "py:crm_sync.to_e164"]}
   ]
 }

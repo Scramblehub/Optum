@@ -1,5 +1,5 @@
 # The test company (docs/plans/phase3.md): stand-ins for a small retailer's ten services.
-# Slice 1: the two kept services (payments, accounting) and the automation glue (n8n).
+# Slice 1: the two kept services (payments, accounting) and the automation glue (n8n); the CRM (EspoCRM) is the fifth service.
 # Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
 # The tools publish no ports: everything reaches them through `observe`, the recording proxy,
 # so all their traffic is recorded (recordings/<tool>.jsonl; observe/record.py).
@@ -98,6 +98,40 @@ services:
     command: ["sh", "/setup.sh"]
     restart: "no"
 
+  # Replaced in stage 6: the CRM (HubSpot's role). EspoCRM, with its own MariaDB.
+  crm-db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: espocrm
+      MARIADB_USER: espo
+      MARIADB_PASSWORD: espoTestDbPassword00  # fixed test credential, like the others here
+      MARIADB_ROOT_PASSWORD: root
+    volumes: [crm-db:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+
+  crm:
+    image: espocrm/espocrm:9.3.11-apache
+    depends_on:
+      crm-db: {condition: service_healthy}
+    environment:
+      ESPOCRM_DATABASE_PLATFORM: Mysql
+      ESPOCRM_DATABASE_HOST: crm-db
+      ESPOCRM_DATABASE_NAME: espocrm
+      ESPOCRM_DATABASE_USER: espo
+      ESPOCRM_DATABASE_PASSWORD: espoTestDbPassword00
+      ESPOCRM_ADMIN_USERNAME: admin  # API login: admin / testcoCrmApiPassword00, a fixed test credential
+      ESPOCRM_ADMIN_PASSWORD: testcoCrmApiPassword00
+      ESPOCRM_SITE_URL: http://127.0.0.1:8090
+    volumes: [crm-html:/var/www/html]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs -o /dev/null http://127.0.0.1/api/v1/App/user -H 'Authorization: Basic YWRtaW46dGVzdGNvQ3JtQXBpUGFzc3dvcmQwMA==' || exit 1"]
+      interval: 5s
+      retries: 60
+      start_period: 30s
+
   # The company's own code (the glue Optum analyses and, in stage 1, replaces): its Python
   # scripts, and its payments webhook (Node). Both call the tools by their internal names.
   company:
@@ -148,13 +182,13 @@ services:
   # per tool, recording every exchange with secrets redacted.
   observe:
     image: mitmproxy/mitmproxy:11.1.3
-    depends_on: [payments, accounting, automation, shop, hooks, owned]
+    depends_on: [payments, accounting, automation, shop, hooks, owned, crm]
     # The tools' internal names all lead here (each on its own port), so every call is recorded.
     networks:
       default:
         aliases: [payments.testco.internal, accounting.testco.internal, automation.testco.internal,
                   shop.testco.internal, hooks.testco.internal, marketing.testco.internal,
-                  owned.testco.internal]
+                  owned.testco.internal, crm.testco.internal]
     command: >-
       mitmdump --set block_global=false --set connection_strategy=lazy --set keep_host_header=true
       --mode reverse:http://payments:12111@12111
@@ -163,14 +197,17 @@ services:
       --mode reverse:http://shop:80@8080
       --mode reverse:http://hooks:3000@3000
       --mode reverse:http://owned:7000@7000
+      --mode reverse:http://crm:80@8090
       -s /observe/addon.py
     environment:
       RECORDINGS_DIR: /recordings
       PSEUDONYM_KEY_FILE: /keys/pseudonym.key  # the company's key (testco/keys/, never committed)
-    ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000"]
+    ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000", "127.0.0.1:8090:8090"]
     volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro"]
 
 volumes:
+  crm-db:
+  crm-html:
   owned-db:
   shop-db:
   shop-html:
