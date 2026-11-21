@@ -240,6 +240,9 @@ const char* kServedBar = R"HTML(<div id="optum-served" style="position:fixed;rig
 <script>
 (() => {
   let seen = null;
+  // A page with a place for it (#optum-slot) shows who's signed in there instead of in the corner.
+  const slot = document.getElementById("optum-slot"), bar = document.getElementById("optum-served");
+  if (slot) { bar.removeAttribute("style"); bar.style.font = "inherit"; slot.append(bar); }
   fetch("/api/me").then(r => r.json()).then(me => {
     document.getElementById("optum-who").textContent = me.user + " (" + me.role + ")";
     document.getElementById("optum-err").textContent = me.error ? "last build failed: " + me.error : "";

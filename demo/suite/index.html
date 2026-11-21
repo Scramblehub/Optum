@@ -6,100 +6,977 @@
 <title>Optum builder's suite</title>
 <style>
 /* The builder's suite (docs/plans/builders-suite.md): for the person building the company's screens.
-   Same tokens as the console: the validated reference palette's roles; status colour only for state. */
-.viz-root { color-scheme: light; --page: #f9f9f7; --surface-1: #fcfcfb; --text-primary: #0b0b0b; --text-secondary: #52514e;
-  --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10); --series-1: #2a78d6; }
+   Workspaces: Scene (a 3D viewport of what talks to what), Flows (each lifecycle as a process map),
+   Develop (explorer, editor, live preview against the mock, terminal), Data (the tables).
+   Tokens: the validated reference palette; systems take categorical slots in fixed order; status
+   red only for errors, always with an icon and words. Labels from the company's tools are inserted
+   as text only, never as HTML. */
+.viz-root { color-scheme: light; --page: #f9f9f7; --surface-1: #fcfcfb; --surface-2: #f1f0ec; --text-primary: #0b0b0b;
+  --text-secondary: #52514e; --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --hover: rgba(11,11,11,0.05); --select: #2a78d6; --series-1: #2a78d6;
+  --cat-1: #2a78d6; --cat-2: #eb6834; --cat-3: #1baf7a; --cat-4: #eda100; --cat-5: #e87ba4; --cat-6: #008300; --cat-7: #6250d6; --cat-8: #e34948;
+  --neutral: #8f9bb0; --critical: #d03b3b; --good: #0ca30c; --vp: #e7e6e1; --vp-grid: #d6d5ce; --vp-major: #c6c5bc;
+  --axis-x: #e34948; --axis-y: #008300; --axis-z: #2a78d6; --pill: #0b0b0b; --pill-text: #ffffff;
+  --code-key: #1c5cab; --code-str: #0f7a52; --code-num: #b04a1c; --code-kw: #6250d6; --code-com: #898781; }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .viz-root { color-scheme: dark; --page: #0d0d0d;
-  --surface-1: #1a1a19; --text-primary: #f0efec; --text-secondary: #c3c2b7; --grid: #2c2c2a; --axis: #383835;
-  --border: rgba(255,255,255,0.10); --series-1: #3987e5; } }
-:root[data-theme="dark"] .viz-root { color-scheme: dark; --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #f0efec;
-  --text-secondary: #c3c2b7; --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10); --series-1: #3987e5; }
-body { margin: 0; }
-.viz-root { background: var(--page); color: var(--text-primary); min-height: 100vh; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { padding: 20px 28px 4px; } header h1 { font-size: 20px; margin: 0 0 4px; } header p { margin: 0; color: var(--text-secondary); }
-main { padding: 16px 28px 48px; max-width: 1300px; }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-.card h2 { font-size: 16px; margin: 0 0 4px; } .lead { margin: 0 0 12px; color: var(--text-secondary); }
-table { border-collapse: collapse; width: 100%; }
-th { text-align: left; color: var(--text-secondary); font-size: 13px; border-bottom: 1px solid var(--axis); padding: 6px 8px; }
-td { border-bottom: 1px solid var(--grid); padding: 6px 8px; vertical-align: top; }
-td.num { text-align: right; font-variant-numeric: tabular-nums; }
-td.nowrap { white-space: nowrap; }
-code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
-.state { border: 1px solid var(--axis); border-radius: 8px; padding: 8px 12px; background: var(--page); }
-.state small { display: block; color: var(--text-secondary); }
-.arrow { color: var(--series-1); font-weight: 700; }
-.bar { display: inline-block; height: 10px; background: var(--series-1); border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
-.empty { color: var(--muted); font-style: italic; }
-details summary { cursor: pointer; color: var(--text-secondary); }
-button { background: none; border: 1px solid var(--border); color: var(--text-secondary); border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; float: right; }
+  --surface-1: #1a1a19; --surface-2: #222220; --text-primary: #f0efec; --text-secondary: #c3c2b7; --muted: #8b8a84; --grid: #2c2c2a;
+  --axis: #383835; --border: rgba(255,255,255,0.10); --hover: rgba(255,255,255,0.06); --select: #3987e5; --series-1: #3987e5;
+  --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500; --cat-5: #d55181; --cat-6: #0ca30c; --cat-7: #9085e9; --cat-8: #e66767;
+  --neutral: #7d889b; --vp: #262624; --vp-grid: #30302e; --vp-major: #3b3b38; --axis-x: #e66767; --axis-y: #0ca30c; --axis-z: #3987e5;
+  --pill: #f0efec; --pill-text: #0b0b0b; --code-key: #86b6ef; --code-str: #6fd3a8; --code-num: #f0a37f; --code-kw: #b3aaf2; --code-com: #8b8a84; } }
+:root[data-theme="dark"] .viz-root { color-scheme: dark; --page: #0d0d0d; --surface-1: #1a1a19; --surface-2: #222220; --text-primary: #f0efec;
+  --text-secondary: #c3c2b7; --muted: #8b8a84; --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --hover: rgba(255,255,255,0.06); --select: #3987e5; --series-1: #3987e5;
+  --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500; --cat-5: #d55181; --cat-6: #0ca30c; --cat-7: #9085e9; --cat-8: #e66767;
+  --neutral: #7d889b; --vp: #262624; --vp-grid: #30302e; --vp-major: #3b3b38; --axis-x: #e66767; --axis-y: #0ca30c; --axis-z: #3987e5;
+  --pill: #f0efec; --pill-text: #0b0b0b; --code-key: #86b6ef; --code-str: #6fd3a8; --code-num: #f0a37f; --code-kw: #b3aaf2; --code-com: #8b8a84; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+.viz-root { height: 100vh; display: grid; grid-template-rows: 40px 1fr 24px; background: var(--page); color: var(--text-primary);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; padding: 3px 8px; }
+button:hover { background: var(--hover); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--select); outline-offset: 1px; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.muted { color: var(--text-secondary); } .faint { color: var(--muted); }
+
+/* Top bar: workspaces as tabs, like a 3D editor's. */
+.top { display: flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.brand { font-weight: 700; letter-spacing: .02em; margin-right: 10px; display: flex; align-items: center; gap: 6px; }
+.brand svg { width: 18px; height: 18px; }
+.tabs { display: flex; gap: 2px; }
+.tabs button { padding: 5px 12px; border-radius: 6px 6px 0 0; color: var(--text-secondary); }
+.tabs button[aria-selected="true"] { background: var(--page); color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--select); }
+.top .grow { flex: 1; }
+.top input[type=search] { width: 220px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); }
+.status { display: flex; align-items: center; gap: 16px; padding: 0 10px; background: var(--surface-1); border-top: 1px solid var(--border); color: var(--text-secondary); font-size: 12px; }
+.status .grow { flex: 1; }
+.ws { display: none; min-height: 0; } .ws.on { display: grid; }
+
+/* Panels: headers you can fold, like a properties editor's. */
+.pane { background: var(--surface-1); border: 1px solid var(--border); min-height: 0; display: flex; flex-direction: column; }
+.pane-h { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-weight: 600; font-size: 12px; color: var(--text-secondary);
+  border-bottom: 1px solid var(--border); text-transform: uppercase; letter-spacing: .04em; }
+.pane-b { overflow: auto; min-height: 0; flex: 1; }
+details.sec { border-bottom: 1px solid var(--border); }
+details.sec > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; list-style: none; background: var(--surface-2); }
+details.sec > summary::-webkit-details-marker { display: none; }
+details.sec > summary::before { content: "▸"; display: inline-block; width: 14px; color: var(--muted); transition: transform .15s; }
+details.sec[open] > summary::before { transform: rotate(90deg); }
+.sec-b { padding: 8px 10px; }
+.kv { display: grid; grid-template-columns: 96px 1fr; gap: 3px 8px; margin: 0; }
+.kv dt { color: var(--text-secondary); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; background: var(--page); white-space: nowrap; }
+.chip b { font-variant-numeric: tabular-nums; }
+.err { color: var(--critical); font-weight: 600; }
+.err::before { content: "⚠ "; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; flex: none; }
+table.t { border-collapse: collapse; width: 100%; }
+table.t th { text-align: left; color: var(--text-secondary); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--axis); padding: 5px 8px; position: sticky; top: 0; background: var(--surface-1); }
+table.t td { border-bottom: 1px solid var(--grid); padding: 5px 8px; vertical-align: top; }
+table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: var(--hover); }
+table.t tr.sel td { background: color-mix(in srgb, var(--select) 14%, transparent); }
+.bar { display: inline-block; height: 8px; background: var(--series-1); border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
+.empty { color: var(--muted); font-style: italic; padding: 8px 10px; }
+.vp-btn { background: color-mix(in srgb, var(--surface-1) 88%, transparent); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; }
+
+/* Scene: toolbar | viewport | outliner over properties. */
+#ws-scene { grid-template-columns: 40px 1fr 320px; grid-template-rows: 100%; }
+.toolbar { display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; background: var(--surface-1); border-right: 1px solid var(--border); }
+.toolbar button { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; }
+.toolbar button[aria-pressed="true"] { background: color-mix(in srgb, var(--select) 20%, transparent); }
+.toolbar svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; }
+.toolbar hr { width: 24px; border: 0; border-top: 1px solid var(--border); margin: 4px auto; }
+.viewport { position: relative; background: var(--vp); min-width: 0; overflow: hidden; }
+.viewport > svg.scene { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; }
+.viewport > svg.scene.dragging { cursor: grabbing; }
+.vp-head { position: absolute; top: 8px; left: 8px; right: 120px; display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; pointer-events: none; }
+.vp-head > * { pointer-events: auto; }
+.vp-menu { position: relative; }
+.vp-menu .menu { position: absolute; top: 30px; left: 0; z-index: 5; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px; min-width: 230px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.vp-menu .menu label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+.vp-menu .menu label:hover { background: var(--hover); }
+.vp-menu .menu label span.ic { width: 16px; text-align: center; }
+.gizmo { position: absolute; top: 8px; right: 8px; width: 96px; height: 96px; }
+.gizmo circle.bg { fill: color-mix(in srgb, var(--surface-1) 55%, transparent); }
+.gizmo g.ax { cursor: pointer; }
+.zoom { position: absolute; top: 110px; right: 32px; display: flex; flex-direction: column; gap: 4px; }
+.zoom button { width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.legend { position: absolute; left: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 10px; max-width: 70%;
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; align-items: center; }
+.legend svg { width: 14px; height: 14px; vertical-align: -3px; margin-right: 4px; }
+.tip { position: fixed; z-index: 20; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 9px; box-shadow: 0 4px 16px rgba(0,0,0,.18); font-size: 12px; max-width: 320px; display: none; }
+.right { display: grid; grid-template-rows: minmax(140px, 40%) 1fr; min-height: 0; border-left: 1px solid var(--border); }
+.outliner ul { list-style: none; margin: 0; padding: 0; }
+.outliner .row { display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px calc(6px + var(--lvl, 0) * 14px); cursor: pointer; white-space: nowrap; }
+.outliner .row:hover { background: var(--hover); }
+.outliner .row.sel { background: color-mix(in srgb, var(--select) 22%, transparent); }
+.outliner .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.outliner .row .eye { opacity: .7; padding: 0 4px; border: 0; }
+.outliner .row.hidden .name { opacity: .4; }
+.outliner .row .n { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px; }
+.ico { width: 14px; height: 14px; flex: none; }
+
+/* Flows */
+#ws-flows { grid-template-columns: 1fr 320px; grid-template-rows: 100%; }
+.flowwrap { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+.flowbar { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface-1); align-items: center; flex-wrap: wrap; }
+.flowbar button[aria-pressed="true"] { background: color-mix(in srgb, var(--select) 18%, transparent); border-color: var(--border); }
+.flowcanvas { overflow: auto; min-height: 0; background: var(--page); }
+.flowcanvas svg { display: block; margin: 0 auto; }
+.fnode { cursor: pointer; }
+.fnode rect.box { fill: var(--surface-1); stroke: var(--border); }
+.fnode:hover rect.box { stroke: var(--axis); }
+.fnode.sel rect.box { stroke: var(--select); stroke-width: 2; }
+
+/* Develop: activity bar | explorer | editor | preview; terminal below. */
+#ws-develop { grid-template-columns: 40px 240px 1fr 400px; grid-template-rows: 1fr 190px; }
+.activity { grid-row: 1 / 3; background: var(--surface-1); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding-top: 6px; gap: 4px; }
+.activity button { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; }
+.activity button[aria-pressed="true"] { box-shadow: inset 2px 0 0 var(--select); }
+.activity svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; }
+.explorer { grid-row: 1 / 3; }
+.tree .row { display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px calc(8px + var(--lvl, 0) * 12px); cursor: pointer; white-space: nowrap; overflow: hidden; }
+.tree .row:hover { background: var(--hover); }
+.tree .grp { padding: 8px 8px 2px; color: var(--text-secondary); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.meth { font: 700 10px ui-monospace, monospace; min-width: 38px; text-align: right; color: var(--text-secondary); }
+.meth.GET { color: var(--cat-3); } .meth.POST { color: var(--cat-1); } .meth.PUT, .meth.PATCH { color: var(--cat-4); } .meth.DELETE { color: var(--cat-8); }
+.editor { display: grid; grid-template-rows: 32px 1fr; min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
+.etabs { display: flex; overflow-x: auto; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.etab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-right: 1px solid var(--border); cursor: pointer; white-space: nowrap; color: var(--text-secondary); }
+.etab.on { background: var(--page); color: var(--text-primary); box-shadow: inset 0 2px 0 var(--select); }
+.etab button { padding: 0 4px; line-height: 1; }
+.ebody { overflow: auto; min-height: 0; background: var(--page); }
+.code { margin: 0; padding: 8px 0; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; counter-reset: ln; }
+.code .ln { display: block; padding: 0 12px 0 0; white-space: pre; }
+.code .ln::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 44px; padding-right: 12px; text-align: right; color: var(--muted); user-select: none; }
+.tk-key { color: var(--code-key); } .tk-str { color: var(--code-str); } .tk-num { color: var(--code-num); } .tk-kw { color: var(--code-kw); } .tk-com { color: var(--code-com); font-style: italic; }
+.req { padding: 12px; display: grid; gap: 8px; }
+.req .line { display: flex; gap: 6px; }
+.req input, .req select, .req textarea, .term input { border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); padding: 5px 8px; }
+.req input { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
+.req textarea { min-height: 110px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
+.primary { background: var(--select); color: #fff; border-color: transparent; }
+.primary:hover { background: color-mix(in srgb, var(--select) 85%, #000); }
+.resp-h { display: flex; gap: 10px; align-items: center; }
+.code-status { font-weight: 700; } .code-status.ok { color: var(--good); } .code-status.bad { color: var(--critical); }
+.preview { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+.pv { overflow: auto; padding: 10px; background: var(--page); min-height: 0; }
+.pv h3 { margin: 4px 0 8px; font-size: 15px; }
+.pv .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.actions button { border: 1px solid var(--border); background: var(--surface-1); }
+.state-pill { display: inline-block; border-radius: 999px; padding: 0 8px; border: 1px solid var(--axis); font-size: 12px; background: var(--surface-2); }
+.term { grid-column: 3 / 5; display: grid; grid-template-rows: 28px 1fr 32px; min-height: 0; border-top: 1px solid var(--border); background: var(--surface-1); }
+.term .out { overflow: auto; padding: 4px 10px; font: 12px/1.5 ui-monospace, monospace; background: var(--page); }
+.term .out div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.term .in { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-top: 1px solid var(--border); margin: 0; }
+.term .in input { flex: 1; font: 12px ui-monospace, monospace; }
+.o-req { color: var(--text-secondary); } .o-ok { color: var(--good); } .o-bad { color: var(--critical); } .o-note { color: var(--muted); font-style: italic; }
+.notice { margin: 10px; padding: 10px; border: 1px dashed var(--axis); border-radius: 8px; color: var(--text-secondary); }
+
+/* Data */
+#ws-data { grid-template-columns: 1fr; grid-template-rows: 100%; overflow: auto; }
+.datawrap { padding: 12px 16px 40px; display: grid; gap: 14px; align-content: start; max-width: 1400px; }
+.card2 { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+.card2 > h2 { font-size: 15px; margin: 0; padding: 10px 12px 2px; } .card2 > p { margin: 0; padding: 0 12px 8px; color: var(--text-secondary); }
+.fields { display: grid; grid-template-columns: 260px 1fr; min-height: 300px; }
+.fields .list { border-right: 1px solid var(--border); max-height: 480px; overflow: auto; }
+.fields .list .row { padding: 6px 12px; cursor: pointer; } .fields .list .row:hover { background: var(--hover); }
+.fields .list .row.sel { background: color-mix(in srgb, var(--select) 18%, transparent); }
+.fields .tbl { max-height: 480px; overflow: auto; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<div class="viz-root">
-<header>
-  <button id="theme" type="button">Light / dark</button>
-  <h1>Builder's suite</h1>
-  <p>For building the company's screens: what's used today, the entities, the rules each screen must respect, and a mock back end. Everything here was learned from recorded traffic.</p>
-</header>
-<main id="main"></main>
+<div class="viz-root" id="app">
+  <header class="top">
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12 21 7M12 12v10M12 12 3 7" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".6"/></svg>Builder's suite</div>
+    <nav class="tabs" role="tablist" aria-label="Workspaces">
+      <button role="tab" data-ws="scene" aria-selected="true">Scene</button>
+      <button role="tab" data-ws="flows" aria-selected="false">Flows</button>
+      <button role="tab" data-ws="develop" aria-selected="false">Develop</button>
+      <button role="tab" data-ws="data" aria-selected="false">Data</button>
+    </nav>
+    <div class="grow"></div>
+    <input type="search" id="search" placeholder="Find an entity, caller, operation…" aria-label="Find">
+    <span id="optum-slot" class="muted" style="white-space:nowrap"></span>
+    <button id="theme" type="button" title="Light / dark" aria-label="Light or dark">◐</button>
+  </header>
+
+  <section class="ws on" id="ws-scene" aria-label="Scene">
+    <div class="toolbar" aria-label="View">
+      <button data-view="iso" title="Isometric view (0)" aria-label="Isometric view"><svg viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5"/></svg></button>
+      <button data-view="top" title="Top (7)" aria-label="Top view"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/><path d="M12 8v8M8 12h8"/></svg></button>
+      <button data-view="front" title="Front (1)" aria-label="Front view"><svg viewBox="0 0 24 24"><rect x="5" y="9" width="14" height="10" rx="1"/><path d="M5 9l3-4h11l-3 4"/></svg></button>
+      <button data-view="right" title="Right (3)" aria-label="Right view"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="10" height="10" rx="1"/><path d="M9 9 5 6v10l4 3"/></svg></button>
+      <hr>
+      <button id="frame-all" title="Frame all (Home)" aria-label="Frame all"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button id="frame-sel" title="Frame selected (F)" aria-label="Frame selected"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button id="spin" title="Turntable" aria-label="Turntable" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M17 3v3h3"/></svg></button>
+    </div>
+    <div class="viewport" id="viewport">
+      <svg class="scene" id="scene" tabindex="0" role="img" aria-label="The company's systems, data and callers in 3D. Drag to orbit, Shift+drag to pan, wheel to zoom; the Data workspace has every number as a table."></svg>
+      <div class="vp-head">
+        <div class="vp-menu"><button class="vp-btn" id="ovl-btn" aria-expanded="false">Overlays ▾</button><div class="menu" id="ovl-menu" hidden></div></div>
+      </div>
+      <svg class="gizmo" id="gizmo" viewBox="-48 -48 96 96" aria-label="View axes: click one to look along it"></svg>
+      <div class="zoom"><button class="vp-btn" id="zoom-in" aria-label="Zoom in">+</button><button class="vp-btn" id="zoom-out" aria-label="Zoom out">−</button></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="right">
+      <div class="pane outliner"><div class="pane-h">Outliner</div><div class="pane-b" id="outliner"></div></div>
+      <div class="pane"><div class="pane-h" id="props-h">Properties</div><div class="pane-b" id="props"></div></div>
+    </div>
+  </section>
+
+  <section class="ws" id="ws-flows" aria-label="Flows">
+    <div class="flowwrap"><div class="flowbar" id="flowbar"></div><div class="flowcanvas" id="flowcanvas"></div></div>
+    <div class="pane" style="border-left:1px solid var(--border)"><div class="pane-h">Properties</div><div class="pane-b" id="flowprops"></div></div>
+  </section>
+
+  <section class="ws" id="ws-develop" aria-label="Develop">
+    <div class="activity"><button aria-pressed="true" title="Explorer" aria-label="Explorer"><svg viewBox="0 0 24 24"><path d="M4 5h6l2 2h8v12H4z"/></svg></button></div>
+    <div class="pane explorer"><div class="pane-h">Explorer</div><div class="pane-b tree" id="explorer"></div></div>
+    <div class="editor"><div class="etabs" id="etabs" role="tablist"></div><div class="ebody" id="ebody"></div></div>
+    <div class="pane preview"><div class="pane-h">Preview <span class="faint" style="text-transform:none;font-weight:400" id="pv-sub"></span></div><div class="pv" id="preview"></div></div>
+    <div class="term"><div class="pane-h">Terminal <span class="faint" style="text-transform:none;font-weight:400">requests to the mock back end</span></div>
+      <div class="out" id="term-out" aria-live="polite"></div>
+      <form class="in" id="term-form"><span class="faint mono">mock&gt;</span><input id="term-in" autocomplete="off" spellcheck="false" aria-label="Request" placeholder="GET /path   ·   PUT /path {&quot;status&quot;:&quot;…&quot;}   ·   help"></form>
+    </div>
+  </section>
+
+  <section class="ws" id="ws-data" aria-label="Data"><div class="datawrap" id="datawrap"></div></section>
+
+  <footer class="status"><span id="st-left"></span><span class="grow"></span><span id="st-right"></span></footer>
+  <div class="tip" id="tip" role="tooltip"></div>
 </div>
 <script id="suite-data" type="application/json">{"usage":[{"system":"accounting","operation":"rpc res.partner.search","calls":55,"by":["nightly-sync (55)"],"statuses":{"200":55}},{"system":"accounting","operation":"rpc account.move.create","calls":55,"by":["nightly-sync (55)"],"statuses":{"200":55}},{"system":"accounting","operation":"rpc account.move.action_post","calls":55,"by":["nightly-sync (55)"],"statuses":{"200":55}},{"system":"crm","operation":"POST /api/v1/Contact","calls":38,"by":["nightly-sync (38)"],"statuses":{"200":27,"409":11}},{"system":"crm","operation":"GET /api/v1/Contact","calls":7,"by":["staff-portal (7)"],"statuses":{"200":7}},{"system":"hooks","operation":"POST /stripe-events","calls":71,"by":["stripe (71)"],"statuses":{"200":71}},{"system":"payments","operation":"POST /v1/charges","calls":71,"by":["storefront (71)"],"statuses":{"200":67,"402":4}},{"system":"shop","operation":"PUT /wp-json/wc/v3/orders/{}","calls":160,"by":["payments-webhook (71)","warehouse-app (61)","staff-portal (28)"],"statuses":{"200":160}},{"system":"shop","operation":"GET /wp-json/wc/v3/orders/{}","calls":115,"by":["warehouse-app (61)","staff-portal (30)","machine-ae6485a8 (24)"],"statuses":{"200":108,"404":7}},{"system":"shop","operation":"POST /wp-json/wc/v3/orders","calls":87,"by":["storefront (87)"],"statuses":{"201":81,"400":6}},{"system":"shop","operation":"GET /wp-json/wc/v3/products","calls":7,"by":["storefront (7)"],"statuses":{"200":7}},{"system":"shop","operation":"GET /wp-json/wc/v3/orders","calls":7,"by":["staff-portal (7)"],"statuses":{"200":7}},{"system":"shop","operation":"GET /wp-json/wc/v3/customers","calls":7,"by":["staff-portal (7)"],"statuses":{"200":7}}],"entities":[{"system":"crm","name":"Contact","type":"Contact","fields":23,"schema":{"type":"object","properties":{"accountName":{"type":"null"},"addressCity":{"type":"string"},"createdAt":{"type":"string"},"data":{"type":"object","properties":{"emailAddress":{"type":"string"}}},"description":{"type":"string"},"emailAddress":{"type":"string"},"firstName":{"type":"string"},"id":{"type":"string"},"lastName":{"type":"string"},"list":{"type":"array","items":{"type":"object","properties":{"accountName":{"type":"null"},"addressCity":{"type":"string"},"createdAt":{"type":"string"},"description":{"type":"string"},"emailAddress":{"type":"string"},"firstName":{"type":"string"},"id":{"type":"string"},"lastName":{"type":"string"},"phoneNumber":{"type":"string"}}}},"phoneNumber":{"type":"string"},"reason":{"type":"string"},"total":{"type":"number"}}}},{"system":"hooks","name":"stripe-events","type":"StripeEvent","fields":9,"schema":{"type":"object","properties":{"data":{"type":"object","properties":{"object":{"type":"object","properties":{"amount":{"type":"number"},"failure_code":{"type":"string"},"id":{"type":"string"},"metadata":{"type":"object","properties":{"order_id":{"type":"string"}}}}}}},"received":{"type":"boolean"},"type":{"type":"string"}}}},{"system":"payments","name":"charges","type":"Charge","fields":20,"schema":{"type":"object","properties":{"amount":{"type":"number"},"captured":{"type":"boolean"},"currency":{"type":"string"},"error":{"type":"object","properties":{"charge":{"type":"string"},"code":{"type":"string"},"decline_code":{"type":"string"},"message":{"type":"string"},"type":{"type":"string"}}},"id":{"type":"string"},"metadata":{"type":"object","properties":{"order_id":{"type":"string"}}},"object":{"type":"string"},"outcome":{"type":"object","properties":{"risk_level":{"type":"string"},"type":{"type":"string"}}},"paid":{"type":"boolean"},"receipt_email":{"type":"string"},"source":{"type":"string"},"status":{"type":"string"}}}},{"system":"shop","name":"customers","type":"Customer","fields":16,"schema":{"type":"object","properties":{"billing":{"type":"object","properties":{"address_1":{"type":"string"},"city":{"type":"string"},"country":{"type":"string"},"email":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"phone":{"type":"string"},"postcode":{"type":"string"}}},"date_created":{"type":"string"},"email":{"type":"string"},"first_name":{"type":"string"},"id":{"type":"number"},"is_paying_customer":{"type":"boolean"},"last_name":{"type":"string"},"orders_count":{"type":"number"}}}},{"system":"shop","name":"orders","type":"Order","fields":30,"schema":{"type":"object","properties":{"billing":{"type":"object","properties":{"address_1":{"type":"string"},"city":{"type":"string"},"country":{"type":"string"},"email":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"phone":{"type":"string"},"postcode":{"type":"string"}}},"code":{"type":"string"},"currency":{"type":"string"},"customer_id":{"type":"number"},"customer_note":{"type":"string"},"data":{"type":"object","properties":{"status":{"type":"number"}}},"date_created":{"type":"string"},"date_modified":{"type":"string"},"id":{"type":"number"},"line_items":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price":{"type":"number"},"product_id":{"type":"number"},"quantity":{"type":"number"},"sku":{"type":"string"},"total":{"type":"string"}}}},"message":{"type":"string"},"payment_method":{"type":"string"},"status":{"type":"string"},"total":{"type":"string"},"transaction_id":{"type":"string"}}}},{"system":"shop","name":"products","type":"Product","fields":11,"schema":{"type":"object","properties":{"categories":{"type":"array","items":{"type":"object","properties":{"id":{"type":"number"},"name":{"type":"string"}}}},"id":{"type":"number"},"name":{"type":"string"},"price":{"type":"string"},"regular_price":{"type":"string"},"sku":{"type":"string"},"status":{"type":"string"},"stock_quantity":{"type":"number"},"stock_status":{"type":"string"}}}}],"lifecycles":[{"system":"shop","entity":"orders","states":["pending","processing","cancelled","failed","completed","on-hold","refunded"],"transitions":{"pending -> processing":67,"processing -> completed":61,"processing -> on-hold":8,"on-hold -> processing":8,"pending -> cancelled":6,"completed -> refunded":6,"pending -> failed":4}}],"never_used":[{"component":"n8n:abandoned-basket-email","why":"never ran in the recorded window, and nothing in the code depends on it"},{"component":"cron:christmas-gift-cards","why":"never ran in the recorded window: scheduled for December only (seasonal), so a week in November can't show it"}],"capabilities":[],"files":["openapi.json","types.ts","mock_server.py","data.json","suite.json"]}</script>
 <script>
 "use strict";
-// Labels come from the company's tools: inserted as text only, never as HTML.
 const D = JSON.parse(document.getElementById("suite-data").textContent);
-const el = (tag, attrs = {}, ...kids) => {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  for (const k of kids.flat()) if (k !== null && k !== undefined) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
-  return e;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const add = (e, kids) => { for (const k of [kids].flat(Infinity)) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : document.createTextNode(String(k))); return e; };
+const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v); return add(e, kids); };
+const SVGNS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) e.setAttribute(k, v); return add(e, kids); };
+const fmt = n => Number(n).toLocaleString("en-GB");
+const css = name => getComputedStyle($("#app")).getPropertyValue(name).trim();
+const tip = $("#tip");
+function showTip(ev, lines) { tip.replaceChildren(...lines.filter(Boolean).map((l, i) => el("div", i ? {} : { style: "font-weight:600" }, l))); tip.style.display = "block";
+  tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+
+// ------------------------------------------------------------------------------------------------
+// The model: systems, the data they hold, who calls what, what never ran.
+const parseBy = s => { const m = /^(.*) \((\d+)\)$/.exec(s); return m ? [m[1], +m[2]] : [s, 0]; };
+const resourceOf = op => {
+  if (op.startsWith("rpc ")) { const m = op.slice(4); const i = m.lastIndexOf("."); return i > 0 ? m.slice(0, i) : m; }
+  const segs = (op.split(" ")[1] || "").split("/").filter(s => s && !/^\{.*\}$/.test(s));
+  return segs[segs.length - 1] || "/";
 };
-const main = document.getElementById("main");
+const systems = [...new Set([...D.usage.map(u => u.system), ...D.entities.flatMap(e => e.system.split(", "))])].sort();
+// Systems take the categorical slots in a fixed order; past eight they're "other" (neutral), never a made-up hue.
+const slotOf = s => { const i = systems.indexOf(s); return i >= 0 && i < 8 ? `--cat-${i + 1}` : "--neutral"; };
+const objects = new Map();
+function dataObj(system, name) {
+  const key = `data:${system}:${name}`;
+  if (!objects.has(key)) objects.set(key, { key, kind: "data", system, name, ops: [], calls: 0, errors: 0, callers: new Map(), entity: null, lifecycle: null });
+  return objects.get(key);
+}
+for (const e of D.entities) for (const s of e.system.split(", ")) dataObj(s, e.name).entity = e;
+for (const l of D.lifecycles) dataObj(l.system, l.entity).lifecycle = l;
+const callers = new Map();
+for (const u of D.usage) {
+  const o = dataObj(u.system, resourceOf(u.operation));
+  const errors = Object.entries(u.statuses).filter(([s]) => +s >= 400).reduce((a, [, n]) => a + n, 0);
+  o.ops.push(u); o.calls += u.calls; o.errors += errors;
+  for (const b of u.by) {
+    const [c, n] = parseBy(b);
+    if (!callers.has(c)) callers.set(c, { key: `caller:${c}`, kind: "caller", name: c, calls: 0, ops: [], targets: new Map(), person: c.startsWith("machine") });
+    const cal = callers.get(c);
+    cal.calls += n; cal.ops.push({ u, n }); cal.targets.set(o.key, (cal.targets.get(o.key) || 0) + n);
+    o.callers.set(c, (o.callers.get(c) || 0) + n);
+  }
+}
+for (const c of callers.values()) objects.set(c.key, c);
+const ghosts = D.never_used.map(n => ({ key: `ghost:${n.component}`, kind: "ghost", name: n.component, why: n.why, calls: 0 }));
+for (const g of ghosts) objects.set(g.key, g);
+const maxCalls = Math.max(1, ...[...objects.values()].map(o => o.calls || 0));
+const arcs = [];
+for (const c of callers.values()) for (const [t, n] of c.targets) arcs.push({ from: c.key, to: t, n });
+const maxArc = Math.max(1, ...arcs.map(a => a.n));
+const kindLabel = o => o.kind === "data" ? (o.lifecycle ? "data with a lifecycle" : "data") : o.kind === "caller" ? (o.person ? "a person's machine" : "caller") : "never ran";
 
-// What's used today: the screens worth building are the operations people's work goes through.
-const max = Math.max(1, ...D.usage.map(u => u.calls));
-main.append(el("div", { class: "card" }, el("h2", {}, "What's used today"),
-  el("p", { class: "lead" }, "Every operation seen in the recordings, how often, and by whom. What isn't here wasn't used: don't build a screen for it."),
-  el("table", {}, el("thead", {}, el("tr", {}, ["System", "Operation", "Calls", "By", "Answers"].map(h => el("th", {}, h)))),
-    el("tbody", {}, D.usage.map(u => el("tr", {}, el("td", { class: "nowrap" }, u.system), el("td", { class: "nowrap" }, el("code", {}, u.operation)),
-      el("td", { class: "nowrap" }, el("span", { class: "bar", style: `width:${Math.max(2, 120 * u.calls / max)}px` }), String(u.calls)),
-      el("td", {}, u.by.join(", ")), el("td", {}, Object.entries(u.statuses).map(([s, n]) => `${s}: ${n}`).join(", "))))))));
+// Zones: one per system, one for the callers, one for what never ran; laid out on the floor.
+const SP = 2.7, Z0 = 0.22;
+const zones = [];
+systems.forEach(s => zones.push({ key: `zone:${s}`, title: s, kind: "system", system: s, items: [...objects.values()].filter(o => o.kind === "data" && o.system === s).sort((a, b) => b.calls - a.calls) }));
+const callersZone = { key: "zone:callers", title: "callers", kind: "callers", items: [...callers.values()].sort((a, b) => b.calls - a.calls) };
+const ghostZone = { key: "zone:never", title: "never ran", kind: "never", items: ghosts };
+function sizeZone(z) { const n = Math.max(1, z.items.length), cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols); z.cols = cols; z.w = cols * SP + 1.4; z.d = rows * SP + 1.4; }
+(function layout() {
+  const sys = zones.slice();
+  sys.forEach(sizeZone);
+  const gc = Math.max(1, Math.ceil(Math.sqrt(sys.length))), G = 1.8;
+  let y = 0, rowD = 0, x = 0;
+  sys.forEach((z, i) => { if (i % gc === 0 && i) { y += rowD + G; x = 0; rowD = 0; } z.x = x; z.y = y; x += z.w + G; rowD = Math.max(rowD, z.d); });
+  const sysD = y + rowD;
+  if (callersZone.items.length) { sizeZone(callersZone); callersZone.x = -callersZone.w - G * 2.2; callersZone.y = Math.max(0, (sysD - callersZone.d) / 2); zones.push(callersZone); }
+  if (ghostZone.items.length) { sizeZone(ghostZone); ghostZone.x = 0; ghostZone.y = sysD + G * 1.6; zones.push(ghostZone); }
+  for (const z of zones) z.items.forEach((o, i) => { o.x = z.x + 0.7 + SP / 2 + (i % z.cols) * SP; o.y = z.y + 0.7 + SP / 2 + Math.floor(i / z.cols) * SP; o.zone = z; });
+})();
+for (const o of objects.values()) {
+  o.h = o.kind === "ghost" ? 0.7 : 0.6 + 1.9 * Math.sqrt((o.calls || 0) / maxCalls);
+  o.r = o.kind === "caller" ? 0.78 : 0.74;
+}
+const bounds = (() => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const z of zones) { x0 = Math.min(x0, z.x); y0 = Math.min(y0, z.y); x1 = Math.max(x1, z.x + z.w); y1 = Math.max(y1, z.y + z.d); }
+  if (!zones.length) { x0 = y0 = -1; x1 = y1 = 1; }
+  return { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: Math.max(2, Math.hypot(x1 - x0, y1 - y0) / 2) }; })();
 
-// Lifecycles: the buttons a screen shows in each state are the transitions out of it.
-main.append(el("div", { class: "card" }, el("h2", {}, "Rules: lifecycles"),
-  el("p", { class: "lead" }, "Each entity's statuses, in the order seen, with how often each change happened. In a given state, offer only the changes leading out of it: the mock back end refuses any other."),
-  D.lifecycles.length ? D.lifecycles.map(l => el("div", {}, el("strong", {}, `${l.system}: ${l.entity}`),
-    el("div", { class: "flow" }, l.states.flatMap((s, i) => {
-      const out = Object.entries(l.transitions).filter(([t]) => t.startsWith(s + " -> "));
-      const box = el("span", { class: "state" }, s, el("small", {}, out.length ? "can go to " + out.map(([t, n]) => `${t.split(" -> ")[1]} (seen ${n}×)`).join(", ") : "final"));
-      return i < l.states.length - 1 ? [box, el("span", { class: "arrow", "aria-hidden": "true" }, "→")] : [box];
-    })))) : el("p", { class: "empty" }, "No status changes seen.")));
+// ------------------------------------------------------------------------------------------------
+// Colour helpers (shading needs real numbers, so the tokens are read and mixed here).
+const hexRgb = h => { h = h.replace("#", ""); if (h.length === 3) h = h.split("").map(c => c + c).join(""); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgbHex = c => "#" + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+const mix = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return rgbHex(x.map((v, i) => v + (y[i] - v) * t)); };
+const shade = (c, k) => k >= 1 ? mix(c, "#ffffff", Math.min(0.6, k - 1)) : mix(c, "#000000", 1 - k);
 
-// Entities: the fields a form or a detail view can show.
-main.append(el("div", { class: "card" }, el("h2", {}, "Entities"),
-  el("p", { class: "lead" }, "The fields seen on each entity, with their types (types.ts has them as TypeScript). A field seen once isn't a field always there: treat every one as optional."),
-  D.entities.map(e => el("details", {}, el("summary", {}, `${e.system}: ${e.name} (${e.type}, ${e.fields} fields)`),
-    el("pre", { class: "mono" }, JSON.stringify(e.schema, null, 1).slice(0, 6000))))));
+// ------------------------------------------------------------------------------------------------
+// The viewport: an orthographic orbit camera, like a 3D editor's.
+const cam = { yaw: Math.PI / 4, pitch: Math.atan(1 / Math.SQRT2), zoom: 1, px: 0, py: 0 };
+const overlays = { errors: true, lifecycle: true, arcs: true, labels: true, grid: true, never: true };
+const hidden = new Set();
+let selected = null, hover = null, spinning = false, query = "";
+const svg = $("#scene");
+let W = 800, H = 600, S = 40;
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function basis() {
+  const { yaw: a, pitch: p } = cam;
+  return { R: [-Math.sin(a), Math.cos(a), 0], U: [-Math.sin(p) * Math.cos(a), -Math.sin(p) * Math.sin(a), Math.cos(p)], F: [Math.cos(p) * Math.cos(a), Math.cos(p) * Math.sin(a), Math.sin(p)] };
+}
+let B = basis();
+function P(x, y, z) { const d = [x - bounds.cx, y - bounds.cy, z]; const k = S * cam.zoom; return [dot(d, B.R) * k + cam.px + fitShift[0] * cam.zoom, -dot(d, B.U) * k + cam.py + fitShift[1] * cam.zoom, dot(d, B.F)]; }
+const pts = arr => arr.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+// A studio light: up and to the left of the camera.
+function light(n) { const L = [0, 1, 2].map(i => B.F[i] * .55 + B.U[i] * .65 - B.R[i] * .5); return 0.62 + 0.5 * Math.max(0, dot(n, L) / Math.hypot(...L)); }
 
-// Never used: screens not to build.
-main.append(el("div", { class: "card" }, el("h2", {}, "Never used"),
-  el("p", { class: "lead" }, "Flows that exist but never ran while the company was recorded: ask before building anything for them (a seasonal flow may simply not have come round yet)."),
-  D.never_used.length ? el("ul", {}, D.never_used.map(n => el("li", {}, el("code", {}, n.component), ": ", n.why))) : el("p", { class: "empty" }, "Nothing.")));
+// A prism of n sides (20 reads as a cylinder): the faces turned to the camera, shaded, then its top.
+function prism(g, o, color, n, z0, h, opts = {}) {
+  const rot = n === 6 ? Math.PI / 6 : 0, ring = z => Array.from({ length: n }, (_, i) => { const a = rot + i * 2 * Math.PI / n; return [o.x + o.r * Math.cos(a), o.y + o.r * Math.sin(a), z]; });
+  const b = ring(z0), t = ring(z0 + h), faces = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, a = rot + (i + 0.5) * 2 * Math.PI / n, nrm = [Math.cos(a), Math.sin(a), 0];
+    if (dot(nrm, B.F) <= 0) continue;
+    const q = [b[i], b[j], t[j], t[i]].map(p => P(...p));
+    faces.push({ q, d: q.reduce((s, p) => s + p[2], 0) / 4, fill: shade(color, light(nrm)) });
+  }
+  faces.sort((x, y) => x.d - y.d);
+  for (const f of faces) g.append(sv("polygon", { points: pts(f.q), fill: f.fill, stroke: f.fill, "stroke-width": n > 8 ? 0.8 : 0.6, "stroke-linejoin": "round", opacity: opts.opacity }));
+  if (B.F[2] > 0) g.append(sv("polygon", { points: pts(t.map(p => P(...p))), fill: shade(color, light([0, 0, 1]) + 0.14), stroke: shade(color, 0.78), "stroke-width": 0.8,
+    "stroke-dasharray": opts.dashed ? "3 3" : null, opacity: opts.opacity }));
+}
+// Data: the database symbol, a stack of three discs; callers: hexagonal prisms; what never ran: ghosts.
+function drawObject(o, color, opts) {
+  const g = sv("g", { "data-key": o.key, class: "obj" });
+  if (o.kind === "data") {
+    const discs = 3, gap = Math.min(0.12, o.h * 0.07), dh = (o.h - gap * (discs - 1)) / discs;
+    for (let i = 0; i < discs; i++) prism(g, o, color, 20, Z0 + i * (dh + gap), dh, opts);
+  } else prism(g, o, color, 6, Z0, o.h, opts);
+  return { g, top: P(o.x, o.y, Z0 + o.h) };
+}
 
-// The files.
-main.append(el("div", { class: "card" }, el("h2", {}, "In this folder"),
-  el("ul", {}, el("li", {}, el("code", {}, "openapi.json"), ": the REST operations in use, as OpenAPI 3.1, request and response fields typed"),
-    el("li", {}, el("code", {}, "types.ts"), ": a TypeScript interface per entity"),
-    el("li", {}, el("code", {}, "mock_server.py"), " and ", el("code", {}, "data.json"), ": a local mock back end (", el("code", {}, "python3 mock_server.py"),
-      ") with pseudonymised records, enforcing the lifecycles above"))));
+function slab(z, color) {
+  const g = sv("g", { "data-key": z.key, class: "zone" });
+  const T = Z0, c = [[z.x, z.y], [z.x + z.w, z.y], [z.x + z.w, z.y + z.d], [z.x, z.y + z.d]];
+  const vp = css("--vp"), top = mix(vp, color, z.kind === "system" ? 0.2 : 0.1);
+  const normals = [[0, -1, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0]];
+  for (let i = 0; i < 4; i++) { if (dot(normals[i], B.F) <= 0) continue; const j = (i + 1) % 4;
+    g.append(sv("polygon", { points: pts([[...c[i], 0], [...c[j], 0], [...c[j], T], [...c[i], T]].map(p => P(...p))), fill: shade(top, light(normals[i]) - 0.18) })); }
+  if (B.F[2] > 0) g.append(sv("polygon", { points: pts(c.map(p => P(p[0], p[1], T))), fill: top, stroke: mix(vp, color, 0.55), "stroke-width": 1.2,
+    "stroke-dasharray": z.kind === "never" ? "5 4" : null }));
+  // The zone's name, painted on the floor along its front edge, the right way round.
+  const edges = [0, 1, 2, 3].map(i => { const a = c[i], b2 = c[(i + 1) % 4]; return { a, b: b2, n: normals[i], d: dot([(a[0] + b2[0]) / 2 - bounds.cx, (a[1] + b2[1]) / 2 - bounds.cy, 0], B.F) }; });
+  const e = edges.sort((p, q) => q.d - p.d)[0];
+  let u = [e.b[0] - e.a[0], e.b[1] - e.a[1], 0]; const len = Math.hypot(u[0], u[1]); u = [u[0] / len, u[1] / len, 0];
+  let start = e.a; const k = S * cam.zoom;
+  const scr = v => [dot(v, B.R) * k, -dot(v, B.U) * k];
+  if (scr(u)[0] < 0) { u = [-u[0], -u[1], 0]; start = e.b; }
+  const out = e.n, su = scr(u); let nn = out;
+  if (su[0] * scr(nn)[1] - su[1] * scr(nn)[0] < 0) nn = [-nn[0], -nn[1], 0];
+  const fs = 0.62, inward = nn === out ? 0.3 : 0.3 + fs, sn = scr(nn);
+  const A = P(start[0] + u[0] * 0.55 - out[0] * inward, start[1] + u[1] * 0.55 - out[1] * inward, T);
+  if (Math.abs(su[0] * sn[1] - su[1] * sn[0]) > 40 && B.F[2] > 0.12) {
+    g.append(sv("text", { transform: `matrix(${su[0] / k} ${su[1] / k} ${sn[0] / k} ${sn[1] / k} ${A[0]} ${A[1]}) scale(${k})`, "font-size": fs,
+      "font-weight": 700, fill: mix(vp, color, z.kind === "system" ? 0.75 : 0.5), "font-family": "system-ui, sans-serif" }, z.title));
+  }
+  return g;
+}
+function ring(o, color, k, dash, op, w = 1.6) {
+  const ps = []; for (let i = 0; i <= 40; i++) { const a = i / 40 * 2 * Math.PI; ps.push(P(o.x + o.r * k * Math.cos(a), o.y + o.r * k * Math.sin(a), Z0 + 0.01)); }
+  return sv("polyline", { points: pts(ps), fill: "none", stroke: color, "stroke-width": w, "stroke-dasharray": dash, opacity: op });
+}
+const matches = o => (o.name + " " + (o.system || "")).toLowerCase().includes(query);
+function focusSet() {
+  if (query) return new Set([...objects.values()].filter(matches).map(o => o.key));
+  const k = hover || selected;
+  if (!k || !objects.has(k)) return null;
+  const s = new Set([k]);
+  for (const a of arcs) { if (a.from === k) s.add(a.to); if (a.to === k) s.add(a.from); }
+  return s;
+}
 
-document.getElementById("theme").addEventListener("click", () => {
-  const root = document.documentElement;
-  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  root.dataset.theme = dark ? "light" : "dark";
+function render() {
+  if (!$("#ws-scene").classList.contains("on")) return;
+  B = basis();
+  svg.setAttribute("viewBox", `${-W / 2} ${-H / 2} ${W} ${H}`);
+  const root = sv("g");
+  if (overlays.grid) { // the floor grid, with the two axes, as a 3D editor shows it
+    const ext = Math.ceil(bounds.r + 6), cx = Math.round(bounds.cx), cy = Math.round(bounds.cy);
+    let dm = "", dM = "";
+    for (let i = -ext; i <= ext; i++) {
+      const a = P(cx + i, cy - ext, 0), b = P(cx + i, cy + ext, 0), c = P(cx - ext, cy + i, 0), d = P(cx + ext, cy + i, 0);
+      const seg = `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}M${c[0].toFixed(1)} ${c[1].toFixed(1)}L${d[0].toFixed(1)} ${d[1].toFixed(1)}`;
+      if (i % 5 === 0) dM += seg; else dm += seg;
+    }
+    root.append(sv("path", { d: dm, fill: "none", stroke: css("--vp-grid") }), sv("path", { d: dM, fill: "none", stroke: css("--vp-major") }));
+    const ax = P(cx - ext, cy, 0), bx = P(cx + ext, cy, 0), ay = P(cx, cy - ext, 0), by = P(cx, cy + ext, 0);
+    root.append(sv("line", { x1: ax[0], y1: ax[1], x2: bx[0], y2: bx[1], stroke: css("--axis-x"), "stroke-width": 1.4, opacity: 0.7 }),
+      sv("line", { x1: ay[0], y1: ay[1], x2: by[0], y2: by[1], stroke: css("--axis-y"), "stroke-width": 1.4, opacity: 0.7 }));
+  }
+  const zs = zones.filter(z => (z.kind !== "never" || overlays.never) && !hidden.has(z.key)).map(z => ({ z, d: dot([z.x + z.w / 2 - bounds.cx, z.y + z.d / 2 - bounds.cy, 0], B.F) })).sort((a, b) => a.d - b.d);
+  for (const { z } of zs) root.append(slab(z, z.kind === "system" ? css(slotOf(z.system)) : css("--neutral")));
+  const shown = [...objects.values()].filter(o => o.zone && !hidden.has(o.key) && !hidden.has(o.zone.key) && (o.kind !== "ghost" || overlays.never));
+  const placed = new Map(), related = focusSet();
+  const layer = sv("g");
+  for (const { o } of shown.map(o => ({ o, d: dot([o.x - bounds.cx, o.y - bounds.cy, 0], B.F) })).sort((a, b) => a.d - b.d)) {
+    const color = o.kind === "data" ? css(slotOf(o.system)) : o.person ? mix(css("--neutral"), css("--vp"), 0.35) : css("--neutral");
+    const dim = related && !related.has(o.key);
+    const r = drawObject(o, color, { opacity: o.kind === "ghost" ? 0.4 : dim ? 0.28 : null, dashed: o.kind === "ghost" });
+    placed.set(o.key, r);
+    if (overlays.errors && o.errors) r.g.prepend(ring(o, css("--critical"), 1.35, "4 3", dim ? 0.3 : 1));
+    if (selected === o.key) r.g.prepend(ring(o, css("--select"), 1.22, null, 1, 2.4));
+    layer.append(r.g);
+  }
+  root.append(layer);
+  if (overlays.arcs) { // who calls what, thicker for more calls
+    const ag = sv("g", { fill: "none", "stroke-linecap": "round" });
+    for (const a of arcs) {
+      if (!placed.has(a.from) || !placed.has(a.to)) continue;
+      const f = objects.get(a.from), t = objects.get(a.to), on = related ? related.has(a.from) && related.has(a.to) : true;
+      const z0 = Z0 + f.h, z1 = Z0 + t.h, mx = (f.x + t.x) / 2, my = (f.y + t.y) / 2, lift = Math.max(z0, z1) + 1.2 + Math.hypot(t.x - f.x, t.y - f.y) * 0.22, ps = [];
+      for (let i = 0; i <= 24; i++) { const s = i / 24, u = 1 - s; ps.push(P(u * u * f.x + 2 * u * s * mx + s * s * t.x, u * u * f.y + 2 * u * s * my + s * s * t.y, u * u * z0 + 2 * u * s * lift + s * s * z1)); }
+      ag.append(sv("polyline", { points: pts(ps), stroke: css(slotOf(t.system)), "stroke-width": (1 + 3.5 * Math.sqrt(a.n / maxArc)).toFixed(2), opacity: on ? 0.75 : 0.08 }));
+    }
+    root.append(ag);
+  }
+  svg.replaceChildren(root); // in the page before the labels, so their text can be measured
+  if (overlays.labels) { // names on dark pills, with the error and lifecycle marks beside them
+    const lg = sv("g", { "font-size": 11, "font-family": "system-ui, sans-serif" });
+    root.append(lg);
+    for (const { o, p } of shown.map(o => ({ o, p: placed.get(o.key).top })).sort((a, b) => a.p[2] - b.p[2])) {
+      if (related && !related.has(o.key)) continue;
+      const g = sv("g", { "data-key": o.key, transform: `translate(${p[0].toFixed(1)} ${(p[1] - 13).toFixed(1)})`, style: "cursor:pointer" });
+      const text = sv("text", { y: 4, "text-anchor": "middle", fill: o.kind === "ghost" ? css("--text-secondary") : css("--pill-text") }, o.name);
+      g.append(text); lg.append(g);
+      const w = Math.max(24, text.getComputedTextLength() + 14), marks = [];
+      if (overlays.errors && o.errors) marks.push([css("--critical"), "!"]);
+      if (overlays.lifecycle && o.lifecycle) marks.push([css("--series-1"), "↻"]);
+      g.prepend(sv("rect", { x: -w / 2, y: -8, width: w, height: 16, rx: 4, fill: o.kind === "ghost" ? css("--surface-2") : css("--pill"), stroke: selected === o.key ? css("--select") : "none", "stroke-width": 2 }));
+      marks.forEach(([c, s], i) => { const cx = w / 2 + 9 + i * 17; g.append(sv("circle", { cx, cy: 0, r: 7.5, fill: c }), sv("text", { x: cx, y: 4, "text-anchor": "middle", fill: "#fff", "font-weight": 700, "font-size": 10 }, s)); });
+    }
+  }
+  renderGizmo();
+  $("#st-right").textContent = `${shown.filter(o => o.kind === "data").length} data · ${shown.filter(o => o.kind === "caller").length} callers · ${arcs.length} arcs · ${Math.round(cam.zoom * 100)}%`;
+}
+
+// The view gizmo: the axes as the camera sees them; click one to look along it.
+function renderGizmo() {
+  const items = [];
+  for (const [n, v, c] of [["X", [1, 0, 0], "--axis-x"], ["Y", [0, 1, 0], "--axis-y"], ["Z", [0, 0, 1], "--axis-z"]]) for (const sgn of [1, -1]) {
+    const w = v.map(x => x * sgn); items.push({ n, sgn, x: dot(w, B.R) * 32, y: -dot(w, B.U) * 32, d: dot(w, B.F), c: css(c) });
+  }
+  items.sort((a, b) => a.d - b.d);
+  const kids = [sv("circle", { class: "bg", r: 46 })];
+  for (const it of items) {
+    const grp = sv("g", { class: "ax", "data-ax": it.n, "data-sgn": it.sgn });
+    if (it.sgn > 0) grp.append(sv("line", { x1: 0, y1: 0, x2: it.x, y2: it.y, stroke: it.c, "stroke-width": 2 }));
+    grp.append(sv("circle", { cx: it.x, cy: it.y, r: it.sgn > 0 ? 8 : 6, fill: it.sgn > 0 ? it.c : "none", stroke: it.c, "stroke-width": 1.5, opacity: it.sgn > 0 ? 1 : 0.7 }));
+    if (it.sgn > 0) grp.append(sv("text", { x: it.x, y: it.y + 3.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#fff" }, it.n));
+    kids.push(grp);
+  }
+  $("#gizmo").replaceChildren(...kids);
+}
+
+// Moving the camera: smoothly, the short way round.
+let anim = null;
+function goTo(yaw, pitch, zoom = cam.zoom, px = cam.px, py = cam.py) {
+  const from = { ...cam }, start = performance.now();
+  let dy = (yaw - from.yaw) % (2 * Math.PI); if (dy > Math.PI) dy -= 2 * Math.PI; if (dy < -Math.PI) dy += 2 * Math.PI;
+  cancelAnimationFrame(anim);
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const step = now => { const t = reduce ? 1 : Math.min(1, (now - start) / 280), e = 1 - Math.pow(1 - t, 3);
+    cam.yaw = from.yaw + dy * e; cam.pitch = from.pitch + (pitch - from.pitch) * e; cam.zoom = from.zoom + (zoom - from.zoom) * e;
+    cam.px = from.px + (px - from.px) * e; cam.py = from.py + (py - from.py) * e; render(); if (t < 1) anim = requestAnimationFrame(step); };
+  anim = requestAnimationFrame(step);
+}
+const VIEWS = { iso: [Math.PI / 4, Math.atan(1 / Math.SQRT2)], top: [-Math.PI / 2, Math.PI / 2 - 1e-4], front: [-Math.PI / 2, 0.02], right: [0, 0.02] };
+let fitShift = [0, 0];
+function fit() {
+  const r = svg.getBoundingClientRect(); W = Math.max(200, r.width); H = Math.max(200, r.height);
+  B = basis(); const zoom = cam.zoom, px = cam.px, py = cam.py; S = 1; cam.zoom = 1; cam.px = cam.py = 0; fitShift = [0, 0];
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const z of zones) for (const [x, y] of [[z.x, z.y], [z.x + z.w, z.y], [z.x, z.y + z.d], [z.x + z.w, z.y + z.d]]) for (const h of [0, 3]) {
+    const p = P(x, y, h); x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+  cam.zoom = zoom; cam.px = px; cam.py = py;
+  S = Math.max(4, Math.min((W - 60) / Math.max(1, x1 - x0), (H - 110) / Math.max(1, y1 - y0)));
+  fitShift = [-(x0 + x1) / 2 * S, -(y0 + y1) / 2 * S + 10];
+}
+const frameAll = () => goTo(cam.yaw, cam.pitch, 1, 0, 0);
+function frameSelected() {
+  const o = selected && objects.get(selected); if (!o || !o.zone) return;
+  const zoom = 2.2, k = S * zoom, d = [o.x - bounds.cx, o.y - bounds.cy, Z0 + o.h / 2];
+  goTo(cam.yaw, cam.pitch, zoom, -dot(d, B.R) * k, dot(d, B.U) * k);
+}
+
+// Pointer: drag orbits, Shift+drag (or the right button) pans, the wheel zooms, a click selects.
+let drag = null;
+svg.addEventListener("pointerdown", e => { svg.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.shiftKey || e.button > 0 }; cancelAnimationFrame(anim); });
+svg.addEventListener("pointermove", e => {
+  if (!drag) { const k = e.target.closest("[data-key]")?.getAttribute("data-key"), o = k && objects.get(k);
+    if ((o ? k : null) !== hover) { hover = o ? k : null; render(); }
+    if (o) showTip(e, tipLines(o)); else hideTip(); return; }
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
+  drag.moved = true; hideTip(); svg.classList.add("dragging");
+  if (drag.pan) { cam.px += dx; cam.py += dy; } else { cam.yaw -= dx * 0.008; cam.pitch = Math.max(0.02, Math.min(Math.PI / 2 - 1e-4, cam.pitch + dy * 0.006)); }
+  drag.x = e.clientX; drag.y = e.clientY; render();
 });
+svg.addEventListener("pointerup", e => {
+  svg.classList.remove("dragging");
+  if (drag && !drag.moved) { const k = e.target.closest("[data-key]")?.getAttribute("data-key"); select(k && (objects.has(k) || k.startsWith("zone:")) ? k : null); }
+  drag = null;
+});
+svg.addEventListener("pointerleave", () => { if (hover) { hover = null; render(); } hideTip(); });
+svg.addEventListener("contextmenu", e => e.preventDefault());
+svg.addEventListener("wheel", e => { e.preventDefault(); const z = Math.max(0.3, Math.min(6, cam.zoom * Math.exp(-e.deltaY * 0.0015)));
+  const r = svg.getBoundingClientRect(), mx = e.clientX - r.left - W / 2, my = e.clientY - r.top - H / 2, s = z / cam.zoom;
+  cam.px = mx - (mx - cam.px) * s; cam.py = my - (my - cam.py) * s; cam.zoom = z; render(); }, { passive: false });
+svg.addEventListener("keydown", e => {
+  const v = { "7": "top", "1": "front", "3": "right", "0": "iso" }[e.key];
+  if (v) { goTo(...VIEWS[v]); e.preventDefault(); }
+  else if (e.key === "Home") { frameAll(); e.preventDefault(); }
+  else if (e.key === "f" || e.key === "F" || e.key === ".") { frameSelected(); e.preventDefault(); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { cam.yaw += (e.key === "ArrowLeft" ? 1 : -1) * Math.PI / 12; render(); e.preventDefault(); }
+  else if (e.key === "ArrowUp" || e.key === "ArrowDown") { cam.pitch = Math.max(0.02, Math.min(Math.PI / 2 - 1e-4, cam.pitch + (e.key === "ArrowUp" ? 0.1 : -0.1))); render(); e.preventDefault(); }
+  else if (e.key === "Escape") select(null);
+});
+$("#gizmo").addEventListener("click", e => { const g = e.target.closest("[data-ax]"); if (!g) return;
+  const ax = g.dataset.ax, sgn = +g.dataset.sgn;
+  if (ax === "Z") goTo(-Math.PI / 2, sgn > 0 ? Math.PI / 2 - 1e-4 : 0.02);
+  else if (ax === "X") goTo(sgn > 0 ? 0 : Math.PI, 0.02); else goTo(sgn > 0 ? Math.PI / 2 : -Math.PI / 2, 0.02); });
+$$(".toolbar [data-view]").forEach(b => b.addEventListener("click", () => goTo(...VIEWS[b.dataset.view])));
+$("#frame-all").addEventListener("click", frameAll);
+$("#frame-sel").addEventListener("click", frameSelected);
+$("#zoom-in").addEventListener("click", () => goTo(cam.yaw, cam.pitch, Math.min(6, cam.zoom * 1.3)));
+$("#zoom-out").addEventListener("click", () => goTo(cam.yaw, cam.pitch, Math.max(0.3, cam.zoom / 1.3)));
+$("#spin").addEventListener("click", () => { spinning = !spinning; $("#spin").setAttribute("aria-pressed", String(spinning)); if (spinning) spin(); });
+function spin() { if (!spinning) return; cam.yaw -= 0.004; render(); requestAnimationFrame(spin); }
+new ResizeObserver(() => { fit(); render(); }).observe($("#viewport"));
+
+function tipLines(o) {
+  if (o.kind === "ghost") return [o.name, "never ran", o.why];
+  return [o.name, kindLabel(o) + (o.system ? " in " + o.system : ""), `${fmt(o.calls)} calls`, o.errors ? `⚠ ${fmt(o.errors)} answered with an error` : "",
+    o.lifecycle ? `↻ ${o.lifecycle.states.join(" → ")}` : ""];
+}
+
+(function overlaysMenu() {
+  const items = [["errors", "⚠", "Errors (answered 4xx or 5xx)"], ["lifecycle", "↻", "Lifecycles"], ["arcs", "⌒", "Who calls what"], ["labels", "A", "Names"],
+    ["never", "◌", "What never ran"], ["grid", "#", "Floor grid"]];
+  const m = $("#ovl-menu");
+  for (const [k, ic, label] of items) {
+    const cb = el("input", { type: "checkbox" }); cb.checked = overlays[k];
+    cb.addEventListener("change", () => { overlays[k] = cb.checked; render(); });
+    m.append(el("label", {}, el("span", { class: "ic" }, ic), el("span", { style: "flex:1" }, label), cb));
+  }
+  const btn = $("#ovl-btn");
+  btn.addEventListener("click", () => { const open = m.hidden; m.hidden = !open; btn.setAttribute("aria-expanded", String(open)); });
+  document.addEventListener("click", e => { if (!e.target.closest(".vp-menu")) { m.hidden = true; btn.setAttribute("aria-expanded", "false"); } });
+})();
+
+// ------------------------------------------------------------------------------------------------
+// Outliner and properties.
+const ICON = {
+  data: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("ellipse", { cx: 8, cy: 3.5, rx: 5, ry: 1.8, fill: "none", stroke: "currentColor" }),
+    sv("path", { d: "M3 3.5v9c0 1 2.2 1.8 5 1.8s5-.8 5-1.8v-9M3 6.5c0 1 2.2 1.8 5 1.8s5-.8 5-1.8M3 9.5c0 1 2.2 1.8 5 1.8s5-.8 5-1.8", fill: "none", stroke: "currentColor" })),
+  caller: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z", fill: "none", stroke: "currentColor" })),
+  ghost: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z", fill: "none", stroke: "currentColor", "stroke-dasharray": "2 2" })),
+  zone: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("path", { d: "M2 6 8 3l6 3-6 3z M2 6v3l6 3 6-3V6", fill: "none", stroke: "currentColor" })),
+};
+// Legend: each system's colour, named (identity is never colour alone: every object carries its name too).
+$("#legend").append(...systems.map(s => el("span", {}, el("span", { class: "swatch", style: `background:var(${slotOf(s)})` }), s)),
+  el("span", { class: "faint" }, ICON.data(), "data"), el("span", { class: "faint" }, ICON.caller(), "caller"), el("span", { class: "faint" }, "height: how often it's used"));
+function eye(key) { return el("button", { class: "eye", "aria-label": hidden.has(key) ? "Show" : "Hide", "data-eye": key, title: hidden.has(key) ? "Show" : "Hide" }, hidden.has(key) ? "◡" : "◉"); }
+function renderOutliner() {
+  const ul = el("ul");
+  for (const z of zones) {
+    const sub = el("ul");
+    for (const o of z.items) {
+      if (query && !matches(o)) continue;
+      sub.append(el("li", {}, el("div", { class: "row" + (selected === o.key ? " sel" : "") + (hidden.has(o.key) ? " hidden" : ""), style: "--lvl:1", "data-key": o.key },
+        ICON[o.kind](), el("span", { class: "name" }, o.name), o.errors ? el("span", { class: "err", title: `${o.errors} answered with an error` }) : null,
+        el("span", { class: "n" }, o.calls ? fmt(o.calls) : ""), eye(o.key))));
+    }
+    ul.append(el("li", {}, el("div", { class: "row" + (selected === z.key ? " sel" : "") + (hidden.has(z.key) ? " hidden" : ""), style: "--lvl:0", "data-key": z.key },
+      z.kind === "system" ? el("span", { class: "swatch", style: `background:var(${slotOf(z.system)})` }) : ICON.zone(),
+      el("span", { class: "name" }, z.title), el("span", { class: "n" }, z.items.length), eye(z.key)), sub));
+  }
+  $("#outliner").replaceChildren(ul);
+}
+$("#outliner").addEventListener("click", e => {
+  const eb = e.target.closest("[data-eye]");
+  if (eb) { const k = eb.dataset.eye; hidden.has(k) ? hidden.delete(k) : hidden.add(k); renderOutliner(); render(); return; }
+  const row = e.target.closest("[data-key]"); if (row) select(row.dataset.key);
+});
+$("#outliner").addEventListener("dblclick", e => { const row = e.target.closest("[data-key]"); if (row) { select(row.dataset.key); frameSelected(); } });
+
+function select(key) { selected = key; renderOutliner(); render(); renderProps(); }
+const sec = (title, open, ...body) => el("details", { class: "sec", open: open ? "" : null }, el("summary", {}, title), el("div", { class: "sec-b" }, ...body));
+const statusText = statuses => Object.entries(statuses).map(([s, n]) => +s >= 400 ? el("span", { class: "err" }, `${s}: ${n} `) : `${s}: ${n} `);
+const kv = pairs => el("dl", { class: "kv" }, pairs.filter(Boolean).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+function renderProps() {
+  const box = $("#props"), o = selected && (objects.get(selected) || zones.find(z => z.key === selected));
+  if (!o) { box.replaceChildren(overview()); $("#props-h").textContent = "Properties · scene"; return; }
+  $("#props-h").textContent = "Properties · " + (o.items ? "zone" : kindLabel(o));
+  const parts = [];
+  if (o.items) {
+    const calls = o.items.reduce((a, x) => a + (x.calls || 0), 0), errs = o.items.reduce((a, x) => a + (x.errors || 0), 0);
+    parts.push(sec("Zone", true, kv([["Name", o.title], ["Holds", `${o.items.length} ${o.kind === "callers" ? "callers" : o.kind === "never" ? "flows" : "kinds of data"}`], ["Calls", fmt(calls)],
+      errs ? ["Errors", el("span", { class: "err" }, fmt(errs))] : null])),
+      sec("Contents", true, el("table", { class: "t" }, el("tbody", {}, o.items.map(x => el("tr", { class: "click", "data-sel": x.key }, el("td", {}, x.name), el("td", { class: "num" }, x.calls ? fmt(x.calls) : "")))))));
+  } else if (o.kind === "ghost") {
+    parts.push(sec("Never ran", true, el("p", { style: "margin:0" }, o.why), el("p", { class: "muted" }, "Ask before building a screen for it: a seasonal flow may simply not have come round while the company was recorded.")));
+  } else if (o.kind === "caller") {
+    parts.push(sec("Caller", true, kv([["Name", o.name], ["What", o.person ? "a person's own machine (a keyed token: never its name)" : "a system or app"], ["Calls", fmt(o.calls)]])),
+      sec("What it calls", true, el("table", { class: "t" }, el("tbody", {}, o.ops.slice().sort((a, b) => b.n - a.n).map(({ u, n }) =>
+        el("tr", {}, el("td", {}, el("code", {}, u.operation), el("div", { class: "faint" }, u.system)), el("td", { class: "num" }, fmt(n))))))));
+  } else {
+    parts.push(sec("Object", true, kv([["Name", o.name], ["System", [el("span", { class: "swatch", style: `background:var(${slotOf(o.system)})` }), o.system]], ["Calls", fmt(o.calls)],
+      ["Errors", o.errors ? el("span", { class: "err" }, `${fmt(o.errors)} answered with an error`) : "none"], o.entity ? ["Fields", `${o.entity.fields} (types.ts: ${o.entity.type})`] : null])));
+    if (o.lifecycle) parts.push(sec("Rules: lifecycle", true, el("div", { class: "chips" }, o.lifecycle.states.map(s => el("span", { class: "state-pill" }, s))),
+      el("p", { class: "muted", style: "margin:6px 0" }, "In each state, offer only the changes seen leading out of it."), el("button", { class: "vp-btn", "data-flow": o.key }, "Open in Flows")));
+    parts.push(sec("Operations", true, el("table", { class: "t" }, el("tbody", {}, o.ops.map(u => el("tr", {}, el("td", {}, el("code", {}, u.operation)), el("td", { class: "num" }, fmt(u.calls)), el("td", {}, statusText(u.statuses))))))));
+    const cs = [...o.callers.entries()].sort((a, b) => b[1] - a[1]), mx = Math.max(1, ...cs.map(c => c[1]));
+    parts.push(sec("Callers", true, el("table", { class: "t" }, el("tbody", {}, cs.map(([c, n]) => el("tr", { class: "click", "data-sel": `caller:${c}` }, el("td", {}, c),
+      el("td", {}, el("span", { class: "bar", style: `width:${Math.max(2, 90 * n / mx)}px` }), fmt(n))))))));
+    if (o.entity) parts.push(sec("Build", true, el("button", { class: "vp-btn", "data-dev": o.key }, "Open its screen in Develop")));
+  }
+  box.replaceChildren(...parts);
+}
+function overview() {
+  const data = [...objects.values()].filter(o => o.kind === "data"), calls = D.usage.reduce((a, u) => a + u.calls, 0), errs = data.reduce((a, o) => a + o.errors, 0);
+  const chip = (n, t, cls) => el("span", { class: "chip" + (cls ? " " + cls : "") }, el("b", {}, n), " " + t);
+  return el("div", {}, sec("Scene", true, el("div", { class: "chips" }, chip(systems.length, "systems"), chip(data.length, "kinds of data"), chip(callers.size, "callers"), chip(fmt(calls), "calls"),
+      errs ? chip(fmt(errs), "errors", "err") : null, ghosts.length ? chip(ghosts.length, "never ran") : null),
+      el("p", { class: "muted" }, "Everything here was learned from recorded traffic. Select anything for its details; double-click in the outliner to frame it.")),
+    sec("Busiest data", true, el("table", { class: "t" }, el("tbody", {}, data.sort((a, b) => b.calls - a.calls).slice(0, 8).map(o => el("tr", { class: "click", "data-sel": o.key },
+      el("td", {}, el("span", { class: "swatch", style: `background:var(${slotOf(o.system)})` }), o.name), el("td", { class: "num" }, fmt(o.calls)), el("td", {}, o.errors ? el("span", { class: "err" }, fmt(o.errors)) : "")))))),
+    sec("Navigate", false, kv([["Orbit", "drag"], ["Pan", "Shift+drag, right drag"], ["Zoom", "wheel"], ["Views", "7 top · 1 front · 3 right · 0 iso"], ["Frame", "Home all · F selected"]])));
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest("[data-sel]"); if (s) { if (!$("#ws-scene").classList.contains("on")) setWs("scene"); select(s.dataset.sel); return; }
+  const f = e.target.closest("[data-flow]"); if (f) { setWs("flows"); showFlow(D.lifecycles.indexOf(objects.get(f.dataset.flow).lifecycle)); return; }
+  const d = e.target.closest("[data-dev]"); if (d) { setWs("develop"); openEntity(objects.get(d.dataset.dev)); }
+});
+
+// ------------------------------------------------------------------------------------------------
+// Flows: each lifecycle as a process map, the busiest way out of each state in the accent colour.
+let flowIdx = 0, flowSel = null;
+function showFlow(i) { flowIdx = Math.max(0, i); flowSel = null; renderFlowbar(); renderFlow(); }
+function renderFlowbar() {
+  const bar = $("#flowbar");
+  if (!D.lifecycles.length) { bar.replaceChildren(el("span", { class: "muted" }, "No status changes were seen, so there's no lifecycle to show.")); return; }
+  bar.replaceChildren(el("span", { class: "muted" }, "Lifecycle:"), ...D.lifecycles.map((l, i) => { const b = el("button", { "aria-pressed": String(i === flowIdx) }, `${l.system}: ${l.entity}`); b.addEventListener("click", () => showFlow(i)); return b; }),
+    el("span", { class: "faint", style: "margin-left:auto" }, "Each number is how many records made that change; thicker is more; dashed goes back."));
+}
+function renderFlow() {
+  if (!$("#ws-flows").classList.contains("on")) return;
+  const l = D.lifecycles[flowIdx], box = $("#flowcanvas");
+  if (!l) { box.replaceChildren(); $("#flowprops").replaceChildren(el("p", { class: "empty" }, "Nothing to show.")); return; }
+  const edges = Object.entries(l.transitions).map(([t, n]) => { const [a, b] = t.split(" -> "); return { a, b, n }; });
+  const into = s => edges.filter(e => e.b === s), outOf = s => edges.filter(e => e.a === s);
+  const layer = {}, starts = l.states.filter(s => !into(s).length);
+  (starts.length ? starts : [l.states[0]]).forEach(s => layer[s] = 0);
+  for (let pass = 0; pass < l.states.length; pass++) for (const e of edges) if (layer[e.a] !== undefined && layer[e.b] === undefined) layer[e.b] = layer[e.a] + 1;
+  l.states.forEach(s => { if (layer[s] === undefined) layer[s] = 0; });
+  const reached = s => into(s).reduce((a, e) => a + e.n, 0) || outOf(s).reduce((a, e) => a + e.n, 0);
+  const byLayer = {}; for (const s of l.states) (byLayer[layer[s]] ||= []).push(s);
+  const NW = 210, NH = 50, GX = 70, GY = 92, maxW = Math.max(...Object.values(byLayer).map(a => a.length)), width = Math.max(720, maxW * (NW + GX) + 260);
+  const pos = {};
+  for (const [ly, ss] of Object.entries(byLayer)) { ss.sort((a, b) => reached(b) - reached(a)); const tw = ss.length * NW + (ss.length - 1) * GX;
+    ss.forEach((s, i) => pos[s] = { x: (width - tw) / 2 + i * (NW + GX), y: 30 + +ly * (NH + GY) }); }
+  const height = 30 + (Math.max(...Object.keys(byLayer).map(Number)) + 1) * (NH + GY);
+  const mx = Math.max(1, ...edges.map(e => e.n));
+  const main = new Set(l.states.map(s => { const o = outOf(s).sort((a, b) => b.n - a.n)[0]; return o && `${o.a}>${o.b}`; }));
+  const accent = css("--series-1"), muted = css("--muted");
+  const s = sv("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `The ${l.entity} lifecycle: ${edges.map(e => `${e.a} to ${e.b} ${e.n}`).join(", ")}` });
+  s.append(sv("defs", {}, [["a-main", accent], ["a-other", muted]].map(([id, c]) => sv("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" }, sv("path", { d: "M0 0 10 5 0 10z", fill: c })))));
+  const eg = sv("g", { fill: "none" }), pills = sv("g");
+  let side = 0;
+  for (const e of edges) {
+    const A = pos[e.a], Bp = pos[e.b], isMain = main.has(`${e.a}>${e.b}`), back = layer[e.b] <= layer[e.a];
+    let d, mid;
+    if (!back) { const x1 = A.x + NW / 2, y1 = A.y + NH, x2 = Bp.x + NW / 2, y2 = Bp.y; d = `M${x1} ${y1} C${x1} ${y1 + GY / 2} ${x2} ${y2 - GY / 2} ${x2} ${y2 - 2}`; mid = [(x1 + x2) / 2, (y1 + y2) / 2]; }
+    else { // down out of the source, round the left of every state, into the target's side
+      const lx = Math.min(...Object.values(pos).map(q => q.x)) - 40 - 26 * side++, x1 = A.x + NW / 2, y1 = A.y + NH, yb = y1 + GY * 0.45, x2 = Bp.x, y2 = Bp.y + NH / 2;
+      d = `M${x1} ${y1} C${x1} ${yb} ${x1} ${yb} ${(x1 + lx) / 2} ${yb} S${lx} ${yb} ${lx} ${(yb + y2) / 2} S${lx} ${y2} ${x2 - 2} ${y2}`; mid = [lx, (yb + y2) / 2]; }
+    const c = isMain ? accent : muted;
+    const path = sv("path", { d, stroke: c, "stroke-width": (1.5 + 4 * e.n / mx).toFixed(2), "marker-end": `url(#${isMain ? "a-main" : "a-other"})`, "stroke-dasharray": back ? "6 4" : null });
+    const hit = sv("path", { d, stroke: "transparent", "stroke-width": 14 });
+    const total = outOf(e.a).reduce((a, x) => a + x.n, 0);
+    hit.addEventListener("mousemove", ev => showTip(ev, [`${e.a} → ${e.b}`, `${fmt(e.n)} records`, `${Math.round(100 * e.n / Math.max(1, total))}% of the changes out of ${e.a}`, back ? "goes back to an earlier state" : ""]));
+    hit.addEventListener("mouseleave", hideTip);
+    eg.append(path, hit);
+    const txt = fmt(e.n), pw = 12 + txt.length * 7;
+    pills.append(sv("rect", { x: mid[0] - pw / 2, y: mid[1] - 9, width: pw, height: 18, rx: 9, fill: css("--surface-1"), stroke: c }), sv("text", { x: mid[0], y: mid[1] + 4, "text-anchor": "middle", "font-size": 11, fill: css("--text-primary") }, txt));
+  }
+  s.append(eg, pills);
+  for (const st of l.states) {
+    const p = pos[st], terminal = !outOf(st).length;
+    const g = sv("g", { class: "fnode" + (flowSel === st ? " sel" : ""), transform: `translate(${p.x} ${p.y})`, tabindex: 0, role: "button", "aria-label": `${st}: ${reached(st)} records${terminal ? ", final" : ""}` });
+    g.append(sv("rect", { class: "box", width: NW, height: NH, rx: 8 }), sv("circle", { cx: 22, cy: NH / 2, r: 9, fill: terminal ? "none" : css("--neutral"), stroke: css("--neutral"), "stroke-width": 2 }),
+      sv("text", { x: 40, y: 22, "font-size": 13, "font-weight": 600, fill: css("--text-primary") }, st), sv("text", { x: 40, y: 39, "font-size": 11, fill: css("--text-secondary") }, `${fmt(reached(st))} records${terminal ? " · final" : ""}`));
+    const pick = () => { flowSel = st; renderFlow(); };
+    g.addEventListener("click", pick); g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+    s.append(g);
+  }
+  box.replaceChildren(s);
+  const FP = $("#flowprops");
+  if (!flowSel) { FP.replaceChildren(sec("Lifecycle", true, kv([["Entity", l.entity], ["System", l.system], ["States", l.states.length], ["Starts as", el("span", { class: "state-pill" }, l.states[0])]]),
+    el("p", { class: "muted" }, "Select a state: what a screen showing a record in it should offer.")),
+    sec("Every change", true, el("table", { class: "t" }, el("tbody", {}, edges.slice().sort((a, b) => b.n - a.n).map(e => el("tr", {}, el("td", {}, `${e.a} → ${e.b}`), el("td", { class: "num" }, fmt(e.n))))))));
+    return; }
+  const outs = outOf(flowSel).sort((a, b) => b.n - a.n), ins = into(flowSel).sort((a, b) => b.n - a.n);
+  FP.replaceChildren(sec(`State: ${flowSel}`, true, kv([["Records", fmt(reached(flowSel))], ["Comes from", ins.length ? ins.map(e => `${e.a} (${e.n})`).join(", ") : "where records start"]])),
+    sec("A screen in this state offers", true, outs.length ? el("div", { class: "actions" }, outs.map(e => el("span", { class: "chip" }, `→ ${e.b}`, el("span", { class: "faint" }, ` ${e.n}×`))))
+      : el("p", { style: "margin:0" }, "Nothing: it's final. No change out of it was ever seen."),
+      el("p", { class: "muted" }, "Any other change is refused by the mock back end (409).")));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Develop: explorer, editor tabs (files and requests), a live preview, a terminal.
+let served = false, mockData = null, activePreview = null;
+const tabs = []; let activeTab = null;
+const FILES = (D.files || ["openapi.json", "types.ts", "mock_server.py", "data.json"]).filter(f => f !== "index.html");
+function renderExplorer() {
+  const rows = [el("div", { class: "grp" }, "Files"), ...FILES.map(f => el("div", { class: "row", style: "--lvl:0", "data-file": f },
+    el("span", { class: "meth", style: "min-width:22px;text-align:left" }, f.endsWith(".json") ? "{}" : f.endsWith(".ts") ? "TS" : f.endsWith(".py") ? "PY" : "·"), f))];
+  rows.push(el("div", { class: "grp" }, "Endpoints"));
+  for (const s of systems) {
+    const ops = D.usage.filter(u => u.system === s && !u.operation.startsWith("rpc "));
+    if (!ops.length) continue;
+    rows.push(el("div", { class: "row faint", style: "--lvl:0" }, el("span", { class: "swatch", style: `background:var(${slotOf(s)})` }), s));
+    for (const u of ops) { const [m, p] = u.operation.split(" "); rows.push(el("div", { class: "row", style: "--lvl:1", "data-op": u.operation, "data-sys": s, title: `${u.calls} calls` }, el("span", { class: `meth ${m}` }, m), el("span", { class: "mono" }, p))); }
+  }
+  rows.push(el("div", { class: "grp" }, "Screens (preview)"));
+  for (const o of [...objects.values()].filter(o => o.kind === "data" && o.entity)) rows.push(el("div", { class: "row", style: "--lvl:0", "data-ent": o.key }, ICON.data(), o.name, el("span", { class: "faint" }, ` ${o.system}`)));
+  $("#explorer").replaceChildren(...rows);
+}
+$("#explorer").addEventListener("click", e => {
+  const f = e.target.closest("[data-file]"); if (f) return openFile(f.dataset.file);
+  const o = e.target.closest("[data-op]"); if (o) return openRequest(o.dataset.op, o.dataset.sys);
+  const n = e.target.closest("[data-ent]"); if (n) return openEntity(objects.get(n.dataset.ent));
+});
+function setTab(t) { activeTab = t; renderTabs(); $("#ebody").replaceChildren(t ? t.body : welcome()); }
+function addTab(id, title, body) { let t = tabs.find(x => x.id === id); if (!t) { t = { id, title, body }; tabs.push(t); } else t.body = body; setTab(t); }
+function renderTabs() {
+  $("#etabs").replaceChildren(...tabs.map(t => { const x = el("button", { "aria-label": "Close " + t.title }, "×");
+    x.addEventListener("click", ev => { ev.stopPropagation(); tabs.splice(tabs.indexOf(t), 1); setTab(activeTab === t ? tabs[tabs.length - 1] || null : activeTab); });
+    const d = el("div", { class: "etab" + (t === activeTab ? " on" : ""), role: "tab", "aria-selected": String(t === activeTab) }, t.title, x); d.addEventListener("click", () => setTab(t)); return d; }));
+}
+function welcome() { return el("div", { class: "notice" }, el("strong", {}, "Develop"), el("p", {}, "Open a file or an endpoint from the explorer. Endpoint tabs send requests to the mock back end; the preview is a plain screen for an entity, offering only the changes its lifecycle allows."),
+  served ? null : el("p", {}, "Opened as a file: requests, the preview and file contents need the suite served by ", el("code", {}, "optum serve"), ". The files are next to this page.")); }
+
+// Highlighting, built as nodes (never as HTML).
+function highlight(text, lang) {
+  const pre = el("pre", { class: "code" });
+  const rules = lang === "json" ? [[/"(?:[^"\\]|\\.)*"(?=\s*:)/y, "tk-key"], [/"(?:[^"\\]|\\.)*"/y, "tk-str"], [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y, "tk-num"], [/\b(?:true|false|null)\b/y, "tk-kw"]]
+    : lang === "ts" ? [[/\/\/.*/y, "tk-com"], [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/y, "tk-str"], [/\b(?:export|interface|type|string|number|boolean|unknown|null|Record|Array)\b/y, "tk-kw"], [/\b\d+\b/y, "tk-num"]]
+    : [[/#.*/y, "tk-com"], [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/y, "tk-str"], [/\b(?:import|from|def|class|return|if|elif|else|for|in|not|and|or|None|True|False|try|except|with|as|while|pass|lambda)\b/y, "tk-kw"], [/\b\d+\b/y, "tk-num"]];
+  const lines = text.split("\n"), cap = 4000;
+  for (const line of lines.slice(0, cap)) {
+    const ln = el("span", { class: "ln" }); let i = 0, plain = "";
+    const flush = () => { if (plain) { ln.append(plain); plain = ""; } };
+    while (i < line.length) {
+      let hit = null;
+      for (const [re, cls] of rules) { re.lastIndex = i; const m = re.exec(line); if (m && m[0].length) { hit = [m[0], cls]; break; } }
+      if (hit) { flush(); ln.append(el("span", { class: hit[1] }, hit[0])); i += hit[0].length; } else plain += line[i++];
+    }
+    flush(); pre.append(ln);
+  }
+  if (lines.length > cap) pre.append(el("span", { class: "ln tk-com" }, `… ${fmt(lines.length - cap)} more lines (download the file for all of it)`));
+  return pre;
+}
+async function openFile(name) {
+  const body = el("div");
+  addTab("file:" + name, name, body);
+  if (!served) { body.append(el("div", { class: "notice" }, "Opened as a file: open ", el("a", { href: name }, name), " directly, or serve the suite (optum serve) to read it here.")); return; }
+  body.append(el("div", { class: "notice" }, "Loading…"));
+  try { const r = await fetch(name, { credentials: "same-origin" }); let text = await r.text();
+    if (name.endsWith(".json")) { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (_) { /* shown as it is */ } }
+    body.replaceChildren(highlight(text, name.endsWith(".json") ? "json" : name.endsWith(".ts") ? "ts" : "py"));
+  } catch (e) { body.replaceChildren(el("div", { class: "notice" }, "Couldn't load it: " + e.message)); }
+}
+const resourceFor = path => mockData ? mockData.resources.find(r => r.base === path.replace(/\/\{[^}]*\}$/, "")) || null : null;
+function openRequest(op, system) {
+  const [method, tpl] = op.split(" ");
+  const res = resourceFor(tpl.replace(/\{\}/g, "{id}")), ids = res ? Object.keys(res.records) : [], firstId = ids[ids.length - 1];
+  const path = tpl.replace(/\{\}/g, firstId || "1");
+  let body = "";
+  if (method === "PUT" || method === "PATCH") { const rec = res && res.records[firstId], next = rec && res.transitions.find(t => t[0] === rec.status); body = JSON.stringify(next ? { status: next[1] } : {}, null, 2); }
+  if (method === "POST") body = JSON.stringify(res && res.states.length ? { status: res.states[0] } : {}, null, 2);
+  const m = el("select", { "aria-label": "Method" }, ["GET", "POST", "PUT", "PATCH"].map(x => { const o = el("option", {}, x); if (x === method) o.selected = true; return o; }));
+  const p = el("input", { value: path, "aria-label": "Path", spellcheck: "false" });
+  const b = el("textarea", { "aria-label": "Body (JSON)", spellcheck: "false" }); b.value = body;
+  const out = el("div"), send = el("button", { class: "primary" }, "Send");
+  const usage = D.usage.find(u => u.operation === op && u.system === system);
+  send.addEventListener("click", async () => { out.replaceChildren(el("div", { class: "faint" }, "…")); const r = await mockCall(m.value, p.value, m.value === "GET" ? null : b.value); out.replaceChildren(...respView(r)); if (activePreview) activePreview(); });
+  addTab("req:" + system + op, `${method} ${tpl.split("/").filter(Boolean).slice(-2).join("/")}`, el("div", { class: "req" },
+    el("div", { class: "muted" }, `${system} · seen ${usage ? fmt(usage.calls) : "?"} times · answered `, usage ? statusText(usage.statuses) : ""), el("div", { class: "line" }, m, p, send), b, out));
+}
+function respView(r) {
+  if (r.note) return [el("div", { class: "notice" }, r.note)];
+  return [el("div", { class: "resp-h" }, el("span", { class: "code-status " + (r.status < 400 ? "ok" : "bad") }, r.status < 400 ? `✓ ${r.status}` : `⚠ ${r.status}`), el("span", { class: "faint" }, `${r.ms} ms`)),
+    highlight(typeof r.body === "string" ? r.body : JSON.stringify(r.body, null, 2), "json")];
+}
+async function mockCall(method, path, body) {
+  path = path.trim(); if (!path.startsWith("/")) path = "/" + path; if (path.startsWith("/mock/")) path = path.slice(5);
+  if (!served) { const r = { note: "Requests need the suite served by optum serve: opened as a file, there's no mock to call." }; termLog("note", r.note); return r; }
+  let parsed = null;
+  if (body && body.trim()) { try { parsed = JSON.parse(body); } catch (e) { termLog("bad", `${method} ${path}: not sent, the body isn't JSON (${e.message})`); return { status: 400, body: { error: "the body isn't JSON: " + e.message }, ms: 0 }; } }
+  termLog("req", `→ ${method} ${path}${parsed ? " " + JSON.stringify(parsed) : ""}`);
+  const t0 = performance.now();
+  try {
+    const r = await fetch("/mock" + path, { method, credentials: "same-origin", headers: method === "GET" ? {} : { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(parsed ?? {}) });
+    const txt = await r.text(); let j; try { j = JSON.parse(txt); } catch (_) { j = txt; }
+    const summary = Array.isArray(j) ? `${j.length} records` : j && j.error ? j.error : j && j.id !== undefined ? `id ${j.id}${j.status ? ", " + j.status : ""}` : "";
+    termLog(r.status < 400 ? "ok" : "bad", `← ${r.status} ${summary}`);
+    return { status: r.status, body: j, ms: Math.round(performance.now() - t0) };
+  } catch (e) { termLog("bad", `← no answer: ${e.message}`); return { status: 0, body: { error: e.message }, ms: 0 }; }
+}
+function termLog(kind, text) { const out = $("#term-out"); out.append(el("div", { class: "o-" + kind }, text)); out.scrollTop = out.scrollHeight; }
+const hist = []; let hi = 0;
+$("#term-form").addEventListener("submit", async e => {
+  e.preventDefault(); const inp = $("#term-in"), line = inp.value.trim(); if (!line) return; hist.push(line); hi = hist.length; inp.value = "";
+  if (line === "help") { termLog("note", "METHOD /path [json body], e.g. GET /wp-json/wc/v3/orders · PUT /wp-json/wc/v3/orders/4050 {\"status\":\"processing\"} · clear"); return; }
+  if (line === "clear") { $("#term-out").replaceChildren(); return; }
+  const m = /^(GET|POST|PUT|PATCH)\s+(\S+)\s*(.*)$/i.exec(line);
+  if (!m) { termLog("bad", "not understood: type help"); return; }
+  await mockCall(m[1].toUpperCase(), m[2], m[3] || null);
+  if (activePreview) activePreview();
+});
+$("#term-in").addEventListener("keydown", e => { if (e.key === "ArrowUp" && hi > 0) { e.target.value = hist[--hi]; e.preventDefault(); } if (e.key === "ArrowDown") { hi = Math.min(hist.length, hi + 1); e.target.value = hist[hi] || ""; e.preventDefault(); } });
+
+// Preview: a plain screen for an entity, from the mock; its buttons come from the lifecycle.
+async function openEntity(o) {
+  if (!o) return;
+  $("#pv-sub").textContent = `${o.name} (${o.system})`;
+  const box = $("#preview");
+  if (!served) { box.replaceChildren(el("div", { class: "notice" }, "The preview runs against the mock back end: serve the suite with optum serve.")); activePreview = null; return; }
+  const res = mockData && mockData.resources.find(r => r.name === o.name);
+  if (!res) { box.replaceChildren(el("div", { class: "notice" }, "No mock for this entity: it's never read back, so there are no records to show.")); activePreview = null; return; }
+  let chosen = null;
+  const draw = async () => {
+    const r = await fetch("/mock" + res.base, { credentials: "same-origin" }); const list = r.ok ? await r.json() : [];
+    if ((chosen === null || !list.some(x => String(x.id) === String(chosen))) && list.length) chosen = list[list.length - 1].id;
+    const cols = list.length ? Object.keys(list[0]).filter(k => k !== "id" && k !== "status" && list.some(x => ["string", "number"].includes(typeof x[k]))).slice(0, 2) : [];
+    const rec = list.find(x => String(x.id) === String(chosen));
+    const allowed = rec ? res.transitions.filter(t => t[0] === rec.status).map(t => t[1]) : [];
+    const others = rec ? res.states.filter(s => s !== rec.status && !allowed.includes(s)) : [];
+    const act = async to => { await mockCall("PUT", `${res.base}/${rec.id}`, JSON.stringify({ status: to })); draw(); };
+    const btn = s => { const b = el("button", {}, `→ ${s}`); b.addEventListener("click", () => act(s)); return b; };
+    const tbl = el("table", { class: "t" }, el("thead", {}, el("tr", {}, el("th", {}, "id"), res.states.length ? el("th", {}, "status") : null, cols.map(c => el("th", {}, c)))),
+      el("tbody", {}, list.slice().reverse().slice(0, 30).map(x => { const tr = el("tr", { class: "click" + (String(x.id) === String(chosen) ? " sel" : "") }, el("td", { class: "mono" }, x.id),
+        res.states.length ? el("td", {}, el("span", { class: "state-pill" }, x.status ?? "")) : null, cols.map(c => el("td", {}, String(x[c] ?? "").slice(0, 32))));
+        tr.addEventListener("click", () => { chosen = x.id; draw(); }); return tr; })));
+    const detail = rec && res.states.length ? el("div", { class: "card" }, el("div", { class: "resp-h" }, el("strong", {}, `${o.name} ${rec.id}`), el("span", { class: "state-pill" }, rec.status)),
+      el("div", { class: "muted", style: "margin-top:6px" }, allowed.length ? "What this screen offers (the changes seen out of this state):" : "A final state: nothing to offer."),
+      el("div", { class: "actions" }, allowed.map(btn)),
+      others.length ? el("details", { style: "margin-top:8px" }, el("summary", { class: "faint" }, "Try a change that was never seen"), el("div", { class: "actions" }, others.map(btn))) : null) : null;
+    box.replaceChildren(el("h3", {}, o.name, el("span", { class: "faint", style: "font-weight:400;font-size:12px" }, ` · ${list.length} in the mock`)), detail, el("div", { class: "card", style: "padding:0;overflow:auto" }, tbl));
+  };
+  activePreview = draw;
+  await draw();
+}
+
+// ------------------------------------------------------------------------------------------------
+// Data: the tables (every number on the other pages is here too).
+function renderData() {
+  const mx = Math.max(1, ...D.usage.map(u => u.calls));
+  const rows = D.usage.filter(u => !query || (u.system + " " + u.operation + " " + u.by.join(" ")).toLowerCase().includes(query));
+  const usage = el("section", { class: "card2" }, el("h2", {}, "What's used today"), el("p", {}, "Every operation seen in the recordings, how often, and by whom. What isn't here wasn't used: don't build a screen for it."),
+    el("div", { style: "overflow:auto" }, el("table", { class: "t" }, el("thead", {}, el("tr", {}, ["System", "Operation", "Calls", "By", "Answers"].map(h => el("th", {}, h)))),
+      el("tbody", {}, rows.map(u => el("tr", {}, el("td", { style: "white-space:nowrap" }, el("span", { class: "swatch", style: `background:var(${slotOf(u.system)})` }), u.system), el("td", { style: "white-space:nowrap" }, el("code", {}, u.operation)),
+        el("td", { style: "white-space:nowrap" }, el("span", { class: "bar", style: `width:${Math.max(2, 120 * u.calls / mx)}px` }), fmt(u.calls)), el("td", {}, u.by.join(", ")), el("td", {}, statusText(u.statuses))))))));
+  const ents = [...objects.values()].filter(o => o.kind === "data" && o.entity);
+  let cur = ents[0];
+  const list = el("div", { class: "list" }), tbl = el("div", { class: "tbl" });
+  const drawFields = () => {
+    list.replaceChildren(...ents.map(o => { const r = el("div", { class: "row" + (o === cur ? " sel" : "") }, el("span", { class: "swatch", style: `background:var(${slotOf(o.system)})` }), o.name, el("span", { class: "faint" }, ` ${o.system} · ${o.entity.fields}`)); r.addEventListener("click", () => { cur = o; drawFields(); }); return r; }));
+    const flat = [], walk = (s, path) => { if (!s) return; const t = [].concat(s.type || []);
+      if (t.includes("object") && s.properties) { for (const [k, v] of Object.entries(s.properties)) walk(v, path ? `${path}.${k}` : k); }
+      else if (t.includes("array")) { flat.push([path, "array"]); if (s.items) walk(s.items, path + "[]"); }
+      else flat.push([path, t.join(" | ") || "unknown"]); };
+    if (cur) walk(cur.entity.schema, "");
+    tbl.replaceChildren(el("table", { class: "t" }, el("thead", {}, el("tr", {}, el("th", {}, "Field"), el("th", {}, "Type"))), el("tbody", {}, flat.map(([p, t]) => el("tr", {}, el("td", {}, el("code", {}, p)), el("td", { class: "muted" }, t))))));
+  };
+  drawFields();
+  $("#datawrap").replaceChildren(usage,
+    el("section", { class: "card2" }, el("h2", {}, "Entities"), el("p", {}, "The fields seen on each entity (types.ts has them as TypeScript). A field seen once isn't always there: treat every one as optional."), el("div", { class: "fields" }, list, tbl)),
+    el("section", { class: "card2" }, el("h2", {}, "Never ran"), el("p", {}, "Flows that exist but never ran while the company was recorded: ask before building anything for them (a seasonal flow may not have come round yet)."),
+      D.never_used.length ? el("ul", {}, D.never_used.map(n => el("li", {}, el("code", {}, n.component), ": ", n.why))) : el("p", { class: "empty" }, "Nothing.")));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Workspaces, search, theme.
+const HINTS = { scene: "Drag orbit · Shift+drag pan · Wheel zoom · Click select · 7/1/3/0 views · Home frame all · F frame selected",
+  flows: "Select a state for what a screen in it offers · hover a change for its share", develop: "Explorer: files, endpoints, screens · Terminal: METHOD /path [json] · help", data: "Every number in the suite, as tables" };
+function setWs(name) {
+  for (const b of $$(".tabs [data-ws]")) b.setAttribute("aria-selected", String(b.dataset.ws === name));
+  for (const s of $$(".ws")) s.classList.toggle("on", s.id === "ws-" + name);
+  $("#st-left").textContent = HINTS[name];
+  history.replaceState(null, "", "#" + name);
+  if (name === "scene") { fit(); render(); }
+  if (name === "flows") { renderFlowbar(); renderFlow(); }
+  if (name === "data") renderData();
+  if (name !== "scene") $("#st-right").textContent = `${systems.length} systems · ${fmt(D.usage.reduce((a, u) => a + u.calls, 0))} calls`;
+}
+$$(".tabs [data-ws]").forEach(b => b.addEventListener("click", () => setWs(b.dataset.ws)));
+$("#search").addEventListener("input", e => { query = e.target.value.trim().toLowerCase(); renderOutliner(); render(); if ($("#ws-data").classList.contains("on")) renderData(); });
+const rerender = () => { render(); renderFlow(); };
+$("#theme").addEventListener("click", () => { const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark"; rerender(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", rerender);
+
+(async function start() {
+  renderOutliner(); renderProps(); renderExplorer(); setTab(null);
+  const ws = (location.hash || "#scene").slice(1);
+  setWs(["scene", "flows", "develop", "data"].includes(ws) ? ws : "scene");
+  if (location.protocol.startsWith("http")) { try { const r = await fetch("/api/me", { credentials: "same-origin" }); served = r.ok; } catch (_) { served = false; } }
+  if (served) { try { mockData = await (await fetch("data.json", { credentials: "same-origin" })).json(); } catch (_) { mockData = null; } }
+  if (!activeTab) setTab(null);
+  termLog("note", served ? "Connected to the mock back end. Type help." : "Opened as a file: serve the suite (optum serve) to send requests.");
+  const first = [...objects.values()].find(o => o.kind === "data" && o.lifecycle) || [...objects.values()].find(o => o.kind === "data" && o.entity);
+  if (first) openEntity(first);
+})();
 </script>
 </body>
 </html>
