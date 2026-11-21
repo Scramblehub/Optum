@@ -215,6 +215,7 @@ structural signatures (what is done to which data, tied to the order), never by 
 and the nightly script; the *orders lifecycle* is split between the webhook (processing) and the
 glue (completed); *shop → accounting synchronisation*; *reporting* (the VIP report). Shared code
 and the never-run cart flow match none and stay unclassified.
+
 **The console.** One page over all of the above:
 
 ```sh
