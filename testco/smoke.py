@@ -6,6 +6,7 @@ will use it. Run after `docker compose up -d --wait`; exits 1 on the first servi
 """
 import base64
 import json
+import os
 import sys
 import urllib.parse
 import urllib.request
@@ -62,7 +63,18 @@ def accounting():
     return f"logged in (uid {uid}); account.move has {len(fields)} fields; {partners} partners"
 
 
+def retired(service):
+    """A tool a stage has retired is expected to be down (testco/stages/stage1.py retire)."""
+    state = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stage1", "state.json")
+    try:
+        return service == "automation" and json.load(open(state)).get("current") == "retire"
+    except (OSError, ValueError):
+        return False
+
+
 def automation():
+    if retired("automation"):
+        return "retired by stage 1 (stopped on purpose; its flows are archived in data/stage1/archive)"
     status, out = http("GET", AUTOMATION + "/healthz")
     assert status == 200 and out.get("status") == "ok", out
     return "healthy"
