@@ -94,10 +94,34 @@ Measured by: every planted seasonal item found and classed correctly; none class
 observation plan's stated overhead within a budget; and the abandoned-cart flow reclassified from
 *removable* to what its evidence actually supports.
 
+## History required, per line of business
+
+How far back to look isn't one number: a retail line has a yearly cycle with a December peak, a
+subscription line renews over its contract term, a project line follows its projects, insurance
+follows its policy terms. So the history required is found **per line of business** (a group of
+capabilities and the workflows behind them, from the model), and it's a long-term question:
+
+- **Within an engagement: look back until nothing new appears.** Read history backwards in steps
+  (a month, then a quarter, then a year) and count what each step adds: operations, flows, status
+  changes, record types not seen yet. When a full step at least as long as the line's longest known
+  cycle adds nothing, its history is enough: a saturation curve, the same idea as the plateau loop's.
+  Where history ends before the curve flattens, the line is marked as not fully covered, and its
+  gates stay closed for the parts history can't show.
+- **The floor and the ceiling.** Legal retention (six years for UK tax records, for example) is a
+  floor for what the *new* system keeps, not for what Optum must observe; the systems' own retention
+  is the ceiling of what can be read back. Both are recorded with each line.
+- **Across engagements: priors per kind of business.** Each engagement leaves a history profile per
+  line of business (its cycles, where its curve flattened, what appeared late and how late). Over
+  many engagements these become starting estimates for the next company in the same kind of
+  business, refined by its own data, never replacing it. Like the plateau loop, the estimate
+  improves with every engagement; unlike it, the profiles describe businesses, so they are kept
+  without any company's data in them (cycles and counts only).
+
 ## Open questions
 
-- **How much history is enough?** One full year covers annual cycles but not multi-year ones (a
-  three-year contract renewal). Ask, or default to everything the systems keep?
+- **How much history is enough?** Per line of business, by the saturation curve above; the open
+  part is what to do for cycles longer than any system keeps (a three-year contract renewal in a
+  company that keeps two years): ask, and record the answer as declared evidence?
 - **Reading history at rest needs read access** to past records, a broader grant than reading
   recent traffic. It belongs in the access plan's phases, with its own scope and duration.
 - **Sampling and the evidence model:** a sampled operation's support figures need to say they
