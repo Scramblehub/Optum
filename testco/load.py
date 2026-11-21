@@ -7,13 +7,15 @@ Writes data/ids.json: each tool's generated record ids mapped to the ids the liv
 so the ground truth can be checked against what Optum finds. Optum never reads this file (or
 ground_truth.json): it learns from the tools themselves.
 
-Idempotent for accounting: run twice, it loads once (it checks for a marker partner first).
+Idempotent: run twice, it loads once (accounting checks for a marker partner, the shop for its products,
+the CRM for a marker account).
 """
 import argparse
 import base64
 import json
 import os
 import time
+import urllib.parse
 import urllib.request
 
 PROXY = "http://127.0.0.1"
@@ -21,6 +23,8 @@ ODOO, ODOO_DB = PROXY + ":8069/jsonrpc", "testco"
 STRIPE = PROXY + ":12111"
 SHOP = PROXY + ":8080/wp-json/wc/v3"
 SHOP_AUTH = "Basic " + base64.b64encode(b"admin:testcoShopApiPassword00").decode()  # fixed test credential (shop/setup.sh)
+CRM = PROXY + ":8090/api/v1"
+CRM_AUTH = "Basic " + base64.b64encode(b"admin:testcoCrmApiPassword00").decode()  # fixed test credential (compose.yaml)
 MARKER = "testco-loaded"
 # Our own harness (loading, checks) labels its requests, so the proxy can tell them from the
 # company's traffic and Optum doesn't learn from its own test tools (testco/README.md).
@@ -148,12 +152,46 @@ def load_shop(data, ids):
     print(f"shop: {len(made)} products, {len(live)} customers, {len(orders)} orders in {time.time() - t:.0f} s")
 
 
+def crm_api(method, path, payload=None):
+    # X-Skip-Duplicate-Check: EspoCRM refuses a second contact with the same first and last name, and the
+    # test company has two different people named John Smith (never one person: the check would be wrong).
+    req = urllib.request.Request(CRM + path, None if payload is None else json.dumps(payload).encode(), method=method,
+                                 headers={"Authorization": CRM_AUTH, "Content-Type": "application/json",
+                                          "X-Skip-Duplicate-Check": "true", **HARNESS})
+    return json.loads(urllib.request.urlopen(req, timeout=300).read() or b"null")
+
+
+def load_crm(data, ids):
+    """The shop's customers (the same people) as the CRM's contacts, through EspoCRM's REST API, plus the
+    CRM's planted unused field (a custom Contact field, 'Loyalty tier', which nothing ever fills or reads).
+    The marker is an Account (a company record), so it isn't mistaken for a customer."""
+    marker = urllib.parse.quote(MARKER)
+    if crm_api("GET", f"/Account?maxSize=1&where[0][type]=equals&where[0][attribute]=name&where[0][value]={marker}")["total"]:
+        print("crm: already loaded")
+        return
+    t = time.time()
+    if not crm_api("GET", "/Metadata?key=entityDefs.Contact.fields.cLoyaltyTier"):
+        crm_api("POST", "/Admin/fieldManager/Contact", {"name": "loyaltyTier", "type": "varchar",
+                                                       "label": "Loyalty tier", "maxLength": 40})
+        crm_api("POST", "/Admin/rebuild", {})
+    customers = [r for r in data["records"] if r.get("type") is None]
+    ids["crm"] = {}
+    for c in customers:
+        b = c["billing"]
+        made = crm_api("POST", "/Contact", {
+            "firstName": c["first_name"], "lastName": c["last_name"], "emailAddress": c["email"],
+            "phoneNumber": b.get("phone") or None, "addressStreet": b["address_1"], "addressCity": b["city"],
+            "addressPostalCode": b["postcode"], "addressCountry": "United Kingdom"})
+        ids["crm"][str(c["id"])] = made["id"]
+    crm_api("POST", "/Account", {"name": MARKER})
+    print(f"crm: {len(customers)} contacts (the shop's customers) in {time.time() - t:.0f} s")
+
+
 def load_payments(data, ids):
     """stripe-mock keeps nothing, so 'loading' is the traffic itself: the customers and charges
     the shop's checkout would create, recorded by the proxy."""
     auth = {"Authorization": "Basic " + base64.b64encode(b"sk_test_123:").decode(),
             "Content-Type": "application/x-www-form-urlencoded", **HARNESS}
-    import urllib.parse
     n = 0
     for r in data["records"][:300]:  # a sample of checkouts is enough traffic to learn from
         if r.get("type") == "charge":
@@ -172,18 +210,20 @@ def load_payments(data, ids):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
-    ap.add_argument("--tools", default="shop,accounting,payments")
+    ap.add_argument("--tools", default="shop,accounting,payments,crm")
     a = ap.parse_args()
     ids_path = os.path.join(a.data, "ids.json")
     ids = json.load(open(ids_path)) if os.path.exists(ids_path) else {}
     for tool in a.tools.split(","):
-        data = json.load(open(os.path.join(a.data, f"{tool}.json")))
+        data = json.load(open(os.path.join(a.data, f"{'shop' if tool == 'crm' else tool}.json")))
         if tool == "shop":
             load_shop(data, ids)
         elif tool == "accounting":
             load_accounting(Odoo(), data, ids)
         elif tool == "payments":
             load_payments(data, ids)
+        elif tool == "crm":
+            load_crm(data, ids)
         else:
             print(f"{tool}: no loader yet")
     json.dump(ids, open(ids_path, "w"), indent=1)

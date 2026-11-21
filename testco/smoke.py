@@ -15,6 +15,8 @@ ACCOUNTING = "http://127.0.0.1:8069"
 AUTOMATION = "http://127.0.0.1:5678"
 SHOP = "http://127.0.0.1:8080/wp-json/wc/v3"
 SHOP_AUTH = "Basic " + base64.b64encode(b"admin:testcoShopApiPassword00").decode()  # fixed test credential
+CRM = "http://127.0.0.1:8090/api/v1"
+CRM_AUTH = "Basic " + base64.b64encode(b"admin:testcoCrmApiPassword00").decode()  # fixed test credential
 
 
 def http(method, url, data=None, headers=None, form=False):
@@ -73,9 +75,18 @@ def shop():
     return f"WooCommerce answers, currency GBP, {'orders loaded' if orders else 'no orders yet'}"
 
 
+def crm():
+    status, user = http("GET", CRM + "/App/user", headers={"Authorization": CRM_AUTH})
+    assert status == 200 and user["user"]["userName"] == "admin", user
+    status, contacts = http("GET", CRM + "/Contact?maxSize=1&select=id", headers={"Authorization": CRM_AUTH})
+    assert status == 200, contacts
+    return f"EspoCRM answers, admin logged in, {contacts['total']} contacts"
+
+
 if __name__ == "__main__":
     check("payments (stripe-mock)", payments)
     check("accounting (Odoo)", accounting)
     check("automation (n8n)", automation)
     check("shop (WooCommerce)", shop)
+    check("crm (EspoCRM)", crm)
     print("all services answer")
