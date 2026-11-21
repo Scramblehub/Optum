@@ -71,6 +71,25 @@ Why `check_regulated.py`: Odoo locks a posted invoice's partner and date, but it
 the total and line prices be overwritten. A tool's own locking isn't evidence that tax documents
 are untouched; a fingerprint before a stage and a comparison after are.
 
+## Retention and deletion
+
+Recordings are kept for a set period and deleted on request, with proof:
+
+```sh
+optum recordings expire testco/recordings --keep-days 30 --audit audit.jsonl [--dry-run]
+optum recordings delete testco/recordings --audit audit.jsonl --tool accounting   # or --before TIME, --client C, --all
+optum recordings verify-deleted testco/recordings --audit audit.jsonl             # exit 1 if a removed line is back
+```
+
+Records are removed by their `"started"` time (records with no parseable time are kept, and counted);
+each touched file is rewritten atomically (temp file, fsync, rename), so no removed record stays in
+it. Each run appends one entry to the hash-chained audit log (`optum audit`) listing, per file, the
+records removed, the SHA-256 of each removed line, a root hash over them, and the file's hash before
+and after; no content goes into the log. It refuses to run if the log is broken. `--client` matches
+a record's `"client"` field or its User-Agent header. Limits, honestly: a tool cannot reach copies it
+didn't make. Backups, snapshots, shipped logs and SSD remanence are outside its guarantee, so the
+company's backups of the recordings folder must expire on the same schedule.
+
 ## The company's glue
 
 `company/` is the company's own code, the glue Optum analyses and, in stage 1, replaces:

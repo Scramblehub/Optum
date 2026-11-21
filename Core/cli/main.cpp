@@ -12,6 +12,7 @@
 #include "optum/frontend.hpp"
 #include "optum/frontends/binary.hpp"
 #include "optum/audit.hpp"
+#include "optum/retention.hpp"
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
 #include "optum/ir.hpp"
@@ -414,6 +415,40 @@ int main(int argc, char** argv) {
   audit_use_cmd->add_option("--approvers", audit_min, "Distinct approvers needed")->capture_default_str();
   audit_use_cmd->add_option("--actor", audit_actor, "Who runs the step")->required();
 
+  // optum recordings: retention and deletion with proof (docs/plans/access-and-permissions.md, item 5).
+  auto* rec_cmd = app.add_subcommand("recordings", "Expire or delete recordings, with proof in the audit log");
+  rec_cmd->require_subcommand(1);
+  rec_cmd->footer(
+      "Example: optum recordings expire testco/recordings --keep-days 30 --audit audit.jsonl\n"
+      "         optum recordings delete testco/recordings --audit audit.jsonl --tool accounting\n"
+      "         optum recordings verify-deleted testco/recordings --audit audit.jsonl\n"
+      "Refuses to run on a broken audit log. Backups and snapshots of the folder are out of its reach.");
+  std::string rec_dir, rec_audit, rec_actor = "optum recordings", rec_tool, rec_before, rec_client;
+  double rec_keep_days = 0;
+  bool rec_dry = false, rec_all = false;
+  auto add_rec_common = [&](CLI::App* c) {
+    c->add_option("dir", rec_dir, "Folder of <tool>.jsonl recordings")->required();
+    c->add_option("--audit", rec_audit, "Audit log (JSON lines, hash-chained)")->required();
+  };
+  auto* rec_expire_cmd = rec_cmd->add_subcommand("expire", "Remove records older than --keep-days (by their start time)");
+  add_rec_common(rec_expire_cmd);
+  rec_expire_cmd->add_option("--keep-days", rec_keep_days, "Keep this many days")->required();
+  rec_expire_cmd->add_flag("--dry-run", rec_dry, "Report what would go; change nothing");
+  rec_expire_cmd->add_option("--actor", rec_actor, "Who runs it (for the audit entry)");
+  auto* rec_delete_cmd = rec_cmd->add_subcommand("delete", "Delete records on request");
+  add_rec_common(rec_delete_cmd);
+  auto* rec_tool_opt = rec_delete_cmd->add_option("--tool", rec_tool, "Every record of this tool");
+  auto* rec_before_opt = rec_delete_cmd->add_option("--before", rec_before, "Records started before this ISO time");
+  auto* rec_client_opt =
+      rec_delete_cmd->add_option("--client", rec_client, "Records of this client (its \"client\" field or User-Agent)");
+  auto* rec_all_opt = rec_delete_cmd->add_flag("--all", rec_all, "Every record");
+  rec_all_opt->excludes(rec_tool_opt)->excludes(rec_before_opt)->excludes(rec_client_opt);
+  rec_delete_cmd->add_flag("--dry-run", rec_dry, "Report what would go; change nothing");
+  rec_delete_cmd->add_option("--actor", rec_actor, "Who runs it (for the audit entry)");
+  auto* rec_verify_cmd =
+      rec_cmd->add_subcommand("verify-deleted", "Check that no removed line has come back (exit 1 if one has)");
+  add_rec_common(rec_verify_cmd);
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -478,6 +513,33 @@ int main(int argc, char** argv) {
       const auto m = optum::build_model(mi);
       if (model_format == "json") return write_text(m.dump(indent) + "\n", out_path);
       return write_text(optum::model_markdown(m), out_path);
+    }
+    if (*rec_cmd) {
+      if (*rec_verify_cmd) {
+        const auto r = optum::recordings_verify_deleted(rec_dir, rec_audit);
+        for (const auto& p : r.problems) std::cerr << "PRESENT/INCONSISTENT: " << p << "\n";
+        std::cout << rec_dir << ": " << (r.ok ? "ok" : "FAILED") << ", " << r.entries << " deletion entries, "
+                  << r.hashes_checked << " removed lines checked\n";
+        return r.ok ? 0 : 1;
+      }
+      optum::RetentionSelector sel;
+      const bool expiring = rec_expire_cmd->parsed();
+      if (expiring) sel.keep_days = rec_keep_days;
+      if (!rec_tool.empty()) sel.tool = rec_tool;
+      if (!rec_before.empty()) sel.before = rec_before;
+      if (!rec_client.empty()) sel.client = rec_client;
+      sel.all = rec_all;
+      const auto rep = optum::recordings_apply(rec_dir, rec_audit, expiring ? "recordings.expire" : "recordings.delete",
+                                               sel, rec_dry, rec_actor);
+      for (const auto& f : rep["files"])
+        std::cout << f["file"].get<std::string>() << ": " << f["removed"] << " removed, " << f["kept"] << " kept ("
+                  << f["kept_untimed"] << " without a parseable time)\n";
+      std::cout << (rec_dry ? "dry run, nothing changed: " : "") << rep["total_removed"] << " records removed";
+      if (rep.contains("audit_entry"))
+        std::cout << "; audit entry " << rep["audit_entry"]["seq"] << ", hash "
+                  << rep["audit_entry"]["hash"].get<std::string>();
+      std::cout << "\n";
+      return 0;
     }
     if (*audit_cmd) {
       auto parse_obj = [](const std::string& text, const char* what) {
