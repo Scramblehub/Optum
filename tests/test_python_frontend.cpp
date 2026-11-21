@@ -47,7 +47,13 @@ TEST_CASE("python: the first parameter of a @staticmethod is not the instance") 
           "    def go(self):\n"
           "        pass\n"
           "class L:\n"
-          "    def run(self):\n"  // two classes define run(), so an unknown `x.run()` stays unresolved
+          "    def run(self):\n"  // four classes define run(): an unknown `x.run()` stays unresolved
+          "        pass\n"
+          "class M:\n"
+          "    def run(self):\n"
+          "        pass\n"
+          "class N:\n"
+          "    def run(self):\n"
           "        pass\n");
   const auto e = p.edges();
   REQUIRE(e.count("calls py:a.K.run -> py:a.K.go") == 1);  // self still works

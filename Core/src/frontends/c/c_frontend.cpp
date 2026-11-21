@@ -838,6 +838,25 @@ class Project {
     return count == 1 ? with(same_dir) : FnRef{};
   }
 
+  // The external definitions of `name` that resolve_call found ambiguous (several, none alone in
+  // the caller's directory): the candidates an overload set narrows.
+  std::vector<FnRef> ambiguous_definitions(int m, const std::string& name) const {
+    auto it = globals_.find(name);
+    if (it == globals_.end()) return {};
+    std::vector<FnRef> cands = it->second;
+    if (has_db && mods[std::size_t(m)].in_build) {
+      cands.clear();
+      for (const FnRef& r : it->second) {
+        if (mods[std::size_t(r.mod)].in_build || !mods[std::size_t(r.mod)].path.ends_with(".c")) cands.push_back(r);
+      }
+    }
+    if (cands.size() < 2) return {};
+    bool proto = mods[std::size_t(m)].prototypes.count(name) > 0;
+    for (int h : visible_[std::size_t(m)]) proto = proto || mods[std::size_t(h)].prototypes.count(name) > 0;
+    for (FnRef& r : cands) r.declared = proto;
+    return cands;
+  }
+
   // The #defines of `name` visible from module m: its own file, then included headers.
   struct DefRef {
     int mod;
@@ -1323,6 +1342,52 @@ class Linker {
     return {};
   }
 
+  // The call's name has several external definitions and nothing picks one (resolve_call gave up):
+  // narrow them by the number of arguments (a variadic function takes any) and by directory (the
+  // definitions beside the caller, when several are). Only when one of those removed a candidate;
+  // one to three left: an inferred edge to each; more: none.
+  void overload_set(const CallSite& cs, const std::string& name, const Off& off) {
+    std::vector<FnRef> cand = p_.ambiguous_definitions(m_, name);
+    if (cand.empty()) return;
+    std::vector<std::string> by;
+    auto narrow = [&](const char* kind, auto keep) {
+      std::vector<FnRef> out;
+      for (const FnRef& r : cand) {
+        if (keep(r)) out.push_back(r);
+      }
+      if (out.empty()) return;  // never narrow to nothing: the evidence is then unreliable
+      if (out.size() < cand.size()) by.emplace_back(kind);
+      cand = std::move(out);
+    };
+    narrow("arg_count", [&](const FnRef& r) {
+      const int np = p_.fn(r).nparams;
+      return np < 0 || static_cast<std::size_t>(np) == cs.nargs;
+    });
+    // Not by #if conditions: "off" there only means off without the target's own macros (libuv's
+    // __GLIBC__ branch reads as off), so it drops the definition that is compiled and keeps the
+    // wrong ones (round-3 tuning).
+    const fs::path dir = fs::path(p_.mods[std::size_t(m_)].path).parent_path();
+    narrow("same_directory", [&](const FnRef& r) { return fs::path(p_.mods[std::size_t(r.mod)].path).parent_path() == dir; });
+    // Several definitions and nothing known to tell them apart (platform variants, interposers like
+    // a test's own fopen) is a name collision, not evidence: no edge (10k of them on libuv, under 1%
+    // in the compiler's graph); the candidates go on the caller (unresolved_calls).
+    if (cand.size() > frontends::kMaxOverloadCandidates) return;
+    if (by.empty()) {  // nothing told the candidates apart: evidence on the caller, no edge
+      if (cand.size() < 2) return;
+      std::vector<std::string> ids;
+      for (const FnRef& r : cand) ids.push_back(p_.id(r));
+      emit(caller(cs), "?unresolved:" + name + ":" + std::to_string(cs.line), EdgeKind::Calls, Confidence::Inferred, cs.line,
+           {{"__unresolved", frontends::unresolved_entry(name, cs.line, ids)}});
+      return;
+    }
+    for (const FnRef& r : cand) {
+      nlohmann::json a = attrs_for(cs, "overload_set");
+      frontends::set_overload_attrs(a, by, cand.size());
+      if (off.inactive) a["inactive"] = true;
+      emit(caller(cs), p_.id(r), EdgeKind::Calls, Confidence::Inferred, cs.line, std::move(a));
+    }
+  }
+
   // A call by name: to the project function, through object-like macros that rename it, and
   // through function-like macros (FLUSH_BLOCK(s, 0) -> flush_pending(...)).
   void call_name(const CallSite& cs, const std::string& name, bool via_macro, const Off& off, int depth,
@@ -1339,6 +1404,7 @@ class Linker {
       call_name(cs, to, via_macro, off, depth + 1, stack);
     } else if (r.mod < 0 || !emit_call(cs, r, via_macro, off)) {
       // No function, or one that isn't compiled: a function-like macro of that name is what's called.
+      if (r.mod < 0 && depth == 0 && !via_macro && p_.defs(m_, name).empty()) overload_set(cs, name, off);
       for (const auto& d : p_.defs(m_, name)) {
         if (!d.def->function_like) continue;
         Off o = off;
@@ -1753,9 +1819,14 @@ Graph extract_c_files(const fs::path& root, const std::vector<fs::path>& rel_fil
       g.add_node(std::move(n));
     }
   }
+  frontends::UnresolvedCalls unresolved;
   for (std::size_t mi = 0; mi < project.mods.size(); ++mi) {
     for (EdgeOut& eo : edges[mi]) {
       if (eo.new_node) g.add_node(std::move(*eo.new_node));
+      if (eo.attrs.contains("__unresolved")) {
+        unresolved.take(eo.from, std::move(eo.attrs["__unresolved"]));
+        continue;
+      }
       const auto from = g.find(eo.from), to = g.find(eo.to);
       if (!from || !to) continue;
       Edge e;
@@ -1769,6 +1840,7 @@ Graph extract_c_files(const fs::path& root, const std::vector<fs::path>& rel_fil
       g.add_edge(std::move(e));
     }
   }
+  unresolved.apply(g);
   if (stats) {
     stats->files = 0;
     stats->build_database = build.found;

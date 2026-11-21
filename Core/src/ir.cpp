@@ -51,11 +51,23 @@ std::optional<std::string> edge_via(const Edge& e) {
   return it->get<std::string>();
 }
 
+// An overload-set edge (one of several candidates) is the weakest way to a target: when another
+// rule, or an exact edge, reaches the same target, it stays only as a supporting rule, and its
+// `narrowed_by` / `candidates` go (they describe the guess, not the edge).
+void demote_overload_set(Edge& e) {
+  e.attrs.erase("via");
+  e.attrs.erase("narrowed_by");
+  e.attrs.erase("candidates");
+}
+
 void merge_edge(Edge& into, Edge&& from) {
   std::set<std::string> extras = edge_support_extras(into);
   extras.merge(edge_support_extras(from));
   if (const auto v = edge_via(into)) extras.insert(*v);
   if (const auto v = edge_via(from)) extras.insert(*v);
+  const bool into_set = edge_via(into) == "overload_set", from_set = edge_via(from) == "overload_set";
+  if (from_set && !into_set) demote_overload_set(from);
+  else if (into_set && !from_set) demote_overload_set(into);
   merge_common(into, std::move(from));
   if (const auto primary = edge_via(into)) extras.erase(*primary);
   if (extras.empty()) {

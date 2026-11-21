@@ -78,10 +78,19 @@ redis, and on libgit2 and jq (fresh).
   lists, for a rule about to change, the edges whose *only* support is that rule: the ones at risk,
   known before a change ships (round 2's npm regression would have shown up here). Agreement
   between independent rules becomes evidence in its own right.
-- **Overload sets.** A call resolves to the set of candidates for a name, narrowed by what is
-  known (argument count, static or instance, receiver type, TypeScript overload signatures,
-  Python `@overload` and `singledispatch`): one left is exact, several are inferred with their
-  reasons, instead of a single guess or nothing.
+- **Overload sets (done).** A call whose name several methods share resolves to the set of
+  candidates, narrowed by argument count (defaults, `*args`/`**kwargs`, rest, C varargs), Python
+  `@overload` stubs, TypeScript overload signatures, receiver form (JS static or instance) and a
+  receiver named after a class; one to three left become inferred edges (`via: overload_set`,
+  `narrowed_by`, `candidates`; docs/ir.md), more give none. Only when a narrowing kind applied: a
+  set nothing narrowed (about 44% right in JS, 77% in Python) adds no edge; it is recorded on the
+  caller as `attrs.unresolved_calls`. Round-2 tuning traces, 0 calls lost: Python click 80.2% ->
+  81.7%, marshmallow +1; JS marked 65.9% -> 79.0%, commander 94.8% -> 96.2%, semver 91.8% -> 93.0%;
+  other repos and C unchanged. Hand-checked precision of the added edges the run never exercised:
+  about 95% for `arg_count` and `receiver_name`. Held-out, one check each, 0 lost: rich +15 calls
+  (82.5% -> 83.9%), ws +2 (87.5% -> 89.4%), jq unchanged. Not done: narrowing C by `#if`
+  conditions (they read platform branches as off, dropping libuv's compiled definition), narrowing
+  by a receiver's inferred type, `functools.singledispatch` registrations.
 - The analysts' carried-over items: Python stored callables and annotations as receiver types;
   JS `x || new C()` fields and functions held in variables; C `#undef`/`#define` in file order,
   computed includes, macros with calls in their bodies.

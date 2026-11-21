@@ -56,6 +56,13 @@ struct Binding {
   std::string name;   // otherwise: the exported name ("default" for default imports)
 };
 
+// How many arguments a function takes: `required` leading ones, up to `max` (-1: a rest parameter
+// or `arguments`).
+struct Sig {
+  int required = 0;
+  int max = 0;
+};
+
 struct Def {
   std::string name, qual;
   DefKind kind = DefKind::Module;
@@ -74,6 +81,9 @@ struct Def {
   // Classes: values (or TypeRefs) of this.<attr>, with the scope to resolve them in.
   std::unordered_map<std::string, std::vector<std::pair<int, Expr>>> attr_values;
   std::vector<Expr> returns;  // functions: returned expressions that name something (first few)
+  Sig sig;                    // functions: the parameter list
+  // Classes (TypeScript): the overload signatures declared above a method, by member key.
+  std::unordered_map<std::string, std::vector<Sig>> overloads;
 };
 
 struct Export {
@@ -96,6 +106,9 @@ struct CallSite {
   std::optional<Expr> first_arg;
   std::string method_option;  // fetch(url, { method: "POST" })
   std::vector<Expr> callbacks;  // arguments naming a function (a name or member), for callbacks
+  int nargs = 0;
+  bool shape_known = false;  // arguments read from source
+  bool spread = false;       // f(...xs): the count is unknown
   std::optional<Expr> body;        // a request body, axios-style: axios.post(url, body)
   std::optional<Expr> fetch_body;  // fetch-style: fetch(url, { body: JSON.stringify(x) })
   std::uint32_t line = 0;
@@ -119,7 +132,9 @@ struct ModuleInfo {
 
 class Summarizer {
  public:
-  Summarizer(ModuleInfo& m, std::string_view src) : m_(m), src_(src) {}
+  Summarizer(ModuleInfo& m, std::string_view src)
+      : m_(m), src_(src),
+        typescript_(m.path.ends_with(".ts") || m.path.ends_with(".tsx") || m.path.ends_with(".mts") || m.path.ends_with(".cts")) {}
 
   void run(TSNode root) {
     Def mod;
@@ -131,6 +146,7 @@ class Summarizer {
  private:
   ModuleInfo& m_;
   std::string_view src_;
+  bool typescript_ = false;
   int depth_ = 0;  // recursion depth of walk()
 
   std::string text(TSNode n) const { return std::string(ts::text(n, src_)); }
@@ -150,6 +166,7 @@ class Summarizer {
     }
     if (t == "class_declaration" || t == "abstract_class_declaration") return on_class(n, text(ts::field(n, "name")), s, a);
     if (t == "method_definition") return on_method(n, s);
+    if (t == "method_signature" && def(s).kind == DefKind::Class) return on_method_signature(n, s);
     if (t == "public_field_definition" || t == "field_definition") return on_field(n, s, a);
     if (t == "variable_declarator") return on_declarator(n, s, a);
     if (t == "arrow_function" || t == "function_expression" || t == "function" || t == "generator_function") {
@@ -206,6 +223,49 @@ class Summarizer {
     return s;
   }
 
+  // The parameter list's arity. A body that reads `arguments` takes any number.
+  Sig signature(TSNode params, TSNode body) const {
+    Sig sig;
+    if (ts_node_is_null(params)) return sig;
+    if (ts::is(params, "identifier")) {
+      sig.required = sig.max = 1;
+      return sig;
+    }
+    bool optional_seen = false;
+    ts::for_named(params, [&](TSNode p) {
+      const std::string_view pt = ts_node_type(p);
+      if (pt == "comment") return;
+      bool rest = pt == "rest_pattern";
+      bool optional = pt == "assignment_pattern" || pt == "optional_parameter";
+      if (pt == "required_parameter") {
+        TSNode pat = ts::field(p, "pattern");
+        if (ts_node_is_null(pat)) pat = ts::field(p, "name");
+        if (ts::is(pat, "this")) return;  // TypeScript's `this: T` is not an argument
+        rest = ts::is(pat, "rest_pattern");
+        optional = !ts_node_is_null(ts::field(p, "value"));
+      } else if (pt == "optional_parameter") {
+        TSNode pat = ts::field(p, "pattern");
+        if (ts_node_is_null(pat)) pat = ts::field(p, "name");
+        if (ts::is(pat, "this")) return;
+      }
+      if (rest) {
+        sig.max = -1;
+        return;
+      }
+      optional_seen = optional_seen || optional;
+      if (sig.max >= 0) ++sig.max;
+      if (!optional_seen) ++sig.required;
+    });
+    // JavaScript fills missing arguments with undefined and getter/setter methods are written
+    // `name(v) { if (v === undefined) return this._name; ... }`: too few says nothing there. In
+    // TypeScript a missing required argument is an error.
+    if (!typescript_) sig.required = 0;
+    if (!ts_node_is_null(body) && src_.substr(ts_node_start_byte(body), ts_node_end_byte(body) - ts_node_start_byte(body)).find("arguments") != std::string_view::npos) {
+      sig.max = -1;
+    }
+    return sig;
+  }
+
   void bind_params(TSNode params, int idx, bool constructor, int cls) {
     if (ts_node_is_null(params)) return;
     if (ts::is(params, "identifier")) {  // x => ...
@@ -245,6 +305,7 @@ class Summarizer {
     bind_params(params, idx, def(idx).name == "constructor", cls);
     if (!ts_node_is_null(params)) walk(params, s, named_attr(s));  // default values
     const TSNode body = ts::field(n, "body");
+    def(idx).sig = signature(params, body);
     if (!ts_node_is_null(body)) walk(body, idx, idx);
   }
 
@@ -318,6 +379,13 @@ class Summarizer {
       const std::string_view ct = ts_node_type(ts_node_child(n, i));
       if (ct == "get" || ct == "set") def(def(cls).children.at(member_key(nm, is_static))).accessor = std::string(ct);
     }
+  }
+
+  // TypeScript: `m(x: string): void;` above the implementation is one of its overloads.
+  void on_method_signature(TSNode n, int cls) {
+    const std::string nm = member_name(n);
+    if (nm.empty()) return;
+    def(cls).overloads[member_key(nm, is_static_member(n))].push_back(signature(ts::field(n, "parameters"), TSNode{}));
   }
 
   void on_field(TSNode n, int cls, int a) {
@@ -599,9 +667,12 @@ class Summarizer {
     }
     const TSNode args = ts::field(n, "arguments");
     if (ts::is(args, "arguments")) {
+      cs.shape_known = true;
       int i = 0;
       ts::for_named(args, [&](TSNode arg) {
         if (ts::is(arg, "comment")) return;
+        ++cs.nargs;
+        if (ts::is(arg, "spread_element")) cs.spread = true;
         if (i == 0) cs.first_arg = to_expr(arg);
         if (ts::is(arg, "identifier") || ts::is(arg, "member_expression")) cs.callbacks.push_back(to_expr(arg));
         if (i == 1) cs.body = to_expr(arg);  // axios-style: the body itself
@@ -1312,12 +1383,13 @@ class Linker {
   std::vector<std::pair<const char*, DefRef>> alts_;  // set per call site by method_calls
 
   void call_edge(const CallSite& cs, DefRef target, Confidence c, const char* via = nullptr,
-                 const char* narrowed_by = nullptr) {
+                 const char* narrowed_by = nullptr, const nlohmann::json* extra = nullptr) {
     const Def& d = p_.def(target);
     if (d.anonymous || (d.kind != DefKind::Function && d.kind != DefKind::Class)) return;
     nlohmann::json attrs = nlohmann::json::object();
     if (via) attrs["via"] = via;
     if (narrowed_by) attrs["narrowed_by"] = narrowed_by;
+    if (extra) attrs.update(*extra);
     {
       std::vector<std::string> rules;  // other rules that resolve to this target: recorded only
       for (const auto& [rule, t] : alts_) {
@@ -1331,20 +1403,79 @@ class Linker {
   // The only two candidates are a class's static and instance member of one name (C.static.m and
   // C.m): the receiver's form says which. A capitalised name or `this.constructor` is the class
   // (static); a member access (this.parser) or a lowercase name is an instance. Else no guess.
-  void narrow_static_instance(const CallSite& cs, const std::vector<DefRef>& ms) {
+  // What the receiver's form says: true for a class (static), false for an instance, none if unclear.
+  static std::optional<bool> receiver_is_class(const Expr& recv) {
+    if (recv.kind == Expr::Kind::Name && !recv.text.empty()) return std::isupper(static_cast<unsigned char>(recv.text[0])) != 0;
+    if (recv.kind == Expr::Kind::Member) return recv.text == "constructor";
+    return std::nullopt;
+  }
+
+  bool narrow_static_instance(const CallSite& cs, const std::vector<DefRef>& ms) {
     const Def& a = p_.def(ms[0]);
     const Def& b = p_.def(ms[1]);
-    if (ms[0].mod != ms[1].mod || a.parent != b.parent || a.is_static == b.is_static) return;
+    if (ms[0].mod != ms[1].mod || a.parent != b.parent || a.is_static == b.is_static) return false;
+    const auto want_static = receiver_is_class(cs.callee.sub[0]);
+    if (!want_static) return false;
+    call_edge(cs, a.is_static == *want_static ? ms[0] : ms[1], Confidence::Inferred, "unique_method_name", "receiver_form");
+    return true;
+  }
+
+  // Whether the argument count fits (JavaScript allows any, so this is evidence, not a rule: a
+  // call is expected to pass at least the required parameters and no more than are declared).
+  static bool fits(const Sig& sig, const CallSite& cs) {
+    return cs.nargs >= sig.required && (sig.max < 0 || cs.nargs <= sig.max);
+  }
+
+  // Several classes define a method of this name and the receiver is unknown: narrow by argument
+  // count, TypeScript overload signatures and the receiver's form. One to three left: an edge to
+  // each; more: none.
+  void overload_set(const CallSite& cs, const std::vector<DefRef>& ms, const std::string& name) {
+    if (name == "constructor") return;
+    std::vector<DefRef> cand = ms;
+    std::vector<std::string> by;
+    auto narrow = [&](const char* kind, auto keep) {
+      std::vector<DefRef> out;
+      for (const DefRef& r : cand) {
+        if (keep(r, p_.def(r))) out.push_back(r);
+      }
+      if (out.size() < cand.size()) by.emplace_back(kind);
+      cand = std::move(out);
+    };
+    if (cs.shape_known && !cs.spread) {
+      narrow("arg_count", [&](const DefRef&, const Def& d) { return fits(d.sig, cs); });
+      narrow("overload_signature", [&](const DefRef& r, const Def& d) {
+        const auto& ov = p_.def({r.mod, d.parent}).overloads;
+        const auto it = ov.find(d.is_static ? "static:" + d.name : d.name);
+        if (it == ov.end() || it->second.empty()) return true;
+        return std::any_of(it->second.begin(), it->second.end(), [&](const Sig& sg) { return fits(sg, cs); });
+      });
+    }
+    if (const auto want_static = receiver_is_class(cs.callee.sub[0])) {
+      narrow("receiver_form", [&](const DefRef&, const Def& d) { return d.is_static == *want_static; });
+    }
+    // A receiver named after one of the classes (`option.name()`, `this.tokenizer.br()`).
     const Expr& recv = cs.callee.sub[0];
-    bool want_static;
-    if (recv.kind == Expr::Kind::Name && !recv.text.empty()) {
-      want_static = std::isupper(static_cast<unsigned char>(recv.text[0])) != 0;
-    } else if (recv.kind == Expr::Kind::Member) {
-      want_static = recv.text == "constructor";
-    } else {
+    if ((recv.kind == Expr::Kind::Name || recv.kind == Expr::Kind::Member) && !recv.text.empty()) {
+      std::vector<DefRef> named;
+      for (const DefRef& r : cand) {
+        if (frontends::name_hints_class(recv.text, p_.def({r.mod, p_.def(r).parent}).name)) named.push_back(r);
+      }
+      if (!named.empty() && named.size() < cand.size()) {
+        cand = std::move(named);
+        by.emplace_back("receiver_name");
+      }
+    }
+    if (cand.empty() || cand.size() > frontends::kMaxOverloadCandidates) return;
+    if (by.empty()) {  // nothing told the candidates apart: evidence on the caller, no edge
+      std::vector<std::string> ids;
+      for (const DefRef& r : cand) ids.push_back(p_.id(r));
+      emit(id(cs.attr), "?unresolved:" + name + ":" + std::to_string(cs.line), EdgeKind::Calls, Confidence::Inferred, cs.line,
+           {{"__unresolved", frontends::unresolved_entry(name, cs.line, ids)}});
       return;
     }
-    call_edge(cs, a.is_static == want_static ? ms[0] : ms[1], Confidence::Inferred, "unique_method_name", "receiver_form");
+    nlohmann::json extra = nlohmann::json::object();
+    frontends::set_overload_attrs(extra, by, cand.size());
+    for (const DefRef& r : cand) call_edge(cs, r, Confidence::Inferred, "overload_set", nullptr, &extra);
   }
 
   void method_calls(const CallSite& cs, const Value& obj, const std::string& name) {
@@ -1391,8 +1522,8 @@ class Linker {
         if (!name.starts_with("[") && !name.starts_with("#") && !is_builtin_method(name, cs.callee.sub[0])) {
           if (const auto* ms = p_.methods_named(name); ms && ms->size() == 1) {
             call_edge(cs, ms->front(), Confidence::Inferred, "unique_method_name");
-          } else if (ms && ms->size() == 2) {
-            narrow_static_instance(cs, *ms);
+          } else if (ms && ms->size() > 1) {
+            if (ms->size() != 2 || !narrow_static_instance(cs, *ms)) overload_set(cs, *ms, name);
           }
         }
         return;
@@ -1660,9 +1791,14 @@ Graph extract_js_files(const fs::path& root, const std::vector<fs::path>& rel_fi
       g.add_node(std::move(n));
     }
   }
+  frontends::UnresolvedCalls unresolved;
   for (std::size_t mi = 0; mi < project.mods.size(); ++mi) {
     for (EdgeOut& eo : edges[mi]) {
       if (eo.new_node) g.add_node(std::move(*eo.new_node));
+      if (eo.attrs.contains("__unresolved")) {
+        unresolved.take(eo.from, std::move(eo.attrs["__unresolved"]));
+        continue;
+      }
       const auto from = g.find(eo.from), to = g.find(eo.to);
       if (!from || !to) continue;
       Edge e;
@@ -1676,6 +1812,7 @@ Graph extract_js_files(const fs::path& root, const std::vector<fs::path>& rel_fi
       g.add_edge(std::move(e));
     }
   }
+  unresolved.apply(g);
   if (stats) {
     stats->files = project.mods.size();
     for (const auto& m : project.mods) {

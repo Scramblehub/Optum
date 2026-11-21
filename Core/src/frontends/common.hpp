@@ -6,6 +6,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -117,6 +118,61 @@ inline void set_also_via(nlohmann::json& attrs, std::vector<std::string> rules, 
   rules.erase(std::unique(rules.begin(), rules.end()), rules.end());
   if (primary) std::erase(rules, std::string(primary));
   if (!rules.empty()) attrs["also_via"] = std::move(rules);
+}
+
+// Overload sets (docs/plans/plateau.md round 3): a call whose name several candidate definitions
+// share is narrowed by what is known about it. `narrowed_by` lists the narrowing kinds that removed
+// at least one candidate (arg_count, overload_signature, receiver_form, ...); `candidates` is the
+// number left (2 or 3) when more than one. Edges are inferred, `via` is "overload_set".
+constexpr std::size_t kMaxOverloadCandidates = 3;
+
+// A receiver named after a class says which class it holds (`option.name()` -> Option,
+// `this.tokenizer.x()` -> _Tokenizer, `thisComparator.m()` -> Comparator). Case-insensitive, leading
+// and trailing underscores ignored; both names 4+ characters and one the other's ending.
+inline bool name_hints_class(std::string_view ident, std::string_view cls) {
+  auto norm = [](std::string_view v) {
+    while (!v.empty() && v.front() == '_') v.remove_prefix(1);
+    while (!v.empty() && v.back() == '_') v.remove_suffix(1);
+    std::string out;
+    for (char c : v) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+  };
+  const std::string a = norm(ident), b = norm(cls);
+  if (a.size() < 4 || b.size() < 4) return false;
+  return a == b || (a.size() > b.size() ? a.ends_with(b) : b.ends_with(a));
+}
+
+// An unnarrowed set (2-3 candidates, nothing told them apart) is no edge: the candidates are kept
+// on the caller node as `attrs.unresolved_calls: [{name, line, candidates: [ids]}]`, so the evidence
+// stays visible without counting as a call. A frontend emits it as an EdgeOut carrying
+// `attrs.__unresolved` (see unresolved_edge_attrs) and UnresolvedCalls::take()s it when assembling.
+constexpr std::size_t kMaxUnresolvedCalls = 20;  // per caller
+
+inline nlohmann::json unresolved_entry(const std::string& name, std::uint32_t line, const std::vector<std::string>& ids) {
+  return {{"name", name}, {"line", line}, {"candidates", ids}};
+}
+
+struct UnresolvedCalls {
+  std::map<std::string, nlohmann::json> by_caller;
+  void take(const std::string& caller, nlohmann::json entry) {
+    auto& list = by_caller.try_emplace(caller, nlohmann::json::array()).first->second;
+    if (list.size() < kMaxUnresolvedCalls) list.push_back(std::move(entry));
+  }
+  void apply(Graph& g) {
+    for (auto& [caller, list] : by_caller) {
+      const auto idx = g.find(caller);
+      if (!idx) continue;
+      Node n = g.node(*idx);
+      n.attrs["unresolved_calls"] = std::move(list);
+      g.add_node(std::move(n));
+    }
+  }
+};
+
+inline void set_overload_attrs(nlohmann::json& attrs, const std::vector<std::string>& narrowed_by, std::size_t candidates) {
+  attrs["via"] = "overload_set";
+  if (!narrowed_by.empty()) attrs["narrowed_by"] = narrowed_by;
+  if (candidates > 1) attrs["candidates"] = candidates;
 }
 
 }  // namespace optum::frontends
