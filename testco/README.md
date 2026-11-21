@@ -215,3 +215,15 @@ structural signatures (what is done to which data, tied to the order), never by 
 and the nightly script; the *orders lifecycle* is split between the webhook (processing) and the
 glue (completed); *shop → accounting synchronisation*; *reporting* (the VIP report). Shared code
 and the never-run cart flow match none and stay unclassified.
+
+**The console.** One page over all of the above:
+
+```sh
+optum model testco/company ... -f json -o model.json
+optum console model.json --stage testco/data/stage1/state.json --audit testco/data/stage1/harness-audit.jsonl -o console.html
+```
+
+Open `console.html` in a browser: an overview (what could go, capabilities, the workflow, the audit
+chain), each component's class with its evidence and the files it rests on, the capabilities, the
+orders' process map (hover a line for its median time; a table view for every number), and the
+stage's steps with its audit log. The data is in the page: no server, nothing fetched or sent.
