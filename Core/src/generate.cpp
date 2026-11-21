@@ -1,0 +1,566 @@
+#include "optum/generate.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+
+#include "optum/audit.hpp"
+#include "optum/ir.hpp"
+#include "optum/store.hpp"
+
+namespace optum {
+namespace {
+
+using json = nlohmann::json;
+using ojson = nlohmann::ordered_json;
+namespace fs = std::filesystem;
+
+// ------------------------------------------------------------------------------------ paths
+
+struct Tok {
+  enum Kind { Key, Index, Star } kind;
+  std::string key;
+  long index = 0;
+};
+
+std::vector<Tok> tokens(const std::string& path) {
+  std::vector<Tok> out;
+  std::string cur;
+  auto flush = [&] {
+    if (!cur.empty()) out.push_back({Tok::Key, cur, 0});
+    cur.clear();
+  };
+  for (std::size_t i = 0; i < path.size(); ++i) {
+    const char c = path[i];
+    if (c == '.') {
+      flush();
+    } else if (c == '[') {
+      flush();
+      const auto close = path.find(']', i);
+      const std::string inner = path.substr(i + 1, close - i - 1);
+      if (inner == "*") out.push_back({Tok::Star, "", 0});
+      else out.push_back({Tok::Index, "", std::stol(inner)});
+      i = close;
+    } else {
+      cur += c;
+    }
+  }
+  flush();
+  return out;
+}
+
+std::string py_literal(const json& v) {
+  if (v.is_null()) return "None";
+  if (v.is_boolean()) return v.get<bool>() ? "True" : "False";
+  if (v.is_array()) {
+    std::string s = "[";
+    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? ", " : "") + py_literal(v[i]);
+    return s + "]";
+  }
+  if (v.is_object()) {
+    std::string s = "{";
+    bool first = true;
+    for (const auto& [k, x] : v.items()) {
+      s += (first ? "" : ", ") + json(k).dump() + ": " + py_literal(x);
+      first = false;
+    }
+    return s + "}";
+  }
+  return v.dump();  // strings and numbers: JSON's spelling is Python's
+}
+
+// A source path ("order.billing.email", "step2.result[0]", "order.line_items[*].name") as Python.
+// `iter_prefix`: inside a list comprehension over that list, its element is `it`.
+std::string py_access(const std::string& path, const std::string& singular, const std::string& iter_prefix) {
+  std::string base = path;
+  std::string var;
+  if (!iter_prefix.empty() && path.starts_with(iter_prefix + "[*]")) {
+    var = "it";
+    base = path.substr(iter_prefix.size() + 3);
+  }
+  auto toks = tokens(base);
+  std::size_t i = 0;
+  if (var.empty()) {
+    if (toks.empty()) throw IrError("generate: empty source path");
+    if (toks[0].kind == Tok::Key && toks[0].key == singular) {
+      var = singular;
+      i = 1;
+    } else if (toks[0].kind == Tok::Key && toks[0].key.starts_with("step") && toks.size() >= 2 && toks[1].key == "result") {
+      var = "r" + toks[0].key.substr(4);
+      i = 2;
+    } else {
+      throw IrError("generate: can't express the source " + path);
+    }
+  }
+  std::string s = var;
+  for (; i < toks.size(); ++i) {
+    if (toks[i].kind == Tok::Key) s += "[" + json(toks[i].key).dump() + "]";
+    else if (toks[i].kind == Tok::Index) s += "[" + std::to_string(toks[i].index) + "]";
+    else throw IrError("generate: a list in " + path + " outside a loop over it");
+  }
+  return s;
+}
+
+// The structure a step sends, rebuilt from its fields' paths.
+struct Shape {
+  std::string leaf;  // a Python expression, for a value
+  std::vector<std::pair<std::string, std::unique_ptr<Shape>>> keys;
+  std::map<long, std::unique_ptr<Shape>> items;
+  std::unique_ptr<Shape> star;   // the same element for every item of a list
+  std::string star_over;        // the source list the star iterates over
+  bool is_list() const { return !items.empty() || star; }
+};
+
+Shape* child(Shape& n, const Tok& t) {
+  if (t.kind == Tok::Key) {
+    for (auto& [k, c] : n.keys) {
+      if (k == t.key) return c.get();
+    }
+    n.keys.emplace_back(t.key, std::make_unique<Shape>());
+    return n.keys.back().second.get();
+  }
+  if (t.kind == Tok::Index) {
+    auto& c = n.items[t.index];
+    if (!c) c = std::make_unique<Shape>();
+    return c.get();
+  }
+  if (!n.star) n.star = std::make_unique<Shape>();
+  return n.star.get();
+}
+
+std::string emit(const Shape& n) {
+  if (!n.leaf.empty()) return n.leaf;
+  if (n.star) return "[" + emit(*n.star) + " for it in " + n.star_over + "]";
+  if (!n.items.empty()) {
+    std::string s = "[";
+    bool first = true;
+    for (const auto& [i, c] : n.items) {
+      s += (first ? "" : ", ") + emit(*c);
+      first = false;
+    }
+    return s + "]";
+  }
+  std::string s = "{";
+  bool first = true;
+  for (const auto& [k, c] : n.keys) {
+    s += (first ? "" : ", ") + json(k).dump() + ": " + emit(*c);
+    first = false;
+  }
+  return s + "}";
+}
+
+std::string upper(std::string s) {
+  for (auto& c : s) c = std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : '_';
+  return s;
+}
+
+std::string event_access(const std::string& dotted) {
+  std::string s = "event";
+  std::stringstream ss(dotted);
+  for (std::string part; std::getline(ss, part, '.');) s += "[" + json(part).dump() + "]";
+  return s;
+}
+
+// A value an answer gives: {"copy": path} or {"join": [paths], "sep": " "} or {"constant": v}.
+std::string answer_value(const json& v, const std::string& singular) {
+  if (v.contains("copy")) return py_access(v["copy"].get<std::string>(), singular, "");
+  if (v.contains("join")) {
+    std::string parts;
+    for (const auto& p : v["join"]) parts += (parts.empty() ? "" : ", ") + py_access(p.get<std::string>(), singular, "");
+    return json(v.value("sep", " ")).dump() + ".join(str(x) for x in [" + parts + "] if x)";
+  }
+  if (v.contains("constant")) return py_literal(v["constant"]);
+  throw IrError("generate: an answer's value must be copy, join or constant: " + v.dump());
+}
+
+std::string sha16(const std::string& s) { return sha256_hex(s).substr(0, 16); }
+
+double secs(const std::string& t) {
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+  if (std::sscanf(t.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) return 0;
+  y -= mo <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const int yoe = y - era * 400;
+  const int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return (static_cast<double>(era) * 146097 + doe - 719468) * 86400.0 + h * 3600.0 + mi * 60.0 + s;
+}
+
+// Two people approved this plan (by hash), unexpired, in an intact audit log. Not used up: the same
+// approved plan may be generated again (it gives the same files).
+std::vector<std::string> approved_by(const fs::path& log, const std::string& subject) {
+  const AuditCheck c = audit_verify(log);
+  if (!c.ok) throw IrError("generate: the audit log is broken (" + c.problem + ")");
+  const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::tm tm{};
+  gmtime_r(&t, &tm);
+  char now[32];
+  std::strftime(now, sizeof now, "%Y-%m-%dT%H:%M:%SZ", &tm);
+  std::ifstream in(log);
+  std::vector<std::string> best;
+  for (std::string line; std::getline(in, line);) {
+    const json e = json::parse(line);
+    if (e.value("action", "") != "approve" || e.value("subject", "") != subject) continue;
+    if (secs(e["detail"].value("expires_at", "")) < secs(now)) continue;
+    std::vector<std::string> who = e["detail"]["approvers"].get<std::vector<std::string>>();
+    if (who.size() > best.size()) best = who;
+  }
+  return best;
+}
+
+}  // namespace
+
+std::string plan_hash(const ojson& plan) { return sha16(plan.dump()); }
+
+ojson generate_service(const GenerateInputs& in) {
+  const ojson& plan = in.plan;
+  const json& ans = in.answers;
+  const std::string target = plan["target"].get<std::string>();
+  const std::string hash = plan_hash(plan);
+  const std::string subject = "plan:" + target + "/" + hash;
+
+  // 1. Two people approved this exact plan.
+  const auto who = approved_by(in.audit_log, subject);
+  if (who.size() < 2) {
+    throw IrError("generate: plan " + hash + " for " + target + " needs two people's approval (has " +
+                  std::to_string(who.size()) + "):\n  optum audit approve " + in.audit_log.string() + " --stage plan:" + target +
+                  " --step " + hash + " --by NAME --by NAME");
+  }
+  // 2. Every question has an answer.
+  std::vector<std::string> open;
+  for (const auto& q : plan["questions"]) {
+    if (!ans.contains("answers") || !ans["answers"].contains(q["about"].get<std::string>())) open.push_back(q["about"].get<std::string>());
+  }
+  if (!open.empty()) {
+    std::string list;
+    for (const auto& o : open) list += "\n  - " + o;
+    throw IrError("generate: the plan's questions need answers first:" + list);
+  }
+  if (ans.value("target", "") != target) throw IrError("generate: the answers are for " + ans.value("target", "?") + ", not " + target);
+
+  // 3. The store entries the service is built from (in-house first).
+  std::map<std::string, ojson> entries;
+  for (const auto& store : in.stores) {
+    for (const auto& e : store_list(store)) {
+      const std::string name = e["name"].get<std::string>();
+      if (!entries.count(name)) entries[name] = e;
+    }
+  }
+  auto store_code = [&](const std::string& name) {
+    if (!entries.count(name)) throw IrError("generate: the store has no " + name);
+    std::ifstream f(fs::path(entries[name]["path"].get<std::string>()) / "code.py");
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+  };
+
+  const std::string case_name = plan["case"].get<std::string>();
+  const std::string case_resource = case_name.substr(case_name.find(' ') + 1);
+  std::string singular = case_resource;
+  if (singular.size() > 1 && singular.back() == 's') singular.pop_back();
+  const std::string service = ans.value("service", "generated");
+  const json& systems = ans["systems"];
+  const json& answers = ans["answers"];
+  std::set<std::string> used_entries;
+
+  std::ostringstream py;
+  py << "# GENERATED by `optum generate`: do not edit. Change the plan or its answers, have them approved, and\n"
+     << "# generate again (the same plan, answers and store give this same file).\n"
+     << "#\n"
+     << "# Replaces: " << target << "\n"
+     << "# Plan: " << hash << " (" << plan["cases"].dump() << " " << case_resource << " of evidence), approved by " << who[0] << " and "
+     << who[1] << " (audit: " << subject << ")\n"
+     << "# Answers: " << sha16(ans.dump()) << "\n"
+     << "# Every step below names its plan step and where each value comes from, with its support.\n"
+     << "import http.server\nimport json\nimport os\nimport sys\n\n"
+     << "sys.path.insert(0, os.environ.get(\"OPTUM_PLATFORM\", \"/platform\"))\n"
+     << "from optum_platform import Platform  # noqa: E402  (the platform standards: transactions, idempotency, audit)\n\n";
+
+  // Clients, copied from the store.
+  for (const auto& [sys, cfg] : systems.items()) {
+    const std::string kind = cfg["kind"].get<std::string>();
+    const std::string entry = kind == "odoo-jsonrpc" ? "odoo_rpc" : kind == "rest" ? "rest_json" : "";
+    if (entry.empty()) throw IrError("generate: no client in the store for systems of kind " + kind);
+    if (used_entries.insert(entry).second) {
+      const std::string code = store_code(entry);
+      py << "# --- from the function store: " << entry << " (" << entries[entry]["origin"].get<std::string>() << ")\n" << code << "\n";
+    }
+  }
+  py << "\n# --- configuration: from the environment (secrets never in code)\n"
+     << "SERVICE = " << json(service).dump() << "\n"
+     << "ACTOR = " << json("generated:" + target).dump() << "\n"
+     << "SHADOW = os.environ.get(\"MODE\", \"shadow\") == \"shadow\"  # shadow: compute everything, write nothing (drafts)\n";
+  for (const auto& [sys, cfg] : systems.items()) {
+    const std::string U = upper(sys);
+    py << U << "_URL = os.environ.get(" << json(cfg["url_env"].get<std::string>()).dump() << ", "
+       << json(cfg.value("url_default", "")).dump() << ")\n";
+    if (cfg["kind"] == "rest") {
+      py << "\n\ndef call_" << sys << "(method, path, body=None):\n"
+         << "    auth = (os.environ[" << json(cfg["auth_env"][0].get<std::string>()).dump() << "], os.environ["
+         << json(cfg["auth_env"][1].get<std::string>()).dump() << "])\n"
+         << "    return rest_json(method, " << U << "_URL + path, auth=auth, body=body)\n\n\n";
+    } else {
+      py << "\n\ndef call_" << sys << "(model, method, args, kwargs=None):\n"
+         << "    return odoo_rpc(" << U << "_URL, os.environ[" << json(cfg["db_env"].get<std::string>()).dump() << "], int(os.environ["
+         << json(cfg["uid_env"].get<std::string>()).dump() << "]), os.environ[" << json(cfg["password_env"].get<std::string>()).dump()
+         << "], model, method, args, kwargs)\n\n\n";
+    }
+  }
+  py << "PLATFORM = Platform(os.environ[\"SERVICE_DSN\"], service=SERVICE,\n"
+     << "                    migrations=os.path.join(os.path.dirname(os.path.abspath(__file__)), \"migrations\"))\n"
+     << "PLATFORM.migrate()\n\n\n"
+     << "class NotReady(Exception):\n    \"\"\"The case isn't in the state the work starts from yet: the sender should retry.\"\"\"\n\n\n"
+     << "class NotFound(Exception):\n    \"\"\"A lookup the plan's answers say must find something found nothing.\"\"\"\n\n\n"
+     << "def write(case_id, step, label, payload, call):\n"
+     << "    \"\"\"A write to a kept system; in shadow mode recorded as a draft instead (its result stands in for the real one).\"\"\"\n"
+     << "    if SHADOW:\n"
+     << "        with PLATFORM.transaction(ACTOR) as tx:\n"
+     << "            tx.execute(\"insert into generated_drafts (case_id, step, operation, payload) values (%s, %s, %s, %s)\",\n"
+     << "                       (str(case_id), step, label, json.dumps(payload)))\n"
+     << "        return f\"draft:{case_id}:{step}\"\n"
+     << "    return call()\n\n\n";
+
+  // The work for one case.
+  const json& case_read = ans["case_read"];
+  py << "def run(case_id):\n"
+     << "    # The " << singular << ", read by id (answers: case_read: " << case_read.value("why", "") << ")\n"
+     << "    " << singular << " = call_" << case_read["system"].get<std::string>() << "(\"GET\", "
+     << json(case_read["path"].get<std::string>().substr(0, case_read["path"].get<std::string>().find("{}"))).dump()
+     << " + str(case_id))\n";
+  for (const auto& pc : plan["preconditions"]) {
+    const std::string field = pc["field"].get<std::string>();
+    py << "    # Precondition (plan): " << field << " is " << json(pc["value"]).dump() << " when the work starts (" << pc["support"].get<std::string>() << ")\n"
+       << "    if " << py_access(field, singular, "") << " != " << py_literal(pc["value"]) << ":\n"
+       << "        raise NotReady(" << json(field + " is not " + pc["value"].get<std::string>() + " yet").dump() << ")\n";
+  }
+
+  // Answers that replace a field's value (a lookup by a stable key) are computed first.
+  std::map<std::string, std::string> replaced;  // "step label → path" about -> variable
+  int a = 0;
+  for (const auto& [about, an] : answers.items()) {
+    if (!an.contains("lookup")) continue;
+    const auto& l = an["lookup"];
+    const std::string var = "a" + std::to_string(++a);
+    py << "    # Answer to \"" << about << "\": " << an.value("why", "") << "\n"
+       << "    found = call_" << l["system"].get<std::string>() << "(" << json(l["model"].get<std::string>()).dump()
+       << ", \"search\", [" << py_literal(l["domain"]) << "], {\"limit\": 1})\n"
+       << "    if not found:\n        raise NotFound(" << json(l["model"].get<std::string>() + " " + l["domain"].dump()).dump() << ")\n"
+       << "    " << var << " = found[0]\n";
+    replaced[about] = var;
+  }
+
+  // The guard: a write that is one per case by a natural key, checked first by an earlier read.
+  long check_step = 0;
+  std::set<long> guarded;
+  for (const auto& st : plan["steps"]) {
+    if (st["access"] != "write") continue;
+    for (const auto& f : st["fields"]) {
+      if (f["source"]["kind"] != "template" || f["source"]["from"] != singular + ".id") continue;
+      for (const auto& r : plan["steps"]) {
+        if (r["n"] >= st["n"] || r["access"] != "read" || r["system"] != st["system"]) continue;
+        for (const auto& rf : r["fields"]) {
+          if (rf["source"]["kind"] == "template" && rf["source"]["from"] == singular + ".id") check_step = r["n"].get<long>();
+        }
+      }
+      if (check_step) guarded.insert(st["n"].get<long>());
+    }
+  }
+  // Later steps that use a guarded step's result are guarded too.
+  for (const auto& st : plan["steps"]) {
+    for (const auto& f : st["fields"]) {
+      if (f["source"]["kind"] != "lookup") continue;
+      const std::string from = f["source"]["from"].get<std::string>();
+      const long src = std::stol(from.substr(4, from.find('.') - 4));
+      if (guarded.count(src)) guarded.insert(st["n"].get<long>());
+    }
+  }
+
+  bool in_guard = false;
+  for (const auto& st : plan["steps"]) {
+    const long n = st["n"].get<long>();
+    const std::string label = st["label"].get<std::string>();
+    const std::string op = st["operation"].get<std::string>();
+    const std::string sys = st["system"].get<std::string>();
+    std::string ind = "    ";
+    if (guarded.count(n) && !in_guard) {
+      py << "    # One per " << singular << " (plan standards): only if step " << check_step << " found none\n"
+         << "    if not r" << check_step << ":\n";
+      in_guard = true;
+    }
+    if (in_guard && !guarded.count(n)) in_guard = false;
+    if (in_guard) ind = "        ";
+    py << ind << "# Step " << n << ": " << label << " (" << sys << ", " << st["access"].get<std::string>() << ")\n";
+    Shape root;
+    for (const auto& f : st["fields"]) {
+      const std::string path = f["path"].get<std::string>();
+      const auto& src = f["source"];
+      const std::string about = op + " → " + path;
+      std::string expr, why;
+      const std::string kind = src["kind"].get<std::string>();
+      // The list the field sits in, if any: its source's list is what the loop runs over.
+      const auto toks = tokens(path);
+      std::string iter;
+      if (kind == "copy" || kind == "lookup") {
+        const std::string from = src["from"].get<std::string>();
+        if (from.find("[*]") != std::string::npos) iter = from.substr(0, from.find("[*]"));
+      }
+      if (replaced.count(about)) {
+        expr = replaced[about];
+        why = "answer: found by a stable key";
+      } else if (kind == "copy" || kind == "lookup") {
+        expr = py_access(src["from"].get<std::string>(), singular, iter);
+        why = kind + " of " + src["from"].get<std::string>();
+      } else if (kind == "template") {
+        const std::string text = src["text"].get<std::string>();
+        const std::string pre = text.substr(0, text.find('{')), suf = text.substr(text.find('}') + 1);
+        expr = (pre.empty() ? "" : json(pre).dump() + " + ") + "str(" + py_access(src["from"].get<std::string>(), singular, "") + ")" +
+               (suf.empty() ? "" : " + " + json(suf).dump());
+        why = "pattern " + text;
+      } else if (kind == "constant") {
+        expr = py_literal(src["value"]);
+        why = "constant";
+      } else {
+        throw IrError("generate: " + about + " has no source (" + kind + ") and no answer");
+      }
+      py << ind << "#   " << path << " <- " << why << " (" << f["support"].get<std::string>() << ")\n";
+      Shape* cur = &root;
+      for (const auto& t : toks) {
+        // The list a [*] runs over comes from the fields with a list source; a constant in the same
+        // list (a structural code) takes it from them.
+        if (t.kind == Tok::Star && cur->star_over.empty() && !iter.empty()) cur->star_over = py_access(iter, singular, "");
+        cur = child(*cur, t);
+      }
+      cur->leaf = expr;
+    }
+    std::function<void(const Shape&)> check_lists = [&](const Shape& sh) {
+      if (sh.star && sh.star_over.empty()) throw IrError("generate: " + label + " has a list whose items no source explains");
+      for (const auto& [k, c] : sh.keys) check_lists(*c);
+      for (const auto& [i, c] : sh.items) check_lists(*c);
+      if (sh.star) check_lists(*sh.star);
+    };
+    check_lists(root);
+    // A search whose "nothing found" has an answer.
+    std::string after;
+    for (const auto& [about, an] : answers.items()) {
+      if (!an.contains("when_not_found")) continue;
+      for (const auto& other : plan["steps"]) {
+        for (const auto& f : other["fields"]) {
+          if (other["operation"].get<std::string>() + " → " + f["path"].get<std::string>() != about) continue;
+          const std::string from = f["source"].value("from", "");
+          if (from.rfind("step" + std::to_string(n) + ".", 0) != 0) continue;
+          if (an["when_not_found"] == "create") {
+            const auto& c = an["create"];
+            std::string vals = "{";
+            bool first = true;
+            for (const auto& [k, v] : c["values"].items()) {
+              vals += (first ? "" : ", ") + json(k).dump() + ": " + answer_value(v, singular);
+              first = false;
+            }
+            vals += "}";
+            after += ind + "if not r" + std::to_string(n) + ":  # answer: " + an.value("why", "create one") + "\n" + ind + "    r" +
+                     std::to_string(n) + " = [write(case_id, " + std::to_string(n) + ", " + json("create " + c["model"].get<std::string>()).dump() +
+                     ", " + vals + ", lambda: call_" + c["system"].get<std::string>() + "(" + json(c["model"].get<std::string>()).dump() +
+                     ", \"create\", [" + vals + "]))]\n";
+          } else {
+            after += ind + "if not r" + std::to_string(n) + ":  # answer: stop and alert\n" + ind + "    raise NotFound(" +
+                     json(about).dump() + ")\n";
+          }
+        }
+      }
+    }
+    std::string call;
+    if (op.starts_with("rpc ")) {
+      const std::string mm = op.substr(4);
+      const std::string model = mm.substr(0, mm.rfind('.')), method = mm.substr(mm.rfind('.') + 1);
+      std::string args = "[]", kwargs = "{}";
+      for (auto& [k, c] : root.keys) {
+        if (k != "args") continue;
+        if (c->items.count(0)) args = emit(*c->items[0]);
+        if (c->items.count(1)) kwargs = emit(*c->items[1]);
+      }
+      call = "call_" + sys + "(" + json(model).dump() + ", " + json(method).dump() + ", p" + std::to_string(n) + ", " + kwargs + ")";
+      py << ind << "p" << n << " = " << args << "\n";
+    } else {
+      const std::string method = op.substr(0, op.find(' '));
+      std::string path = op.substr(op.find(' ') + 1);
+      std::string url = json(path).dump();
+      std::string body = "None";
+      for (auto& [k, c] : root.keys) {
+        if (k == "body") body = emit(*c);
+        if (k == "path") {
+          for (auto& [k2, c2] : c->keys) {
+            if (k2 == "id") url = json(path.substr(0, path.find("{}"))).dump() + " + str(" + emit(*c2) + ")" +
+                                  (path.find("{}") + 2 < path.size() ? " + " + json(path.substr(path.find("{}") + 2)).dump() : "");
+          }
+        }
+      }
+      call = "call_" + sys + "(" + json(method).dump() + ", " + url + ", p" + std::to_string(n) + ")";
+      py << ind << "p" << n << " = " << body << "\n";
+    }
+    if (st["access"] == "write") {
+      py << ind << "r" << n << " = write(case_id, " << n << ", " << json(label).dump() << ", p" << n << ", lambda: " << call << ")\n";
+    } else {
+      py << ind << "r" << n << " = " << call << "\n";
+    }
+    py << after;
+  }
+  py << "    return {\"case\": str(case_id), \"shadow\": SHADOW}\n\n\n";
+
+  // The trigger.
+  const json& ev = answers["trigger"]["event"];
+  py << "class Handler(http.server.BaseHTTPRequestHandler):\n"
+     << "    \"\"\"The trigger (answers: " << answers["trigger"].value("why", "") << ").\"\"\"\n\n"
+     << "    def answer(self, status):\n        self.send_response(status)\n        self.end_headers()\n\n"
+     << "    def do_POST(self):\n"
+     << "        if self.path != " << json(ev["path"].get<std::string>()).dump() << ":\n            return self.answer(404)\n"
+     << "        event = json.loads(self.rfile.read(int(self.headers.get(\"content-length\", 0))))\n"
+     << "        if event.get(\"type\") != " << json(ev["type"].get<std::string>()).dump() << ":\n            return self.answer(200)\n"
+     << "        case_id = " << event_access(ev["case_id"].get<std::string>()) << "\n"
+     << "        claim = PLATFORM.claim(\"event \" + str(" << event_access(ev["key"].get<std::string>()) << "), ACTOR)\n"
+     << "        if claim.done:\n            return self.answer(200)\n"
+     << "        if claim.busy:\n            return self.answer(409)\n"
+     << "        try:\n            result = run(case_id)\n"
+     << "        except NotReady as e:\n            claim.release(f\"not ready: {e}\")\n            return self.answer(409)\n"
+     << "        except Exception as e:  # noqa: BLE001 (released, so the sender's retry can do it; the audit keeps why)\n"
+     << "            claim.release(f\"{type(e).__name__}: {e}\")\n            return self.answer(500)\n"
+     << "        with PLATFORM.transaction(ACTOR) as tx:\n"
+     << "            tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + str(case_id), before=None, after=result)\n"
+     << "        claim.finish(result)\n"
+     << "        return self.answer(200)\n\n"
+     << "    def log_message(self, *args):\n        pass\n\n\n"
+     << "if __name__ == \"__main__\":\n"
+     << "    port = int(os.environ.get(\"PORT\", \"7100\"))\n"
+     << "    print(f\"{SERVICE} on :{port} ({'shadow' if SHADOW else 'live'}), generated from plan " << hash << "\", flush=True)\n"
+     << "    http.server.ThreadingHTTPServer((\"0.0.0.0\", port), Handler).serve_forever()\n";
+
+  // Files.
+  fs::create_directories(in.out / "migrations");
+  std::ofstream(in.out / "service.py") << py.str();
+  std::ofstream(in.out / "migrations" / "0001_generated_drafts.up.sql")
+      << "-- Writes a shadow run would have made, for comparison with the system it shadows.\n"
+      << "create table generated_drafts (\n  id bigserial primary key,\n  case_id text not null,\n  step integer not null,\n"
+      << "  operation text not null,\n  payload jsonb not null,\n  at timestamptz not null default now()\n);\n";
+  std::ofstream(in.out / "migrations" / "0001_generated_drafts.down.sql") << "drop table generated_drafts;\n";
+  std::ofstream(in.out / "plan.json") << plan.dump(1) << "\n";
+  std::ofstream(in.out / "answers.json") << ans.dump(1) << "\n";
+  ojson report = ojson::object();
+  report["target"] = target;
+  report["plan"] = hash;
+  report["approved_by"] = who;
+  report["answers"] = sha16(ans.dump());
+  report["store_entries"] = std::vector<std::string>(used_entries.begin(), used_entries.end());
+  report["steps"] = plan["steps"].size();
+  report["guarded_by_step"] = check_step;
+  report["files"] = {"service.py", "migrations/0001_generated_drafts.up.sql", "migrations/0001_generated_drafts.down.sql",
+                     "plan.json", "answers.json"};
+  return report;
+}
+
+}  // namespace optum

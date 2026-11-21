@@ -266,8 +266,11 @@ ojson plan_service(const PlanInputs& in) {
       why = "its own id";
     }
     if (c.empty() && e.rpc && !e.values.empty()) {
-      const json& first = e.values[0];
-      const std::string id = id_text(first.is_array() && !first.empty() ? first[0] : first);
+      // The record a call acts on: the first id in its first argument, however deeply it is nested
+      // (action_post([[2031]]) and action_post([2031]) both name invoice 2031).
+      const json* first = &e.values[0];
+      while (first->is_array() && !first->empty()) first = &(*first)[0];
+      const std::string id = id_text(*first);
       const auto it = linked.find(e.model + "|" + id);
       if (!id.empty() && it != linked.end()) {
         c = it->second;
@@ -674,6 +677,23 @@ ojson plan_service(const PlanInputs& in) {
     standards.push_back(text_s);
   }
 
+  // Preconditions: the case's status when the work starts, if it was the same in every case (the
+  // old component only ever started on cases in that state; a replacement woken by an event must
+  // wait for it).
+  ojson preconditions = ojson::array();
+  {
+    std::map<std::string, std::size_t> seen;
+    for (const auto& c : main_cases) {
+      const json snap_c = snapshot_at(c, per_case[c][0]->t);
+      if (snap_c.contains("status") && snap_c["status"].is_string()) seen[snap_c["status"].get<std::string>()]++;
+    }
+    if (seen.size() == 1 && seen.begin()->second == main_cases.size()) {
+      preconditions.push_back({{"field", singular + ".status"}, {"value", seen.begin()->first},
+                               {"support", std::to_string(main_cases.size()) + " of " + std::to_string(main_cases.size()) + " " + case_resource},
+                               {"meaning", "the work only ever started on a " + singular + " in this state"}});
+    }
+  }
+
   ojson basis = ojson::object();
   for (const auto& [b, n] : link_basis) basis[b] = n;
   ojson plan = ojson::object();
@@ -684,6 +704,7 @@ ojson plan_service(const PlanInputs& in) {
   plan["cases_on_main_path"] = main_cases.size();
   plan["calls_tied_to_cases_by"] = basis;
   plan["trigger"] = trigger;
+  plan["preconditions"] = preconditions;
   plan["steps"] = steps;
   plan["standards"] = standards;
   plan["questions"] = questions;
@@ -700,6 +721,10 @@ std::string plan_markdown(const ojson& p) {
   const auto& t = p["trigger"];
   s << "**Trigger.** Old: " << t["old"].get<std::string>() << ".";
   if (t.contains("work_follows")) s << " The work follows \"" << t["work_follows"].get<std::string>() << "\".";
+  for (const auto& pc : p["preconditions"]) {
+    s << " It starts only when `" << pc["field"].get<std::string>() << "` is `" << pc["value"].get<std::string>() << "` ("
+      << pc["support"].get<std::string>() << ").";
+  }
   s << "\n\n## Steps\n";
   for (const auto& st : p["steps"]) {
     s << "\n### " << st["n"].dump() << ". " << st["label"].get<std::string>() << " (" << st["system"].get<std::string>() << ", "

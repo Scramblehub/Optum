@@ -1,0 +1,17 @@
+{
+ "name": "rest_json",
+ "language": "python",
+ "signature": "def rest_json(method, url, auth=None, body=None):",
+ "origin": "in-house:optum",
+ "licence": "Optum's own code",
+ "sources": [],
+ "used_by": [
+  "the stage-1 owned orders service (its shop calls)"
+ ],
+ "evidence": [
+  "the same calls the stage-1 service makes to the shop, proved by its business days",
+  "no cases: it talks to another system, so it is proved by the drills and gates of the services that use it"
+ ],
+ "cases": 0,
+ "pure": false
+}

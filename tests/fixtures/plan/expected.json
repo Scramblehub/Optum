@@ -1,20 +1,74 @@
 {
  "about": "The answer key for optum plan-service on the n8n flow: each field's source as the hand-written stage-1 service (testco/owned/orders_service.py) has it, so a plan that matches would generate the same calls. The tax id is a question there too: the hand-written service looks it up by name.",
  "target": "n8n:orders-to-accounting",
- "steps": ["rpc account.move.search_count", "rpc res.partner.search", "rpc account.move.create", "rpc account.move.action_post", "PUT /wp-json/wc/v3/orders/{} (status completed)"],
+ "steps": [
+  "rpc account.move.search_count",
+  "rpc res.partner.search",
+  "rpc account.move.create",
+  "rpc account.move.action_post",
+  "PUT /wp-json/wc/v3/orders/{} (status completed)"
+ ],
  "sources": {
-  "rpc account.move.search_count": {"args[0][0][0][2]": ["template", "order.id", "order {order.id}"]},
-  "rpc res.partner.search": {"args[0][0][0][2]": ["copy", "order.billing.email"]},
-  "rpc account.move.create": {
-   "args[0][0].move_type": ["constant", "out_invoice"],
-   "args[0][0].partner_id": ["lookup", "step2.result[0]"],
-   "args[0][0].ref": ["template", "order.id", "order {order.id}"],
-   "args[0][0].invoice_line_ids[*][2].name": ["copy", "order.line_items[*].name"],
-   "args[0][0].invoice_line_ids[*][2].quantity": ["copy", "order.line_items[*].quantity"],
-   "args[0][0].invoice_line_ids[*][2].price_unit": ["copy", "order.line_items[*].price"]
+  "rpc account.move.search_count": {
+   "args[0][0][0][2]": [
+    "template",
+    "order.id",
+    "order {order.id}"
+   ]
   },
-  "rpc account.move.action_post": {"args[0][0]": ["lookup", "step3.result"]},
-  "PUT /wp-json/wc/v3/orders/{} (status completed)": {"path.id": ["copy", "order.id"], "body.status": ["constant", "completed"]}
+  "rpc res.partner.search": {
+   "args[0][0][0][2]": [
+    "copy",
+    "order.billing.email"
+   ]
+  },
+  "rpc account.move.create": {
+   "args[0][0].move_type": [
+    "constant",
+    "out_invoice"
+   ],
+   "args[0][0].partner_id": [
+    "lookup",
+    "step2.result[0]"
+   ],
+   "args[0][0].ref": [
+    "template",
+    "order.id",
+    "order {order.id}"
+   ],
+   "args[0][0].invoice_line_ids[*][2].name": [
+    "copy",
+    "order.line_items[*].name"
+   ],
+   "args[0][0].invoice_line_ids[*][2].quantity": [
+    "copy",
+    "order.line_items[*].quantity"
+   ],
+   "args[0][0].invoice_line_ids[*][2].price_unit": [
+    "copy",
+    "order.line_items[*].price"
+   ]
+  },
+  "rpc account.move.action_post": {
+   "args[0][0][0]": [
+    "lookup",
+    "step3.result"
+   ]
+  },
+  "PUT /wp-json/wc/v3/orders/{} (status completed)": {
+   "path.id": [
+    "copy",
+    "order.id"
+   ],
+   "body.status": [
+    "constant",
+    "completed"
+   ]
+  }
  },
- "questions_about": ["tax_ids[0][2][0]", "partner_id", "trigger"]
+ "questions_about": [
+  "tax_ids[0][2][0]",
+  "partner_id",
+  "trigger"
+ ]
 }

@@ -382,3 +382,25 @@ re-runs the cases and flags an entry whose source has changed since.
 A limit to know: pseudonymised values lose their format (a phone number becomes a token), so the
 cases of a format-sensitive helper such as `to_e164` pin its behaviour on odd input rather than on
 real phone numbers; format-preserving pseudonyms would fix that.
+
+## Generating the replacement (`optum generate`)
+
+From the plan, a person's answers (`testco/stages/stage1-answers.json`: the plan's three questions,
+how to reach each system, how to read one order) and the function store:
+
+```sh
+optum generate --plan plan.json --hash                              # the hash two people approve
+optum audit approve LOG --stage plan:n8n:orders-to-accounting --step <hash> --by Ana --by Ben
+optum generate --plan plan.json --answers testco/stages/stage1-answers.json --audit LOG \
+  --store Core/store -o generated/
+```
+
+It refuses without two approvals of that exact plan, or while a question has no answer. The service
+it writes runs on the platform (an idempotency claim per payment event, an audit entry per order),
+reads the order by id, waits until it's "processing" (the plan's precondition), finds the tax by
+name and creates a missing customer (the answers), then does the plan's five steps, the invoice's
+creation and posting guarded by the check for an existing one (one per order). Every value carries
+a comment with its source and support; credentials come from the environment; `MODE=shadow` (the
+default) records each write as a draft instead of making it. The `testco_generate` ctest runs the
+generated code with stand-in clients: its accounting calls for an order equal the ones the n8n flow
+was recorded making for it.
