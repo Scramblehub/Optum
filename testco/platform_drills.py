@@ -2,7 +2,7 @@
 """The platform standards' drills on the running test company (docs/plans/phase3.md, "What we
 can't see: filled by standards"): each standard proved by trying to break it.
 
-    python3 testco/platform_drills.py all        # or: kill, idempotency, backup, migrations, audit
+    python3 testco/platform_drills.py all        # or: kill, idempotency, backup, migrations, audit, revert, retention
 
   kill         a process dies mid-write: nothing of the transaction lands (no partial record,
                no audit entry), and the audit chain is intact
@@ -13,6 +13,13 @@ can't see: filled by standards"): each standard proved by trying to break it.
   migrations   on a restored copy: every migration down to nothing and up again; the schema
                comes back identical
   audit        the service's audit table, exported, verifies with `optum audit verify`
+  revert       a throwaway bulk edit of several handled_orders rows (one transaction, audited), then
+               one of them reverted: only it changes back, every other row and table is as it was,
+               the audit chain is intact; reverting a row changed since is refused, saying what changed
+  retention    in a scratch copy of the database, rows aged past the declared retention
+               (testco/owned/retention.json): a dry run deletes nothing, applying deletes exactly the
+               old unregulated rows (audited by count and keys), regulated tables are untouched; the
+               live database is unchanged throughout
 
 Drills run as Optum's harness (requests carry X-Optum-Harness, so nothing is learned from them),
 on throwaway records only: an order the drill places itself, scratch databases it drops after.
@@ -177,8 +184,143 @@ def drill_audit():
     return audit_ok()
 
 
+PRELUDE = ("import os, sys, json; sys.path.insert(0, '/platform')\n"
+           "from optum_platform import Platform, Refused\n")
+
+
+def in_owned(code, dsn=None):
+    """Run python inside the owned container (it has psycopg and the platform), against `dsn`
+    (default: the live database); what it prints last, as JSON, is returned."""
+    pre = PRELUDE + f"p = Platform({dsn!r} or os.environ['OWNED_DSN'], 'orders')\n"
+    return json.loads(sh("exec", "-T", "owned", "python", "-c", pre + code).strip().splitlines()[-1])
+
+
+def drill_revert():
+    seqs = in_owned('''
+rows = {f"drill-rev-{i}": f"ch_old_{i}" for i in (1, 2, 3, 4)}
+with p.transaction("drill") as tx:  # four throwaway rows
+    for o, c in rows.items():
+        tx.execute("insert into handled_orders (order_id, charge, invoice, total) values (%s, %s, 1, 10)", (o, c))
+        tx.audit("drill_row", o, before=None, after={"charge": c, "invoice": 1, "total": 10},
+                 table="handled_orders", key={"order_id": o})
+seqs = {}
+with p.transaction("drill") as tx:  # the bulk edit: all four in one transaction, each audited
+    for o, c in rows.items():
+        tx.execute("update handled_orders set charge = %s where order_id = %s", ("ch_bulk_" + o[-1], o))
+        seqs[o] = tx.audit("drill_bulk_edit", o, before={"charge": c}, after={"charge": "ch_bulk_" + o[-1]},
+                           table="handled_orders", key={"order_id": o})["seq"]
+print(json.dumps(seqs))
+''')
+
+    def snap():
+        d = digest()
+        return {"others": psql("select count(*) || ' ' || md5(coalesce(string_agg(x::text, '|' order by x::text), '')) "
+                               "from handled_orders x where order_id <> 'drill-rev-2'"),
+                "row2": psql("select charge from handled_orders where order_id = 'drill-rev-2'"),
+                "idem": d["platform_idempotency"], "mig": d["platform_migrations"],
+                "audit_count": int(psql("select count(*) from platform_audit")),
+                "audit_prefix": psql("select md5(string_agg(x::text, '|' order by seq)) from platform_audit x "
+                                     f"where seq <= {max(seqs.values())}")}
+    before = snap()
+    rev = in_owned(f'print(json.dumps(p.revert({seqs["drill-rev-2"]}, "drill", "wrong charge")))')
+    after = snap()
+    only_it = (before["row2"] == "ch_bulk_2" and after["row2"] == "ch_old_2" and before["others"] == after["others"]
+               and before["idem"] == after["idem"] and before["mig"] == after["mig"]
+               and before["audit_prefix"] == after["audit_prefix"] and rev["detail"]["reverts"] == seqs["drill-rev-2"]
+               and after["audit_count"] == before["audit_count"] + 1)
+    # A row changed since is refused: edit row 3 again, then try to revert the bulk edit of it.
+    refused = in_owned('''
+with p.transaction("someone") as tx:
+    tx.execute("update handled_orders set charge = 'ch_later' where order_id = 'drill-rev-3'")
+    tx.audit("drill_later_edit", "drill-rev-3", before={"charge": "ch_bulk_3"}, after={"charge": "ch_later"},
+             table="handled_orders", key={"order_id": "drill-rev-3"})
+try:
+    p.revert(%d, "drill", "should be refused")
+    print(json.dumps("reverted"))
+except Refused as e:
+    print(json.dumps(str(e)))
+''' % seqs["drill-rev-3"])
+    row3 = psql("select charge from handled_orders where order_id = 'drill-rev-3'")
+    in_owned('''
+with p.transaction("drill") as tx:  # clean up the throwaway rows (audited deletes)
+    for i in (1, 2, 3, 4):
+        o = f"drill-rev-{i}"
+        row = tx.execute("select charge from handled_orders where order_id = %s", (o,)).fetchone()
+        tx.execute("delete from handled_orders where order_id = %s", (o,))
+        tx.audit("drill_cleanup", o, before={"charge": row[0]}, after=None, table="handled_orders", key={"order_id": o})
+print(json.dumps(1))
+''')
+    ok_chain, chain = audit_ok()
+    left = psql("select count(*) from handled_orders where order_id like 'drill-rev-%'")
+    ok = only_it and "changed since" in refused and "ch_later" in refused and row3 == "ch_later" and ok_chain and left == "0"
+    return ok, (f"4 rows bulk-edited in one transaction; reverting 1 (seq {seqs['drill-rev-2']}) put only it back "
+                "(other rows, other tables and earlier audit entries unchanged by digest; one revert entry added); "
+                f"reverting a row edited since was refused ({refused[:100]}...); chain intact" if ok else
+                f"only_it={only_it} before={before} after={after} refused={refused!r} row3={row3} chain={chain} left={left}")
+
+
+def drill_retention():
+    live = digest()
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    sh("exec", "-T", "owned-db", "pg_dump", "-U", "owned", "-d", "owned", "-Fc", "-f", f"/tmp/owned-ret-{stamp}.dump")
+    sc = "owned_retention"
+    psql(f"drop database if exists {sc}", "postgres")
+    psql(f"create database {sc}", "postgres")
+    try:
+        sh("exec", "-T", "owned-db", "pg_restore", "-U", "owned", "-d", sc, f"/tmp/owned-ret-{stamp}.dump")
+        # Age rows in the scratch copy: 3 past the period (730 days), 2 within it; a scratch regulated
+        # table holds old rows that must survive.
+        psql("create table drill_tax_documents (doc_id text primary key, issued_at timestamptz not null, body text)", sc)
+        psql("insert into drill_tax_documents select 'tax-' || i, now() - interval '3000 days', 'invoice body ' || i "
+             "from generate_series(1, 3) i", sc)
+        psql("insert into handled_orders (order_id, charge, handled_at) values "
+             "('drill-old-1', 'ch_o1', now() - interval '800 days'), ('drill-old-2', 'ch_o2', now() - interval '1500 days'), "
+             "('drill-old-3', 'ch_o3', now() - interval '731 days'), "
+             "('drill-new-1', 'ch_n1', now() - interval '729 days'), ('drill-new-2', 'ch_n2', now() - interval '3 days')", sc)
+
+        def snap():
+            return {"kept": psql("select count(*) || ' ' || md5(string_agg(x::text, '|' order by x::text)) from handled_orders x "
+                                 "where order_id not like 'drill-old-%'", sc),
+                    "tax": psql("select count(*) || ' ' || md5(string_agg(x::text, '|' order by x::text)) from drill_tax_documents x", sc),
+                    "all": psql("select count(*) || ' ' || md5(string_agg(x::text, '|' order by x::text)) from handled_orders x", sc),
+                    "audit": int(psql("select count(*) from platform_audit", sc))}
+        expect_old = sorted(psql("select order_id from handled_orders where handled_at < now() - interval '730 days'", sc).split())
+        start = snap()
+        dsn = "postgresql://owned:ownedTestPassword00@owned-db:5432/" + sc
+        code = '''
+policy = json.load(open("/owned/retention.json"))
+policy["drill_tax_documents"] = {"keep_days": 30, "date_column": "issued_at", "regulated": True}  # old, but regulated
+print(json.dumps(p.apply_retention(policy, "drill", dry_run=%s)))
+'''
+        dry = in_owned(code % "True", dsn)
+        after_dry = snap()
+        done = in_owned(code % "False", dsn)
+        end = snap()
+        deleted = sorted(k["order_id"] for k in done["handled_orders"]["keys"])
+        remaining_old = psql("select count(*) from handled_orders where handled_at < now() - interval '730 days'", sc)
+        entry = json.loads(psql("select detail from platform_audit where action = 'retention_delete' order by seq desc limit 1", sc))
+        no_content = not any(v in json.dumps(entry) for v in ("ch_o1", "ch_o2", "ch_o3"))
+        path = os.path.join(HERE, "data", "platform", "owned-retention-audit.jsonl")
+        sh("exec", "-T", "owned", "python", "-m", "optum_platform", "export-audit", "--dsn", dsn, "-o", "/tmp/ret-audit.jsonl")
+        with open(path, "w") as f:
+            f.write(sh("exec", "-T", "owned", "cat", "/tmp/ret-audit.jsonl"))
+        chain = subprocess.run([optum(), "audit", "verify", path], capture_output=True, text=True).returncode == 0
+        ok = (sorted(k["order_id"] for k in dry["handled_orders"]["keys"]) == expect_old == deleted and len(deleted) >= 3
+              and start == after_dry and "drill_tax_documents" not in done
+              and start["tax"] == end["tax"] and start["kept"] == end["kept"] and remaining_old == "0"
+              and end["audit"] == start["audit"] + 1 and entry["count"] == len(deleted)
+              and entry["keys"] == [{"order_id": o} for o in deleted] and no_content and chain and digest() == live)
+        return ok, (f"scratch copy: the dry run found {len(dry['handled_orders']['keys'])} old rows and deleted nothing; applying deleted "
+                    f"exactly those ({', '.join(deleted)}), kept the recent ones, left the regulated table (3 old rows) byte for byte; "
+                    "audited by count and keys only; chain intact; the live database unchanged" if ok else
+                    f"dry {dry} done {done} expect {expect_old} start {start} after_dry {after_dry} end {end} "
+                    f"remaining_old {remaining_old} entry {entry} chain {chain} live same {digest() == live}")
+    finally:
+        psql(f"drop database if exists {sc}", "postgres")
+
+
 DRILLS = {"kill": drill_kill, "idempotency": drill_idempotency, "backup": drill_backup,
-          "migrations": drill_migrations, "audit": drill_audit}
+          "migrations": drill_migrations, "audit": drill_audit, "revert": drill_revert, "retention": drill_retention}
 
 
 def main():

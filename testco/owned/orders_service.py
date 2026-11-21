@@ -89,7 +89,9 @@ def handle_payment(order_id, charge_id):
     with PLATFORM.transaction(ACTOR) as tx:
         tx.execute("insert into handled_orders (order_id, charge, invoice, total) values (%s, %s, %s, %s) "
                    "on conflict (order_id) do nothing", (str(order_id), charge_id, result.get("invoice"), result.get("total")))
-        tx.audit("order_handled", f"order {order_id}", before=None, after=result)
+        tx.audit("order_handled", f"order {order_id}", before=None,
+                 after={"charge": charge_id, "invoice": result.get("invoice"), "total": result.get("total")},
+                 table="handled_orders", key={"order_id": str(order_id)})
     claim.finish(result)
     return 200
 
