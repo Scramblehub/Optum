@@ -110,4 +110,13 @@ inline optum::Node sql_store_node(std::string node_id, std::string name, std::st
   return n;
 }
 
+// Records the other rules that resolve this same edge as `attrs.also_via` (sorted, no duplicates,
+// never the primary `via`). Nothing is written when there are none.
+inline void set_also_via(nlohmann::json& attrs, std::vector<std::string> rules, const char* primary) {
+  std::sort(rules.begin(), rules.end());
+  rules.erase(std::unique(rules.begin(), rules.end()), rules.end());
+  if (primary) std::erase(rules, std::string(primary));
+  if (!rules.empty()) attrs["also_via"] = std::move(rules);
+}
+
 }  // namespace optum::frontends

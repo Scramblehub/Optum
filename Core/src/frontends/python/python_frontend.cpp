@@ -1296,6 +1296,17 @@ class Linker {
     emit(id(0), target, EdgeKind::Imports, Confidence::Exact, imp.line, nlohmann::json::object(), std::move(node));
   }
 
+  // Other rules that resolve to the same target are recorded as `also_via` (recording only: they
+  // never add a target). `alts_` holds the ones on_call found for this call site.
+  std::vector<std::pair<const char*, DefRef>> alts_;
+  void note_alts(nlohmann::json& attrs, DefRef target, const char* primary) const {
+    std::vector<std::string> rules;
+    for (const auto& [rule, t] : alts_) {
+      if (t == target) rules.push_back(rule);
+    }
+    frontends::set_also_via(attrs, std::move(rules), primary);
+  }
+
   // `via` says how an inferred edge was found: "override", "local_type" or "unique_method_name".
   void call_edge(const CallSite& cs, DefRef target, Confidence c, const char* via = nullptr) {
     const DefKind k = p_.def(target).kind;
@@ -1307,6 +1318,7 @@ class Linker {
     }
     if (via) attrs["via"] = via;
     if (protocol_) attrs["protocol"] = protocol_;
+    note_alts(attrs, target, via);
     emit(id(cs.scope), p_.id(target), EdgeKind::Calls, c, cs.line, std::move(attrs));
     // Calling a class whose project metaclass defines __call__ runs that first.
     if (k == DefKind::Class) {
@@ -1340,6 +1352,7 @@ class Linker {
   void on_call(const CallSite& cs) {
     if (!cs.protocol.empty()) return on_protocol_call(cs);
     guess_ = Value::None;
+    alts_.clear();
     const Expr& callee = cs.callee;
     if (callee.kind == Expr::Kind::Attr && !protocol_) property_edges(cs);
     if (callee.kind == Expr::Kind::Name && call_param(cs)) return;
@@ -1349,6 +1362,10 @@ class Linker {
       const Value obj = p_.resolve_expr(m_, cs.scope, callee.sub[0], 0);
       const std::string& name = callee.text;
       guess_ = obj.guess;
+      // The method-name rule, for the record, when the receiver's type already found the target.
+      if (obj.kind != Value::Kind::Unknown && !name.starts_with("__") && !is_builtin_method(name)) {
+        if (const auto* ms = p_.methods_named(name); ms && ms->size() == 1) alts_.emplace_back("unique_method_name", ms->front());
+      }
       // type(self)(...), self.__class__(...): a constructor call of the class (a subclass may run).
       if (name == "__class__" && (obj.kind == Value::Kind::Instance || obj.kind == Value::Kind::SelfInstance)) {
         call_edge(cs, obj.ref, Confidence::Inferred, "class_var");
@@ -1384,7 +1401,10 @@ class Linker {
         case Value::Kind::Instance:
           if (const auto prop = p_.lookup_method(obj.ref, name); prop && p_.def(*prop).property) return;
           if (auto mth = p_.lookup_method(obj.ref, name)) {
-            if (callee.sub[0].kind == Expr::Kind::Call) call_edge(cs, *mth, Confidence::Exact);
+            if (callee.sub[0].kind == Expr::Kind::Call) {
+              alts_.emplace_back("local_type", *mth);  // the receiver is typed either way
+              call_edge(cs, *mth, Confidence::Exact);
+            }
             else call_edge(cs, *mth, Confidence::Inferred, "local_type");
           } else if (const Value v = p_.member_of(obj, name, 0); v.kind == Value::Kind::Instance) {
             guess_ = std::max(guess_, v.guess);

@@ -1284,6 +1284,16 @@ class Linker {
     if (!compiled) exclude(off, r.mod, f.cond);
     const char* via = via_macro ? (r.declared ? "macro" : "macro_name_only") : (r.declared ? nullptr : "name_only");
     nlohmann::json a = attrs_for(cs, via);
+    if (!via_macro) {
+      // Recording only: a function-like macro of this name whose body calls the function is a
+      // second way the call reaches it (when the macro is the one expanded).
+      for (const auto& d : p_.defs(m_, f.name)) {
+        if (d.def->function_like && std::find(d.def->calls.begin(), d.def->calls.end(), f.name) != d.def->calls.end()) {
+          frontends::set_also_via(a, {r.declared ? "macro" : "macro_name_only"}, via);
+          break;
+        }
+      }
+    }
     if (off.inactive) {
       std::string c = cs.condition;
       if (!off.condition.empty() && c.find(off.condition) == std::string::npos) {

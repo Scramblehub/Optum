@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <set>
+#include <string>
 
 namespace optum {
 namespace {
@@ -28,6 +30,39 @@ void merge_common(T& into, T&& from) {
   if (into.frontend.empty()) into.frontend = std::move(from.frontend);
   into.confidence = std::max(into.confidence, from.confidence);
   into.attrs.update(from.attrs);  // later values win, key by key
+}
+
+// The rules that found an edge (docs/ir.md, "also_via"): `via` is the primary, `also_via` the
+// others, sorted and without duplicates. Merging an edge with a repeat keeps all of them: the
+// repeat's `via` wins as the primary (as for any attr), and the one it replaces moves to `also_via`.
+std::set<std::string> edge_support_extras(const Edge& e) {
+  std::set<std::string> out;
+  if (const auto it = e.attrs.find("also_via"); it != e.attrs.end() && it->is_array()) {
+    for (const auto& v : *it) {
+      if (v.is_string()) out.insert(v.get<std::string>());
+    }
+  }
+  return out;
+}
+
+std::optional<std::string> edge_via(const Edge& e) {
+  const auto it = e.attrs.find("via");
+  if (it == e.attrs.end() || !it->is_string()) return std::nullopt;
+  return it->get<std::string>();
+}
+
+void merge_edge(Edge& into, Edge&& from) {
+  std::set<std::string> extras = edge_support_extras(into);
+  extras.merge(edge_support_extras(from));
+  if (const auto v = edge_via(into)) extras.insert(*v);
+  if (const auto v = edge_via(from)) extras.insert(*v);
+  merge_common(into, std::move(from));
+  if (const auto primary = edge_via(into)) extras.erase(*primary);
+  if (extras.empty()) {
+    into.attrs.erase("also_via");
+  } else {
+    into.attrs["also_via"] = std::vector<std::string>(extras.begin(), extras.end());
+  }
 }
 
 }  // namespace
@@ -70,7 +105,7 @@ void Graph::add_edge(Edge edge) {
   }
   const EdgeKey key{edge.from, edge.to, edge.kind};
   if (auto it = edge_index_.find(key); it != edge_index_.end()) {
-    merge_common(edges_[it->second], std::move(edge));
+    merge_edge(edges_[it->second], std::move(edge));
     return;
   }
   edge_index_.emplace(key, edges_.size());
