@@ -168,7 +168,17 @@ bool id_like(const std::string& path, const json& value) {
 
 }  // namespace
 
-ojson plan_service(const PlanInputs& in) {
+ojson plan_service_impl(const PlanInputs& in, ojson* cases_out);
+
+ojson plan_service(const PlanInputs& in) { return plan_service_impl(in, nullptr); }
+
+ojson plan_cases(const PlanInputs& in) {
+  ojson out = ojson::object();
+  plan_service_impl(in, &out);
+  return out;
+}
+
+ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   const ojson& m = in.model;
   // The target, its operations, and the case the model found.
   const ojson* comp = nullptr;
@@ -210,7 +220,7 @@ ojson plan_service(const PlanInputs& in) {
   // Case snapshots: every record of the case's kind, assembled from all traffic to its system.
   std::map<std::string, json> snap;  // every case record's final state (which cases exist, unique values)
   std::map<std::string, std::vector<std::pair<double, json>>> updates;  // case -> (time, what was seen)
-  std::vector<Rec> target, inbound;
+  std::vector<Rec> target, inbound, all_reads, typed_events;
   const std::string one = "/" + case_resource + "/{}", many = "/" + case_resource;
   for (const auto& [tool, recs] : by_tool) {
     for (const auto& r : recs) {
@@ -231,6 +241,12 @@ ojson plan_service(const PlanInputs& in) {
         }
       }
       if (clients.count(tool) && e.method == "POST" && e.values.is_object()) inbound.push_back(e);  // events it received
+      if (cases_out) {
+        const bool read = e.rpc ? (e.rmethod.starts_with("search") || e.rmethod == "read" || e.rmethod == "search_count")
+                                : e.method == "GET";
+        if (read) all_reads.push_back(e);
+        if (e.method == "POST" && e.values.is_object() && e.values.contains("type") && e.values["type"].is_string()) typed_events.push_back(e);
+      }
       if (clients.count(e.client) && target_ops.count(tool + "|" + e.op)) target.push_back(std::move(e));
     }
   }
@@ -786,6 +802,53 @@ ojson plan_service(const PlanInputs& in) {
   plan["standards"] = standards;
   plan["questions"] = questions;
   plan["approval"] = "two people approve a plan before code is generated from it (docs/plans/generator.md)";
+  if (cases_out) {
+    auto rec_json = [](const Rec& e) {
+      ojson j = ojson::object();
+      j["t"] = e.t;
+      j["system"] = e.tool;
+      j["op"] = e.op;
+      j["label"] = e.label;
+      j["path"] = e.raw_path;
+      j["rpc"] = e.rpc;
+      j["values"] = ojson::parse(e.values.dump());
+      j["result"] = ojson::parse(e.resp.dump());
+      return j;
+    };
+    ojson cases = ojson::array();
+    for (const auto& c : main_cases) {
+      const double start = per_case[c][0]->t;
+      ojson cj = ojson::object();
+      cj["id"] = c;
+      cj["start"] = start;
+      cj["state"] = ojson::parse(snapshot_at(c, start).dump());  // as known strictly before the old component's first step
+      // The triggering event: the latest typed event recorded for this case before its work started.
+      const Rec* ev = nullptr;
+      for (const auto& e : typed_events) {
+        Flat f;
+        flatten(e.values, "", f);
+        bool mine = false;
+        for (const auto& [p, v] : f) {
+          const std::string last = p.substr(p.find_last_of(".]") == std::string::npos ? 0 : p.find_last_of(".]") + 1);
+          mine = mine || ((last == singular + "_id" || last == singular) && id_text(v) == c);
+        }
+        if (mine && e.t <= start && (!ev || e.t > ev->t)) ev = &e;
+      }
+      cj["event"] = ev ? ojson::parse(ev->values.dump()) : ojson();
+      ojson calls = ojson::array();
+      for (const auto& e : target) {
+        if (e.case_id == c) calls.push_back(rec_json(e));
+      }
+      cj["old_calls"] = calls;
+      cases.push_back(cj);
+    }
+    ojson reads = ojson::array();
+    for (const auto& e : all_reads) reads.push_back(rec_json(e));
+    (*cases_out)["target"] = in.target;
+    (*cases_out)["case"] = case_name;
+    (*cases_out)["cases"] = cases;
+    (*cases_out)["reads"] = reads;
+  }
   return plan;
 }
 

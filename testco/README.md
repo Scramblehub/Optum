@@ -436,3 +436,32 @@ says so in its header. A real company's plans and switches need two people.
 
 The driver delivers payment events like Stripe: an endpoint answering 409 or 5xx gets the event again
 with backoff.
+
+## Replaying recorded days (`optum replay`)
+
+The first slice of the what-if layer: recorded days run again through a candidate, against a mirror
+built from the recordings, and compared order by order with what the old component wrote.
+
+```sh
+optum replay prepare --model model.json --recordings testco/recordings --deployment testco/deployment.json \
+  --target n8n:orders-to-accounting -o mirror.json
+optum replay run --service testco/generated/orders --mirror mirror.json
+```
+
+Each order starts from the state the old component started from (its record as known just before
+the old component's first step) and its recorded payment event. Reads are answered from the
+recordings (the order by id from its snapshot; any other read from a recorded response to the same
+call, by any client); a read they can't answer makes the order **not covered**, never passed. Writes
+are captured, not made, and answer what the old component's matching write got back. Nothing is
+sent to any system.
+
+On the test company's recordings: the generated orders service replays **25 of 25** orders the n8n
+flow handled as equivalent (the same three writes, in order, with the same values), at 100%
+coverage; the generated webhook **33 of 33**. A one-word change to the generated code (`out_invoice`
+to `out_refund`) makes all 25 differ, each naming the field. This closes the gap the live run left:
+the generated orders service couldn't be shadowed beside the owned one, but it can be replayed
+against every recorded order.
+
+Equivalent means the candidate made the old component's writes from the same starting state and
+event; it says nothing about orders not covered, or inputs never recorded (seasonal flows:
+docs/plans/dormant-scope.md).

@@ -7,11 +7,17 @@ set(OPTUM_CONSOLE_TEMPLATE ${CMAKE_CURRENT_SOURCE_DIR}/console/console.html)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OPTUM_CONSOLE_TEMPLATE})
 file(READ ${OPTUM_CONSOLE_TEMPLATE} OPTUM_CONSOLE_HTML)
 configure_file(src/console_html.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/console_html.cpp @ONLY)
+# The replay runner (Core/replay/python/replay_runner.py), compiled into optum the same way.
+set(OPTUM_REPLAY_RUNNER_SRC ${CMAKE_CURRENT_SOURCE_DIR}/replay/python/replay_runner.py)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OPTUM_REPLAY_RUNNER_SRC})
+file(READ ${OPTUM_REPLAY_RUNNER_SRC} OPTUM_REPLAY_RUNNER)
+configure_file(src/replay_runner.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/replay_runner.cpp @ONLY)
 
 # The core library: everything except the command-line front door.
 add_library(optum_core
   ${CMAKE_CURRENT_BINARY_DIR}/version.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/console_html.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/replay_runner.cpp
   src/ir.cpp
   src/ir_json.cpp
   src/score.cpp
@@ -21,6 +27,7 @@ add_library(optum_core
   src/plan.cpp
   src/store.cpp
   src/generate.cpp
+  src/replay.cpp
   src/audit.cpp
   src/retention.cpp
   src/console.cpp
