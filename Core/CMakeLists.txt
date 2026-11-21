@@ -2,9 +2,16 @@ set(OPTUM_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 
 configure_file(src/version.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/version.cpp @ONLY)
 
+# The console page (Core/console/console.html), compiled into optum; re-read when it changes.
+set(OPTUM_CONSOLE_TEMPLATE ${CMAKE_CURRENT_SOURCE_DIR}/console/console.html)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OPTUM_CONSOLE_TEMPLATE})
+file(READ ${OPTUM_CONSOLE_TEMPLATE} OPTUM_CONSOLE_HTML)
+configure_file(src/console_html.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/console_html.cpp @ONLY)
+
 # The core library: everything except the command-line front door.
 add_library(optum_core
   ${CMAKE_CURRENT_BINARY_DIR}/version.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/console_html.cpp
   src/ir.cpp
   src/ir_json.cpp
   src/score.cpp
@@ -13,6 +20,7 @@ add_library(optum_core
   src/model.cpp
   src/audit.cpp
   src/retention.cpp
+  src/console.cpp
   src/diagnose.cpp
   src/clones.cpp
   src/entities.cpp

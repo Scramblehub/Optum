@@ -13,6 +13,7 @@
 #include "optum/frontends/binary.hpp"
 #include "optum/audit.hpp"
 #include "optum/retention.hpp"
+#include "optum/console.hpp"
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
 #include "optum/ir.hpp"
@@ -448,6 +449,17 @@ int main(int argc, char** argv) {
   auto* rec_verify_cmd =
       rec_cmd->add_subcommand("verify-deleted", "Check that no removed line has come back (exit 1 if one has)");
   add_rec_common(rec_verify_cmd);
+  std::string console_model, console_stage, console_audit;
+  auto* console_cmd = app.add_subcommand("console", "One HTML page over a saved model: what could go, capabilities, the workflow, the stage");
+  console_cmd->footer(
+      "Example: optum model testco/company ... -f json -o model.json\n"
+      "         optum console model.json --stage testco/data/stage1/state.json \\\n"
+      "           --audit testco/data/stage1/harness-audit.jsonl -o console.html\n"
+      "Self-contained: the data is in the page; no server, nothing sent anywhere.");
+  console_cmd->add_option("model", console_model, "A model from optum model -f json")->required();
+  console_cmd->add_option("--stage", console_stage, "The stage harness's state.json");
+  console_cmd->add_option("--audit", console_audit, "An optum audit log");
+  console_cmd->add_option("-o,--out", out_path, "Output HTML file (default: stdout)");
 
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
@@ -579,6 +591,21 @@ int main(int argc, char** argv) {
         (r.granted ? std::cout : std::cerr) << (r.granted ? "approved: " : "not approved: ") << r.reason << "\n";
         return r.granted ? 0 : 1;
       }
+    }
+    if (*console_cmd) {
+      std::ifstream in(console_model);
+      if (!in) throw optum::IrError(console_model + ": cannot open");
+      optum::ConsoleInputs ci;
+      try {
+        ci.model = nlohmann::ordered_json::parse(in);
+      } catch (const nlohmann::json::exception& e) {
+        throw optum::IrError(console_model + ": invalid JSON: " + e.what());
+      }
+      if (!console_stage.empty()) require_exists(console_stage, "file");
+      if (!console_audit.empty()) require_exists(console_audit, "file");
+      ci.stage_state = console_stage;
+      ci.audit_log = console_audit;
+      return write_text(optum::console_page(ci), out_path);
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");
