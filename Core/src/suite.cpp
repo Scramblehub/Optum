@@ -4,6 +4,7 @@
 #include <cctype>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include "optum/infer.hpp"
 #include "optum/ir.hpp"
@@ -264,14 +265,33 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
                           {"schema", to_schema(n)}});
       // The mock: the latest pseudonymised version of each record, and the lifecycle.
       ojson lc = spec["status_changes"].contains(res) ? spec["status_changes"][res] : ojson::object();
+      // States in lifecycle order: from where records start (a state nothing leads into), breadth
+      // first, the busiest change first; the first state is where a new record starts.
       std::vector<std::string> states;
+      std::vector<std::tuple<std::string, std::string, long long>> edges;  // most common first (learn_spec's order)
       ojson transitions = ojson::array();
       for (const auto& [t, cnt] : lc.items()) {
-        (void)cnt;
         const std::string a = t.substr(0, t.find(" -> ")), b = t.substr(t.find(" -> ") + 4);
         transitions.push_back({a, b});
-        if (std::find(states.begin(), states.end(), a) == states.end()) states.insert(states.begin(), a);
-        if (std::find(states.begin(), states.end(), b) == states.end()) states.push_back(b);
+        edges.emplace_back(a, b, cnt.get<long long>());
+      }
+      auto seen = [&](const std::string& s) { return std::find(states.begin(), states.end(), s) != states.end(); };
+      for (const auto& [a, b, cnt] : edges) {
+        (void)b, (void)cnt;
+        const bool entered = std::any_of(edges.begin(), edges.end(), [&](const auto& e) { return std::get<1>(e) == a; });
+        if (!entered && !seen(a)) states.push_back(a);
+      }
+      if (states.empty() && !edges.empty()) states.push_back(std::get<0>(edges.front()));  // a pure cycle
+      for (std::size_t i = 0; i < states.size(); ++i) {
+        for (const auto& [a, b, cnt] : edges) {
+          (void)cnt;
+          if (a == states[i] && !seen(b)) states.push_back(b);
+        }
+      }
+      for (const auto& [a, b, cnt] : edges) {  // anything not reachable from a start
+        (void)cnt;
+        if (!seen(a)) states.push_back(a);
+        if (!seen(b)) states.push_back(b);
       }
       if (!lc.empty()) lifecycles.push_back({{"system", tool}, {"entity", res}, {"states", states}, {"transitions", lc}});
       std::string res_base;
@@ -280,12 +300,19 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
         if (p.ends_with("/" + res)) res_base = p;
       }
       if (res_base.empty()) continue;
-      ojson records = ojson::object();
+      // Each record's latest version; the mock serves the 50 touched most recently (what's live now, not
+      // only what settled long ago).
+      std::map<std::string, ojson> latest;
+      std::vector<std::string> touched;
       for (const auto& r : recs) {
         if (!r.value("personal", "").starts_with("pseudonymised")) continue;  // never a real person's data
         const json& body = r["response"]["body"];
         auto take = [&](const json& rec) {
-          if (rec.is_object() && rec.contains("id") && records.size() < 50) records[rec["id"].is_string() ? rec["id"].get<std::string>() : rec["id"].dump()] = ojson::parse(rec.dump());
+          if (!rec.is_object() || !rec.contains("id")) return;
+          const std::string key = rec["id"].is_string() ? rec["id"].get<std::string>() : rec["id"].dump();
+          latest[key] = ojson::parse(rec.dump());
+          touched.erase(std::remove(touched.begin(), touched.end(), key), touched.end());
+          touched.push_back(key);
         };
         if (template_path(r.value("path", "")).starts_with(res_base)) {
           if (body.is_array()) {
@@ -295,6 +322,8 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
           }
         }
       }
+      ojson records = ojson::object();
+      for (std::size_t i = touched.size() > 50 ? touched.size() - 50 : 0; i < touched.size(); ++i) records[touched[i]] = latest[touched[i]];
       resources.push_back({{"name", res}, {"base", res_base}, {"states", states}, {"transitions", transitions}, {"records", records}});
     }
   }
@@ -306,7 +335,7 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
   }
   ojson page = {{"usage", usage}, {"entities", entities}, {"lifecycles", lifecycles}, {"never_used", never},
                 {"capabilities", in.model.value("capabilities", ojson::array())},
-                {"files", {"openapi.json", "types.ts", "mock_server.py", "data.json"}}};
+                {"files", {"openapi.json", "types.ts", "mock_server.py", "data.json", "suite.json"}}};
   std::string data = page.dump(-1, ' ', false, ojson::error_handler_t::replace), safe;
   for (char ch : data) safe += ch == '<' ? std::string("\\u003c") : std::string(1, ch);
   std::string html(kSuiteHtml);
@@ -317,7 +346,9 @@ std::map<std::string, std::string> build_suite(const SuiteInputs& in) {
           {"openapi.json", openapi.dump(1) + "\n"},
           {"types.ts", ts},
           {"mock_server.py", kMockServer},
-          {"data.json", ojson({{"resources", resources}}).dump(1) + "\n"}};
+          {"data.json", ojson({{"resources", resources}}).dump(1) + "\n"},
+          // The page's data on its own: for a front end built on the suite instead of index.html.
+          {"suite.json", page.dump(1, ' ', false, ojson::error_handler_t::replace) + "\n"}};
 }
 
 }  // namespace optum

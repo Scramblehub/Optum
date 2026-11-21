@@ -1,0 +1,44 @@
+{
+ "model_version": "0.1",
+ "source": "demo company (made up: demo/make_demo.py)",
+ "note": "A hand-written stand-in for `optum model -f json` over the demo company (there is no demo code to analyse): only the parts the builder's suite reads.",
+ "window": [
+  "2026-11-02",
+  "2026-11-08"
+ ],
+ "systems": [
+  "shop",
+  "payments",
+  "accounting",
+  "crm",
+  "hooks"
+ ],
+ "capabilities": [],
+ "workflows": {},
+ "components": [
+  {
+   "id": "n8n:abandoned-basket-email",
+   "replaceability": {
+    "class": "unknown",
+    "reason": "never ran in the recorded window, and nothing in the code depends on it",
+    "confidence": "low"
+   }
+  },
+  {
+   "id": "cron:christmas-gift-cards",
+   "replaceability": {
+    "class": "unknown",
+    "confidence": "low",
+    "reason": "never ran in the recorded window: scheduled for December only (seasonal), so a week in November can't show it"
+   }
+  },
+  {
+   "id": "py:nightly_sync.invoice_completed",
+   "replaceability": {
+    "class": "essential",
+    "confidence": "high",
+    "reason": "invoices every completed order: accounting depends on it"
+   }
+  }
+ ]
+}

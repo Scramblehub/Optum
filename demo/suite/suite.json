@@ -1,0 +1,627 @@
+{
+ "usage": [
+  {
+   "system": "accounting",
+   "operation": "rpc res.partner.search",
+   "calls": 55,
+   "by": [
+    "nightly-sync (55)"
+   ],
+   "statuses": {
+    "200": 55
+   }
+  },
+  {
+   "system": "accounting",
+   "operation": "rpc account.move.create",
+   "calls": 55,
+   "by": [
+    "nightly-sync (55)"
+   ],
+   "statuses": {
+    "200": 55
+   }
+  },
+  {
+   "system": "accounting",
+   "operation": "rpc account.move.action_post",
+   "calls": 55,
+   "by": [
+    "nightly-sync (55)"
+   ],
+   "statuses": {
+    "200": 55
+   }
+  },
+  {
+   "system": "crm",
+   "operation": "POST /api/v1/Contact",
+   "calls": 38,
+   "by": [
+    "nightly-sync (38)"
+   ],
+   "statuses": {
+    "200": 27,
+    "409": 11
+   }
+  },
+  {
+   "system": "crm",
+   "operation": "GET /api/v1/Contact",
+   "calls": 7,
+   "by": [
+    "staff-portal (7)"
+   ],
+   "statuses": {
+    "200": 7
+   }
+  },
+  {
+   "system": "hooks",
+   "operation": "POST /stripe-events",
+   "calls": 71,
+   "by": [
+    "stripe (71)"
+   ],
+   "statuses": {
+    "200": 71
+   }
+  },
+  {
+   "system": "payments",
+   "operation": "POST /v1/charges",
+   "calls": 71,
+   "by": [
+    "storefront (71)"
+   ],
+   "statuses": {
+    "200": 67,
+    "402": 4
+   }
+  },
+  {
+   "system": "shop",
+   "operation": "PUT /wp-json/wc/v3/orders/{}",
+   "calls": 160,
+   "by": [
+    "payments-webhook (71)",
+    "warehouse-app (61)",
+    "staff-portal (28)"
+   ],
+   "statuses": {
+    "200": 160
+   }
+  },
+  {
+   "system": "shop",
+   "operation": "GET /wp-json/wc/v3/orders/{}",
+   "calls": 115,
+   "by": [
+    "warehouse-app (61)",
+    "staff-portal (30)",
+    "machine-ae6485a8 (24)"
+   ],
+   "statuses": {
+    "200": 108,
+    "404": 7
+   }
+  },
+  {
+   "system": "shop",
+   "operation": "POST /wp-json/wc/v3/orders",
+   "calls": 87,
+   "by": [
+    "storefront (87)"
+   ],
+   "statuses": {
+    "201": 81,
+    "400": 6
+   }
+  },
+  {
+   "system": "shop",
+   "operation": "GET /wp-json/wc/v3/products",
+   "calls": 7,
+   "by": [
+    "storefront (7)"
+   ],
+   "statuses": {
+    "200": 7
+   }
+  },
+  {
+   "system": "shop",
+   "operation": "GET /wp-json/wc/v3/orders",
+   "calls": 7,
+   "by": [
+    "staff-portal (7)"
+   ],
+   "statuses": {
+    "200": 7
+   }
+  },
+  {
+   "system": "shop",
+   "operation": "GET /wp-json/wc/v3/customers",
+   "calls": 7,
+   "by": [
+    "staff-portal (7)"
+   ],
+   "statuses": {
+    "200": 7
+   }
+  }
+ ],
+ "entities": [
+  {
+   "system": "crm",
+   "name": "Contact",
+   "type": "Contact",
+   "fields": 23,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "accountName": {
+      "type": "null"
+     },
+     "addressCity": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "string"
+     },
+     "data": {
+      "type": "object",
+      "properties": {
+       "emailAddress": {
+        "type": "string"
+       }
+      }
+     },
+     "description": {
+      "type": "string"
+     },
+     "emailAddress": {
+      "type": "string"
+     },
+     "firstName": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "lastName": {
+      "type": "string"
+     },
+     "list": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "accountName": {
+         "type": "null"
+        },
+        "addressCity": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "emailAddress": {
+         "type": "string"
+        },
+        "firstName": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        },
+        "lastName": {
+         "type": "string"
+        },
+        "phoneNumber": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "phoneNumber": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "total": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "system": "hooks",
+   "name": "stripe-events",
+   "type": "StripeEvent",
+   "fields": 9,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "data": {
+      "type": "object",
+      "properties": {
+       "object": {
+        "type": "object",
+        "properties": {
+         "amount": {
+          "type": "number"
+         },
+         "failure_code": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object",
+          "properties": {
+           "order_id": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "received": {
+      "type": "boolean"
+     },
+     "type": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "system": "payments",
+   "name": "charges",
+   "type": "Charge",
+   "fields": 20,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "amount": {
+      "type": "number"
+     },
+     "captured": {
+      "type": "boolean"
+     },
+     "currency": {
+      "type": "string"
+     },
+     "error": {
+      "type": "object",
+      "properties": {
+       "charge": {
+        "type": "string"
+       },
+       "code": {
+        "type": "string"
+       },
+       "decline_code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string"
+       }
+      }
+     },
+     "id": {
+      "type": "string"
+     },
+     "metadata": {
+      "type": "object",
+      "properties": {
+       "order_id": {
+        "type": "string"
+       }
+      }
+     },
+     "object": {
+      "type": "string"
+     },
+     "outcome": {
+      "type": "object",
+      "properties": {
+       "risk_level": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string"
+       }
+      }
+     },
+     "paid": {
+      "type": "boolean"
+     },
+     "receipt_email": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "system": "shop",
+   "name": "customers",
+   "type": "Customer",
+   "fields": 16,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "billing": {
+      "type": "object",
+      "properties": {
+       "address_1": {
+        "type": "string"
+       },
+       "city": {
+        "type": "string"
+       },
+       "country": {
+        "type": "string"
+       },
+       "email": {
+        "type": "string"
+       },
+       "first_name": {
+        "type": "string"
+       },
+       "last_name": {
+        "type": "string"
+       },
+       "phone": {
+        "type": "string"
+       },
+       "postcode": {
+        "type": "string"
+       }
+      }
+     },
+     "date_created": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "first_name": {
+      "type": "string"
+     },
+     "id": {
+      "type": "number"
+     },
+     "is_paying_customer": {
+      "type": "boolean"
+     },
+     "last_name": {
+      "type": "string"
+     },
+     "orders_count": {
+      "type": "number"
+     }
+    }
+   }
+  },
+  {
+   "system": "shop",
+   "name": "orders",
+   "type": "Order",
+   "fields": 30,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "billing": {
+      "type": "object",
+      "properties": {
+       "address_1": {
+        "type": "string"
+       },
+       "city": {
+        "type": "string"
+       },
+       "country": {
+        "type": "string"
+       },
+       "email": {
+        "type": "string"
+       },
+       "first_name": {
+        "type": "string"
+       },
+       "last_name": {
+        "type": "string"
+       },
+       "phone": {
+        "type": "string"
+       },
+       "postcode": {
+        "type": "string"
+       }
+      }
+     },
+     "code": {
+      "type": "string"
+     },
+     "currency": {
+      "type": "string"
+     },
+     "customer_id": {
+      "type": "number"
+     },
+     "customer_note": {
+      "type": "string"
+     },
+     "data": {
+      "type": "object",
+      "properties": {
+       "status": {
+        "type": "number"
+       }
+      }
+     },
+     "date_created": {
+      "type": "string"
+     },
+     "date_modified": {
+      "type": "string"
+     },
+     "id": {
+      "type": "number"
+     },
+     "line_items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "price": {
+         "type": "number"
+        },
+        "product_id": {
+         "type": "number"
+        },
+        "quantity": {
+         "type": "number"
+        },
+        "sku": {
+         "type": "string"
+        },
+        "total": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "message": {
+      "type": "string"
+     },
+     "payment_method": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "total": {
+      "type": "string"
+     },
+     "transaction_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "system": "shop",
+   "name": "products",
+   "type": "Product",
+   "fields": 11,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "categories": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "number"
+        },
+        "name": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "id": {
+      "type": "number"
+     },
+     "name": {
+      "type": "string"
+     },
+     "price": {
+      "type": "string"
+     },
+     "regular_price": {
+      "type": "string"
+     },
+     "sku": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "stock_quantity": {
+      "type": "number"
+     },
+     "stock_status": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ ],
+ "lifecycles": [
+  {
+   "system": "shop",
+   "entity": "orders",
+   "states": [
+    "pending",
+    "processing",
+    "cancelled",
+    "failed",
+    "completed",
+    "on-hold",
+    "refunded"
+   ],
+   "transitions": {
+    "pending -> processing": 67,
+    "processing -> completed": 61,
+    "processing -> on-hold": 8,
+    "on-hold -> processing": 8,
+    "pending -> cancelled": 6,
+    "completed -> refunded": 6,
+    "pending -> failed": 4
+   }
+  }
+ ],
+ "never_used": [
+  {
+   "component": "n8n:abandoned-basket-email",
+   "why": "never ran in the recorded window, and nothing in the code depends on it"
+  },
+  {
+   "component": "cron:christmas-gift-cards",
+   "why": "never ran in the recorded window: scheduled for December only (seasonal), so a week in November can't show it"
+  }
+ ],
+ "capabilities": [],
+ "files": [
+  "openapi.json",
+  "types.ts",
+  "mock_server.py",
+  "data.json",
+  "suite.json"
+ ]
+}

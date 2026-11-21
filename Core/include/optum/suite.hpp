@@ -9,6 +9,7 @@
 //   types.ts         a TypeScript interface per entity
 //   mock_server.py   a local mock back end over data.json (pseudonymised records only), refusing any
 //   data.json        status change never seen (the learned lifecycle)
+//   suite.json       index.html's data on its own, for a front end built on the suite
 
 #include <filesystem>
 #include <map>
