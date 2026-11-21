@@ -1,0 +1,16 @@
+{
+ "about": "A person's answers to the service plan for js:payments_webhook.js (optum plan-service), and how to reach the shop and read one order.",
+ "target": "js:payments_webhook.js",
+ "service": "payments-webhook-generated",
+ "systems": {
+  "shop": {"kind": "rest", "url_env": "SHOP_URL", "url_default": "http://shop.testco.internal:8080",
+           "auth_env": ["SHOP_USER", "SHOP_PASSWORD"]}
+ },
+ "case_read": {"system": "shop", "path": "/wp-json/wc/v3/orders/{}",
+               "why": "to check the order is still pending before marking it paid (the plan's precondition)"},
+ "answers": {
+  "trigger": {"event": {"path": "/stripe-events", "type": "charge.succeeded", "case_id": "data.object.metadata.order_id",
+                        "key": "data.object.id"},
+              "why": "the webhook was always the payment event's endpoint; the plan's observed event, kept as it was"}
+ }
+}

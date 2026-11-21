@@ -81,3 +81,26 @@ TEST_CASE("audit: approvals are per step, by distinct people, unexpired, and use
   CHECK(r.reason.find("already been used") != std::string::npos);
   CHECK(audit_verify(log).ok);
 }
+
+TEST_CASE("audit: the test bench's approver works only on a declared test-bench log, and only when asked for", "[audit]") {
+  const auto real = fresh("real");
+  audit_append(real, "harness", "shadow", "stage1", nlohmann::json::object(), "2026-11-21T10:00:00Z");
+  CHECK_THROWS(audit_init_test_bench(real));                       // an existing log is never turned into one
+  CHECK_THROWS(audit_approve_test(real, "stage1", "switch", "x"));  // nor can the test approver write to it
+  CHECK_FALSE(audit_is_test_bench(real));
+  // A forged test approval appended to a real log counts for nothing, even when the test bench is asked for.
+  audit_append(real, "someone", "approve", "stage1/switch",
+               {{"stage", "stage1"}, {"step", "switch"}, {"approvers", {"a", "b"}}, {"test_bench", true},
+                {"expires_at", "2099-01-01T00:00:00Z"}});
+  CHECK_FALSE(audit_use_approval(real, "stage1", "switch", 2, "h", "", true).granted);
+
+  const auto bench = fresh("bench");
+  audit_init_test_bench(bench);
+  CHECK(audit_is_test_bench(bench));
+  audit_approve_test(bench, "stage1", "switch", "rehearsing a switch on the test company");
+  auto r = audit_use_approval(bench, "stage1", "switch", 2, "h");
+  CHECK_FALSE(r.granted);  // not asked for: people's approvals only
+  CHECK(r.reason.find("test bench's, not people's") != std::string::npos);
+  CHECK(audit_use_approval(bench, "stage1", "switch", 2, "h", "", true).granted);
+  CHECK(audit_verify(bench).ok);
+}

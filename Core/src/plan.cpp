@@ -210,7 +210,7 @@ ojson plan_service(const PlanInputs& in) {
   // Case snapshots: every record of the case's kind, assembled from all traffic to its system.
   std::map<std::string, json> snap;  // every case record's final state (which cases exist, unique values)
   std::map<std::string, std::vector<std::pair<double, json>>> updates;  // case -> (time, what was seen)
-  std::vector<Rec> target;
+  std::vector<Rec> target, inbound;
   const std::string one = "/" + case_resource + "/{}", many = "/" + case_resource;
   for (const auto& [tool, recs] : by_tool) {
     for (const auto& r : recs) {
@@ -230,6 +230,7 @@ ojson plan_service(const PlanInputs& in) {
           }
         }
       }
+      if (clients.count(tool) && e.method == "POST" && e.values.is_object()) inbound.push_back(e);  // events it received
       if (clients.count(e.client) && target_ops.count(tool + "|" + e.op)) target.push_back(std::move(e));
     }
   }
@@ -354,6 +355,23 @@ ojson plan_service(const PlanInputs& in) {
   target.insert(target.end(), shared.begin(), shared.end());
   std::stable_sort(target.begin(), target.end(), [](const Rec& a, const Rec& b) { return a.t < b.t; });
 
+  // Events the target received, tied to their case by a field named after it: the latest one before
+  // a case's first step is that case's event (a source like any other: "event.data.object.id").
+  std::map<std::string, long long> event_case_field;  // the path in the event that held the case id -> how often
+  std::vector<std::pair<std::string, const Rec*>> events;  // case, event
+  for (const auto& e : inbound) {
+    Flat f;
+    flatten(e.values, "", f);
+    for (const auto& [p, v] : f) {
+      const std::string last = p.substr(p.find_last_of(".]") == std::string::npos ? 0 : p.find_last_of(".]") + 1);
+      if ((last == singular + "_id" || last == singular) && snap.count(id_text(v))) {
+        events.emplace_back(id_text(v), &e);
+        event_case_field[p]++;
+        break;
+      }
+    }
+  }
+
   // Each case's steps (repeats collapsed); the path most cases follow is the plan's.
   std::map<std::string, std::vector<const Rec*>> per_case;
   for (const auto& e : target) {
@@ -406,6 +424,11 @@ ojson plan_service(const PlanInputs& in) {
       if (!e->rpc && e->path_t.ends_with("{}")) tf.emplace_back("path.id", json(e->raw_path.substr(e->raw_path.rfind('/') + 1)));
       Flat sf;
       flatten(snapshot_at(c, e->t), singular, sf);
+      const Rec* ev = nullptr;
+      for (const auto& [ec, er] : events) {
+        if (ec == c && er->t <= per_case[c][0]->t && er->t > per_case[c][0]->t - 3600 && (!ev || er->t > ev->t)) ev = er;
+      }
+      if (ev) flatten(ev->values, "event", sf);
       for (std::size_t j = 0; j < k; ++j) {
         const Rec* prev = per_case[c][j];
         if (prev->resp.is_object() || prev->resp.is_array()) flatten(prev->resp, "step" + std::to_string(j + 1) + ".result", sf);
@@ -533,7 +556,12 @@ ojson plan_service(const PlanInputs& in) {
           if (pre == s.prefix && suf == s.suffix) ++s.support;
           else if (s.contradicted.size() < 5) s.contradicted.push_back(c);
         }
-        if (shape && s.support > 0) consider(s);
+        // As for copies: a pattern around a source that never varies is a coincidence, not evidence.
+        std::set<std::string> distinct;
+        for (const auto& [c, el] : sper) {
+          for (const auto& [i, v] : el) distinct.insert(v.dump());
+        }
+        if (shape && s.support > 0 && distinct.size() >= 2) consider(s);
       }
       // A constant: the same value everywhere, in at least three cases.
       {
@@ -634,6 +662,15 @@ ojson plan_service(const PlanInputs& in) {
   }
   ojson trigger = ojson::object();
   trigger["old"] = (*comp)["trigger"];
+  if (!events.empty()) {
+    std::string field;
+    long long n = 0;
+    for (const auto& [p, k] : event_case_field) {
+      if (k > n) field = p, n = k;
+    }
+    trigger["observed_event"] = {{"method", "POST"}, {"path", inbound.front().raw_path}, {"case_id_at", field},
+                                 {"events", static_cast<long long>(events.size())}};
+  }
   if (!unlinked.empty()) {
     ojson polls = ojson::object();
     for (const auto& [l, n] : unlinked) polls[l] = n;
@@ -694,6 +731,45 @@ ojson plan_service(const PlanInputs& in) {
     }
   }
 
+  // The case's lifecycle: its statuses in the order they were seen to follow each other.
+  ojson lifecycle = ojson::array();
+  {
+    std::map<std::string, std::map<std::string, long long>> next;  // status -> following status -> cases
+    std::set<std::string> all;
+    for (auto& [id, ups] : updates) {
+      std::string prev;
+      for (const auto& [t, v] : ups) {
+        if (!v.is_object() || !v.contains("status") || !v["status"].is_string()) continue;
+        const std::string st = v["status"].get<std::string>();
+        all.insert(st);
+        if (!prev.empty() && st != prev) next[prev][st]++;
+        prev = st;
+      }
+    }
+    std::map<std::string, long long> indeg;
+    for (const auto& st : all) indeg[st] = 0;
+    for (const auto& [a, bs] : next) {
+      for (const auto& [b, n] : bs) {
+        if (!next.count(b) || !next.at(b).count(a) || next.at(b).at(a) < n) indeg[b]++;  // a back-and-forth counts its main way
+      }
+    }
+    std::set<std::string> done;
+    while (done.size() < all.size()) {
+      std::string pick;
+      for (const auto& [st, d] : indeg) {
+        if (!done.count(st) && d == 0) { pick = st; break; }
+      }
+      if (pick.empty()) break;  // a cycle: stop with what's ordered
+      done.insert(pick);
+      lifecycle.push_back(pick);
+      if (next.count(pick)) {
+        for (const auto& [b, n] : next[pick]) {
+          if (!next.count(b) || !next.at(b).count(pick) || next.at(b).at(pick) < n) indeg[b]--;
+        }
+      }
+    }
+  }
+
   ojson basis = ojson::object();
   for (const auto& [b, n] : link_basis) basis[b] = n;
   ojson plan = ojson::object();
@@ -705,6 +781,7 @@ ojson plan_service(const PlanInputs& in) {
   plan["calls_tied_to_cases_by"] = basis;
   plan["trigger"] = trigger;
   plan["preconditions"] = preconditions;
+  plan["lifecycle"] = lifecycle;
   plan["steps"] = steps;
   plan["standards"] = standards;
   plan["questions"] = questions;

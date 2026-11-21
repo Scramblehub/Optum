@@ -412,7 +412,18 @@ int main(int argc, char** argv) {
   audit_approve_cmd->add_option("--by", audit_by, "An approver's name (repeatable; two for regulated systems)")->required();
   audit_approve_cmd->add_option("--checks", audit_checks, "The checks as the approvers saw them (JSON)");
   audit_approve_cmd->add_option("--valid-hours", audit_hours, "How long the approval stands")->capture_default_str();
+  std::string audit_reason;
+  auto* audit_init_tb_cmd = audit_cmd->add_subcommand("init-test-bench", "Start a new, empty test-bench log (the test company only)");
+  audit_init_tb_cmd->add_option("log", audit_log, "A new audit log")->required();
+  auto* audit_approve_test_cmd = audit_cmd->add_subcommand(
+      "approve-test", "The test bench's automated approval of a step: only in a test-bench log; never people's");
+  audit_approve_test_cmd->add_option("log", audit_log, "A test-bench audit log")->required();
+  audit_approve_test_cmd->add_option("--stage", audit_stage, "Stage")->required();
+  audit_approve_test_cmd->add_option("--step", audit_step, "Step")->required();
+  audit_approve_test_cmd->add_option("--reason", audit_reason, "Why the test bench approves it")->required();
+  bool audit_accept_tb = false;
   auto* audit_use_cmd = audit_cmd->add_subcommand("use-approval", "Use an approval for a step (exit 1 if there's none)");
+  audit_use_cmd->add_flag("--test-bench", audit_accept_tb, "Accept the test bench's approvals (only on a test-bench log)");
   audit_use_cmd->add_option("log", audit_log, "Audit log")->required();
   audit_use_cmd->add_option("--stage", audit_stage, "Stage")->required();
   audit_use_cmd->add_option("--step", audit_step, "Step")->required();
@@ -514,6 +525,8 @@ int main(int argc, char** argv) {
   gen_cmd->add_option("--audit", gen_audit, "The audit log holding the plan's approval");
   gen_cmd->add_option("--store", gen_stores, "A function store (repeatable; in-house entries win)");
   gen_cmd->add_option("-o,--out", gen_out, "Where the service goes");
+  bool gen_test_bench = false;
+  gen_cmd->add_flag("--test-bench", gen_test_bench, "Accept the test bench's approval (the test company only; a test-bench log only)");
 
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
@@ -640,8 +653,17 @@ int main(int argc, char** argv) {
                                           audit_hours).dump() << "\n";
         return 0;
       }
+      if (*audit_init_tb_cmd) {
+        optum::audit_init_test_bench(audit_log);
+        std::cout << audit_log << ": a test-bench log (approvals in it may be the test bench's, not people's)\n";
+        return 0;
+      }
+      if (*audit_approve_test_cmd) {
+        std::cout << optum::audit_approve_test(audit_log, audit_stage, audit_step, audit_reason).dump() << "\n";
+        return 0;
+      }
       if (*audit_use_cmd) {
-        const auto r = optum::audit_use_approval(audit_log, audit_stage, audit_step, audit_min, audit_actor);
+        const auto r = optum::audit_use_approval(audit_log, audit_stage, audit_step, audit_min, audit_actor, "", audit_accept_tb);
         (r.granted ? std::cout : std::cerr) << (r.granted ? "approved: " : "not approved: ") << r.reason << "\n";
         return r.granted ? 0 : 1;
       }
@@ -725,6 +747,7 @@ int main(int argc, char** argv) {
       gi.audit_log = gen_audit;
       for (const auto& s : gen_stores) gi.stores.emplace_back(s);
       gi.out = gen_out;
+      gi.test_bench = gen_test_bench;
       std::cout << optum::generate_service(gi).dump(indent) << "\n";
       return 0;
     }

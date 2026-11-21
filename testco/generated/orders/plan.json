@@ -1,0 +1,274 @@
+{
+ "plan_version": "0.1",
+ "target": "n8n:orders-to-accounting",
+ "case": "shop orders",
+ "cases": 25,
+ "cases_on_main_path": 25,
+ "calls_tied_to_cases_by": {
+  "a record an earlier call created for it": 25,
+  "a value only that order has": 15,
+  "its own id": 25,
+  "its result is used by a later call for that order": 10,
+  "text mentioning the order (weaker)": 50
+ },
+ "trigger": {
+  "old": "schedule",
+  "old_found_work_by": {
+   "GET /wp-json/wc/v3/orders": 4
+  },
+  "work_follows": "js:payments_webhook.js: set status processing",
+  "follows_in": 14,
+  "suggestion": "run on the event behind \"js:payments_webhook.js: set status processing\" instead of schedule: the work can start as soon as it happens"
+ },
+ "preconditions": [
+  {
+   "field": "order.status",
+   "value": "processing",
+   "support": "25 of 25 orders",
+   "meaning": "the work only ever started on a order in this state"
+  }
+ ],
+ "lifecycle": [
+  "pending",
+  "processing",
+  "completed"
+ ],
+ "steps": [
+  {
+   "n": 1,
+   "system": "accounting",
+   "operation": "rpc account.move.search_count",
+   "label": "rpc account.move.search_count",
+   "access": "read",
+   "fields": [
+    {
+     "path": "args[0][0][0][0]",
+     "source": {
+      "kind": "constant",
+      "value": "ref"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0][0][1]",
+     "source": {
+      "kind": "constant",
+      "value": "="
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0][0][2]",
+     "source": {
+      "kind": "template",
+      "from": "order.id",
+      "text": "order {order.id}"
+     },
+     "support": "25 of 25 orders"
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "system": "accounting",
+   "operation": "rpc res.partner.search",
+   "label": "rpc res.partner.search",
+   "access": "read",
+   "fields": [
+    {
+     "path": "args[0][0][0][0]",
+     "source": {
+      "kind": "constant",
+      "value": "email"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0][0][1]",
+     "source": {
+      "kind": "constant",
+      "value": "="
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0][0][2]",
+     "source": {
+      "kind": "copy",
+      "from": "order.billing.email"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[1].limit",
+     "source": {
+      "kind": "constant",
+      "value": 1
+     },
+     "support": "25 of 25 orders"
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "system": "accounting",
+   "operation": "rpc account.move.create",
+   "label": "rpc account.move.create",
+   "access": "write",
+   "fields": [
+    {
+     "path": "args[0][0].invoice_line_ids[*][0]",
+     "source": {
+      "kind": "constant",
+      "value": 0
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][1]",
+     "source": {
+      "kind": "constant",
+      "value": 0
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][2].name",
+     "source": {
+      "kind": "copy",
+      "from": "order.line_items[*].name"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][2].price_unit",
+     "source": {
+      "kind": "copy",
+      "from": "order.line_items[*].price"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][2].quantity",
+     "source": {
+      "kind": "copy",
+      "from": "order.line_items[*].quantity"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][2].tax_ids[0][0]",
+     "source": {
+      "kind": "constant",
+      "value": 6
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][2].tax_ids[0][1]",
+     "source": {
+      "kind": "constant",
+      "value": 0
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].invoice_line_ids[*][2].tax_ids[0][2][0]",
+     "source": {
+      "kind": "constant",
+      "value": 3
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].move_type",
+     "source": {
+      "kind": "constant",
+      "value": "out_invoice"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].partner_id",
+     "source": {
+      "kind": "lookup",
+      "from": "step2.result[0]"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "args[0][0].ref",
+     "source": {
+      "kind": "template",
+      "from": "order.id",
+      "text": "order {order.id}"
+     },
+     "support": "25 of 25 orders"
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "system": "accounting",
+   "operation": "rpc account.move.action_post",
+   "label": "rpc account.move.action_post",
+   "access": "write",
+   "fields": [
+    {
+     "path": "args[0][0][0]",
+     "source": {
+      "kind": "lookup",
+      "from": "step3.result"
+     },
+     "support": "25 of 25 orders"
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "system": "shop",
+   "operation": "PUT /wp-json/wc/v3/orders/{}",
+   "label": "PUT /wp-json/wc/v3/orders/{} (status completed)",
+   "access": "write",
+   "fields": [
+    {
+     "path": "body.status",
+     "source": {
+      "kind": "constant",
+      "value": "completed"
+     },
+     "support": "25 of 25 orders"
+    },
+    {
+     "path": "path.id",
+     "source": {
+      "kind": "copy",
+      "from": "order.id",
+      "conversion": "number read from text (or the other way)"
+     },
+     "support": "25 of 25 orders"
+    }
+   ]
+  }
+ ],
+ "standards": [
+  "step 3 (rpc account.move.create): a transaction and an audit entry; idempotent under the trigger's key; one per order by args[0][0].ref (the old component checks first with step 1)",
+  "step 4 (rpc account.move.action_post): a transaction and an audit entry; idempotent under the trigger's key; check first before writing (the recordings show no natural key: confirm one)",
+  "step 5 (PUT /wp-json/wc/v3/orders/{} (status completed)): a transaction and an audit entry; idempotent under the trigger's key; check first before writing (the recordings show no natural key: confirm one)"
+ ],
+ "questions": [
+  {
+   "about": "rpc account.move.create → args[0][0].invoice_line_ids[*][2].tax_ids[0][2][0]",
+   "question": "always the record id 3 in accounting: a setting? A replacement should find it by a stable key (its name or code) rather than copy an id that differs between installations"
+  },
+  {
+   "about": "rpc account.move.create → args[0][0].partner_id",
+   "question": "it uses step2.result[0]; that lookup always found something in the recordings. When it finds nothing: create one, skip, or stop and alert?"
+  },
+  {
+   "about": "trigger",
+   "question": "start the replacement on the event behind \"js:payments_webhook.js: set status processing\" (seen before this component's work in 14 orders) instead of schedule?"
+  }
+ ],
+ "approval": "two people approve a plan before code is generated from it (docs/plans/generator.md)"
+}

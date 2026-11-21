@@ -92,6 +92,9 @@ std::string py_access(const std::string& path, const std::string& singular, cons
     if (toks[0].kind == Tok::Key && toks[0].key == singular) {
       var = singular;
       i = 1;
+    } else if (toks[0].kind == Tok::Key && toks[0].key == "event") {
+      var = "event";  // the event that triggered the work
+      i = 1;
     } else if (toks[0].kind == Tok::Key && toks[0].key.starts_with("step") && toks.size() >= 2 && toks[1].key == "result") {
       var = "r" + toks[0].key.substr(4);
       i = 2;
@@ -195,7 +198,10 @@ double secs(const std::string& t) {
 
 // Two people approved this plan (by hash), unexpired, in an intact audit log. Not used up: the same
 // approved plan may be generated again (it gives the same files).
-std::vector<std::string> approved_by(const fs::path& log, const std::string& subject) {
+std::vector<std::string> approved_by(const fs::path& log, const std::string& subject, bool accept_test_bench,
+                                     bool& by_test_bench) {
+  by_test_bench = false;
+  const bool test_log = audit_is_test_bench(log);
   const AuditCheck c = audit_verify(log);
   if (!c.ok) throw IrError("generate: the audit log is broken (" + c.problem + ")");
   const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -209,8 +215,10 @@ std::vector<std::string> approved_by(const fs::path& log, const std::string& sub
     const json e = json::parse(line);
     if (e.value("action", "") != "approve" || e.value("subject", "") != subject) continue;
     if (secs(e["detail"].value("expires_at", "")) < secs(now)) continue;
+    const bool test = e["detail"].value("test_bench", false);
+    if (test && !(accept_test_bench && test_log)) continue;  // the test bench's approver counts only on the test bench
     std::vector<std::string> who = e["detail"]["approvers"].get<std::vector<std::string>>();
-    if (who.size() > best.size()) best = who;
+    if (who.size() > best.size()) best = who, by_test_bench = test;
   }
   return best;
 }
@@ -227,7 +235,8 @@ ojson generate_service(const GenerateInputs& in) {
   const std::string subject = "plan:" + target + "/" + hash;
 
   // 1. Two people approved this exact plan.
-  const auto who = approved_by(in.audit_log, subject);
+  bool by_test_bench = false;
+  const auto who = approved_by(in.audit_log, subject, in.test_bench, by_test_bench);
   if (who.size() < 2) {
     throw IrError("generate: plan " + hash + " for " + target + " needs two people's approval (has " +
                   std::to_string(who.size()) + "):\n  optum audit approve " + in.audit_log.string() + " --stage plan:" + target +
@@ -277,6 +286,8 @@ ojson generate_service(const GenerateInputs& in) {
      << "# Replaces: " << target << "\n"
      << "# Plan: " << hash << " (" << plan["cases"].dump() << " " << case_resource << " of evidence), approved by " << who[0] << " and "
      << who[1] << " (audit: " << subject << ")\n"
+     << (by_test_bench ? "# !! TEST BENCH: approved by the test bench's automated approver, not by people. For the test company\n"
+                         "# !! only: never run this for a real company; a real plan needs two people's approval.\n" : "")
      << "# Answers: " << sha16(ans.dump()) << "\n"
      << "# Every step below names its plan step and where each value comes from, with its support.\n"
      << "import http.server\nimport json\nimport os\nimport sys\n\n"
@@ -329,15 +340,23 @@ ojson generate_service(const GenerateInputs& in) {
 
   // The work for one case.
   const json& case_read = ans["case_read"];
-  py << "def run(case_id):\n"
+  py << "def run(case_id, event):\n"
      << "    # The " << singular << ", read by id (answers: case_read: " << case_read.value("why", "") << ")\n"
      << "    " << singular << " = call_" << case_read["system"].get<std::string>() << "(\"GET\", "
      << json(case_read["path"].get<std::string>().substr(0, case_read["path"].get<std::string>().find("{}"))).dump()
      << " + str(case_id))\n";
   for (const auto& pc : plan["preconditions"]) {
     const std::string field = pc["field"].get<std::string>();
-    py << "    # Precondition (plan): " << field << " is " << json(pc["value"]).dump() << " when the work starts (" << pc["support"].get<std::string>() << ")\n"
-       << "    if " << py_access(field, singular, "") << " != " << py_literal(pc["value"]) << ":\n"
+    // Past the starting state, the work was done (by this service or another): nothing to do. Before
+    // it, the work can't start yet: the sender retries.
+    const std::string now = py_access(field, singular, "");
+    py << "    # Precondition (plan): " << field << " is " << json(pc["value"]).dump() << " when the work starts (" << pc["support"].get<std::string>() << ");\n"
+       << "    # the lifecycle (plan, from the order of statuses seen): " << plan.value("lifecycle", ojson::array()).dump() << "\n"
+       << "    lifecycle = " << py_literal(json::parse(plan.value("lifecycle", ojson::array()).dump())) << "\n"
+       << "    if " << now << " != " << py_literal(pc["value"]) << ":\n"
+       << "        if " << now << " in lifecycle and " << py_literal(pc["value"]) << " in lifecycle and lifecycle.index(" << now
+       << ") > lifecycle.index(" << py_literal(pc["value"]) << "):\n"
+       << "            return {\"case\": str(case_id), \"skipped\": " << json("already past " + pc["value"].get<std::string>()).dump() << " + \": \" + str(" << now << ")}\n"
        << "        raise NotReady(" << json(field + " is not " + pc["value"].get<std::string>() + " yet").dump() << ")\n";
   }
 
@@ -526,7 +545,7 @@ ojson generate_service(const GenerateInputs& in) {
      << "        claim = PLATFORM.claim(\"event \" + str(" << event_access(ev["key"].get<std::string>()) << "), ACTOR)\n"
      << "        if claim.done:\n            return self.answer(200)\n"
      << "        if claim.busy:\n            return self.answer(409)\n"
-     << "        try:\n            result = run(case_id)\n"
+     << "        try:\n            result = run(case_id, event)\n"
      << "        except NotReady as e:\n            claim.release(f\"not ready: {e}\")\n            return self.answer(409)\n"
      << "        except Exception as e:  # noqa: BLE001 (released, so the sender's retry can do it; the audit keeps why)\n"
      << "            claim.release(f\"{type(e).__name__}: {e}\")\n            return self.answer(500)\n"
@@ -554,6 +573,7 @@ ojson generate_service(const GenerateInputs& in) {
   report["target"] = target;
   report["plan"] = hash;
   report["approved_by"] = who;
+  report["approved_on_test_bench"] = by_test_bench;
   report["answers"] = sha16(ans.dump());
   report["store_entries"] = std::vector<std::string>(used_entries.begin(), used_entries.end());
   report["steps"] = plan["steps"].size();

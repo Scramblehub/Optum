@@ -46,6 +46,20 @@ with tempfile.TemporaryDirectory() as d:
     r = gen(os.path.join(d, "a"), pa)
     check(r.returncode != 0 and "trigger" in r.stderr, "refused with an unanswered question")
     check(gen(os.path.join(d, "a")).returncode == 0 and gen(os.path.join(d, "b")).returncode == 0, "generates once approved and answered")
+    # The test bench: its automated approval works only on a test-bench log, only with --test-bench,
+    # and says so in the generated code.
+    bench = os.path.join(d, "bench.jsonl")
+    run("audit", "init-test-bench", bench)
+    check(run("audit", "approve-test", audit, "--stage", "plan:n8n:orders-to-accounting", "--step", h, "--reason", "x").returncode != 0,
+          "the test approver refuses a real log")
+    run("audit", "approve-test", bench, "--stage", "plan:n8n:orders-to-accounting", "--step", h, "--reason", "test company run")
+    tb = lambda out, *extra: run("generate", "--plan", plan, "--answers", ANSWERS, "--audit", bench,  # noqa: E731
+                                 "--store", os.path.join(ROOT, "Core", "store"), "-o", out, *extra)
+    check(tb(os.path.join(d, "t1")).returncode != 0, "a test-bench approval is refused unless --test-bench is given")
+    r = tb(os.path.join(d, "t2"), "--test-bench")
+    check(r.returncode == 0 and json.loads(r.stdout)["approved_on_test_bench"], "accepted on the test bench with --test-bench")
+    check("TEST BENCH" in open(os.path.join(d, "t2", "service.py")).read(), "the generated code says it was approved on the test bench")
+    check("TEST BENCH" not in open(os.path.join(d, "a", "service.py")).read(), "people-approved code doesn't")
     for f in ("service.py", "migrations/0001_generated_drafts.up.sql"):
         check(open(os.path.join(d, "a", f)).read() == open(os.path.join(d, "b", f)).read(), f"{f}: the same both times")
 
@@ -83,7 +97,7 @@ def fake_accounting(model, method, args, kwargs=None):
 
 
 svc.call_shop, svc.call_accounting = fake_shop, fake_accounting
-svc.run(42)
+svc.run(42, {})
 # The old flow's calls for order 42, as recorded.
 recorded = []
 for line in open(os.path.join(FIX, "recordings", "accounting.jsonl")):
