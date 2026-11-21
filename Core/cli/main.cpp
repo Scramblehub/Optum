@@ -11,6 +11,8 @@
 #include "optum/export.hpp"
 #include "optum/frontend.hpp"
 #include "optum/frontends/binary.hpp"
+#include "optum/infer.hpp"
+#include "optum/model.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -158,11 +160,12 @@ void require_exists(const std::string& path, const char* what) {
 }
 
 std::vector<std::unique_ptr<optum::Frontend>> make_frontends(const std::vector<std::string>& adapters,
-                                                            unsigned threads, int timeout_s) {
+                                                            unsigned threads, int timeout_s,
+                                                            const std::string& compile_commands) {
   std::vector<std::unique_ptr<optum::Frontend>> out;
   out.push_back(optum::make_python_frontend(threads));
   out.push_back(optum::make_js_frontend(threads));
-  out.push_back(optum::make_c_frontend(threads));
+  out.push_back(optum::make_c_frontend(threads, compile_commands));
   out.push_back(optum::make_binary_frontend());
   for (const auto& cmd : adapters) {
     out.push_back(optum::make_external_frontend(cmd, std::chrono::seconds(timeout_s)));
@@ -172,8 +175,8 @@ std::vector<std::unique_ptr<optum::Frontend>> make_frontends(const std::vector<s
 
 // Runs every frontend (and adapter) over a path and merges the graphs; progress on stderr.
 optum::Graph build_graph(const std::string& path, const std::vector<std::string>& adapters, unsigned threads,
-                         int adapter_timeout, bool quiet) {
-  const auto frontends = make_frontends(adapters, threads, adapter_timeout);
+                         int adapter_timeout, bool quiet, const std::string& compile_commands) {
+  const auto frontends = make_frontends(adapters, threads, adapter_timeout, compile_commands);
   const optum::Discovery d = optum::discover(path);
   optum::Graph g;
   g.source = path;
@@ -251,6 +254,13 @@ int main(int argc, char** argv) {
   add_view_options(graph, view);
   std::vector<std::string> adapters;
   int adapter_timeout = 300;
+  std::string compile_commands;
+  auto add_build_option = [&](CLI::App* cmd) {
+    cmd->add_option("--compile-commands", compile_commands,
+                    "C: the build's compile_commands.json (-D/-U, -I dirs, forced headers, file list); "
+                    "default: the one at the root or in build/; 'none' ignores any");
+  };
+  add_build_option(graph);
   auto add_adapter_options = [&](CLI::App* cmd) {
     cmd->add_option("--adapter", adapters, "External frontend command (repeatable); see docs/protocol.md");
     cmd->add_option("--adapter-timeout", adapter_timeout, "Seconds an adapter may take per request")
@@ -315,6 +325,7 @@ int main(int argc, char** argv) {
   diag->add_option("-f,--format", diag_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   diag->add_option("-o,--out", out_path, "Output file (default: stdout)");
   diag->add_option("-j,--threads", threads, "Worker threads; 0 = all cores");
+  add_build_option(diag);
   diag->add_flag("-q,--quiet", quiet, "Don't print progress to stderr");
   add_adapter_options(diag);
 
@@ -330,6 +341,40 @@ int main(int argc, char** argv) {
   verify_cmd->add_option("trace", verify_trace, "Trace JSON (observed calls)")->required();
   verify_cmd->add_flag("--json", verify_json, "Print the report as JSON");
   verify_cmd->add_option("--min-recall", verify_min_recall, "Fail (exit 1) below this recall, 0-1");
+
+  optum::InferOptions infer_opts;
+  std::string infer_out;
+  std::vector<std::string> infer_tools, infer_clients;
+  auto* infer_cmd = app.add_subcommand("infer", "Learn each tool's behaviour from recorded traffic (a spec per tool)");
+  infer_cmd->footer(
+      "Example: optum infer testco/recordings --n8n testco/company/n8n -o specs/\n"
+      "Writes <tool>.spec.json and spec.md per tool, and observed.json (automation flows that never ran).\n"
+      "Recordings: JSON lines from the recording proxy (testco/observe); harness calls are left out.");
+  infer_cmd->add_option("recordings", infer_opts.recordings, "Folder of <tool>.jsonl recordings")->required();
+  infer_cmd->add_option("--n8n", infer_opts.n8n, "Folder of the automation tool's exported flows");
+  infer_cmd->add_option("--tool", infer_tools, "Only this tool (repeatable)");
+  infer_cmd->add_option("--client", infer_clients, "Only calls made by this client (repeatable)");
+  infer_cmd->add_option("-o,--out", infer_out, "Output folder")->required();
+  infer_cmd->add_flag("-q,--quiet", quiet, "Don't print the summary to stderr");
+
+  std::string model_path, model_recordings, model_n8n, model_deployment, model_format = "markdown", model_check;
+  auto* model_cmd = app.add_subcommand("model", "What each component does to which data, and whether it could go");
+  model_cmd->footer(
+      "Example: optum model testco/company --adapter \"python3 Core/adapters/n8n/optum_n8n.py\" \\\n"
+      "           --recordings testco/recordings --n8n testco/company/n8n --deployment testco/deployment.json\n"
+      "         optum model --check model.json       which conclusions rest on inputs that changed since\n"
+      "Plan: docs/plans/capabilities.md. Every conclusion lists its evidence and the inputs it rests on.");
+  model_cmd->add_option("path", model_path, "The company's code (directory)");
+  model_cmd->add_option("--recordings", model_recordings, "Folder of recorded traffic (<tool>.jsonl)");
+  model_cmd->add_option("--n8n", model_n8n, "Folder of the automation tool's exported flows");
+  model_cmd->add_option("--deployment", model_deployment, "What runs where: systems, hosts, clients (JSON)");
+  model_cmd->add_option("--check", model_check, "A saved model (JSON): list conclusions whose inputs changed");
+  model_cmd->add_option("-f,--format", model_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  model_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+  model_cmd->add_option("-j,--threads", threads, "Worker threads; 0 = all cores");
+  model_cmd->add_flag("-q,--quiet", quiet, "Don't print progress to stderr");
+  add_adapter_options(model_cmd);
+  add_build_option(model_cmd);
 
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
@@ -349,8 +394,52 @@ int main(int argc, char** argv) {
         return 2;
       }
       view_options(view);  // fail on a bad --edges before the (possibly long) analysis
-      const optum::Graph g = build_graph(path, adapters, threads, adapter_timeout, quiet);
+      const optum::Graph g = build_graph(path, adapters, threads, adapter_timeout, quiet, compile_commands);
       return emit(g, view, out_path, indent);
+    }
+    if (*infer_cmd) {
+      infer_opts.tools.insert(infer_tools.begin(), infer_tools.end());
+      infer_opts.clients.insert(infer_clients.begin(), infer_clients.end());
+      if (!infer_opts.n8n.empty()) require_exists(infer_opts.n8n.string(), "folder");
+      const auto r = optum::infer(infer_opts);
+      std::filesystem::create_directories(infer_out);
+      const std::filesystem::path out(infer_out);
+      for (const auto& [tool, spec] : r.specs) write_text(spec.dump(1) + "\n", (out / (tool + ".spec.json")).string());
+      write_text(r.observed.dump(1) + "\n", (out / "observed.json").string());
+      write_text(r.markdown, (out / "spec.md").string());
+      if (!quiet) {
+        std::cerr << r.specs.size() << " tools, " << r.calls << " calls -> " << infer_out << "; "
+                  << r.observed["findings"].size() << " observed finding(s)\n";
+      }
+      return 0;
+    }
+    if (*model_cmd) {
+      if (!model_check.empty()) {
+        std::ifstream in(model_check);
+        if (!in) throw optum::IrError(model_check + ": cannot open");
+        const auto r = optum::check_model(nlohmann::ordered_json::parse(in), std::filesystem::current_path());
+        std::cout << r.dump(indent) << "\n";
+        return r["stale"].empty() ? 0 : 1;
+      }
+      if (model_path.empty() || model_deployment.empty()) {
+        std::cerr << "optum: model needs the code's directory and --deployment (or --check with a saved model)\n";
+        return 2;
+      }
+      require_exists(model_path, "directory");
+      require_exists(model_deployment, "file");
+      if (!model_recordings.empty()) require_exists(model_recordings, "folder");
+      const optum::Graph g = build_graph(model_path, adapters, threads, adapter_timeout, true, compile_commands);
+      const optum::Diagnosis d = optum::diagnose(g, model_path);
+      optum::ModelInputs mi;
+      mi.graph = &g;
+      mi.diagnosis = &d;
+      mi.source_root = model_path;
+      mi.recordings = model_recordings;
+      mi.n8n = model_n8n;
+      mi.deployment = model_deployment;
+      const auto m = optum::build_model(mi);
+      if (model_format == "json") return write_text(m.dump(indent) + "\n", out_path);
+      return write_text(optum::model_markdown(m), out_path);
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");
@@ -362,7 +451,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (*frontends_cmd) {
-      const auto frontends = make_frontends(adapters, 0, adapter_timeout);
+      const auto frontends = make_frontends(adapters, 0, adapter_timeout, "");
       std::optional<optum::Discovery> d;
       if (!list_path.empty()) {
         require_exists(list_path, "file or directory");
@@ -412,7 +501,7 @@ int main(int argc, char** argv) {
         std::cerr << "optum: no such file or directory: " << diag_path << " (check the path)\n";
         return 2;
       }
-      const optum::Graph g = diag_graph.empty() ? build_graph(diag_path, adapters, threads, adapter_timeout, quiet)
+      const optum::Graph g = diag_graph.empty() ? build_graph(diag_path, adapters, threads, adapter_timeout, quiet, compile_commands)
                                                 : load(diag_graph);
       // The source, for analyses that read it (duplicated logic): the directory, or where a
       // saved graph says it came from.

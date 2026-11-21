@@ -61,9 +61,12 @@ Ids are `py:` followed by the dotted path from the analysed root.
 | Import of a third-party package | `imports` to its `py:<package>` node |
 | `f()` | `calls` to `f`, followed through imports and re-exports to where it's defined |
 | `Cls()` | `calls` to the class node (`data_type`). Not to `__init__` |
+| `cls(...)` in a `@classmethod` or `__new__`; `type(self)(...)`, `self.__class__(...)` | `calls` to the enclosing class (a subclass may run instead). `confidence: inferred`, `attrs.via: "class_var"` |
+| `obj(...)` with `obj`'s class known | `calls` to its `__call__`. `confidence: inferred`, `attrs.via: "call_dunder"` |
+| Class bases | `class C(Base[int])` follows `Base`; `Generic[...]` and `Protocol[...]` name no class |
 | `self.m()`, `obj.m()` | `calls` to `m` on the object's class, found through inheritance; for `self` also every override in a subclass (`attrs.via: "override"`) |
 | How an object's class is known | `self`; `x = Cls()` in the same scope; `self.x = Cls()` in any method of the class; `Cls().m()` directly. Edges found through `x = Cls()` or `self.x = Cls()` are `confidence: inferred`, `attrs.via: "local_type"` |
-| `x.m()` with `x` unknown | `calls` to `m` only if exactly one project class defines `m`, and `m` isn't a dunder or a method name of a builtin type (`get`, `append`, `startswith`...). `confidence: inferred`, `attrs.via: "unique_method_name"` |
+| `x.m()` with `x` unknown | `calls` to `m` only if exactly one project class defines `m`, and `m` isn't a dunder or a method name of a builtin type (`get`, `append`, `startswith`...). Not when the receiver is an imported standard-library module (`os.open`, `re.sub`). `confidence: inferred`, `attrs.via: "unique_method_name"` |
 | `super().m()` | `calls` to the parent's `m` |
 | Decorator `@d(arg)` on a function | the decorated scope `calls` `d`, and also the function `d` returns (`attrs.via: "return_value"`) |
 | A class body's own statements (`PATTERN = re.compile(...)`, decorators on methods) | `calls` from the class node: the class body is a scope of its own, as at runtime. Its names resolve in the class body first |
@@ -73,7 +76,7 @@ also known through:
 
 | `attrs.via` | How | Example |
 |---|---|---|
-| `param_default` | a parameter never reassigned is taken to be its default | `def urlencode(q, quote_via=quote_plus): quote_via(k)` |
+| `param_default` | a parameter never reassigned is taken to be its default (added to what call sites pass, when a call site passes a function or class) | `def urlencode(q, quote_via=quote_plus): quote_via(k)` |
 | `argument` | what call sites pass to a parameter: a function or class (every one passed, up to 8), or instances of a class (when all call sites agree). Followed through up to 3 calls | `apply(shout, x)` makes `fn(text)` in `apply` call `shout` |
 | `return_value` | what a function returns: a nested function, a class, or an instance | `get = self._formatter(a); get(1)`; `x = make_client(); x.send()` |
 | `attr_value` | `self.x()` where `self.x` holds a function or class (`self.x = f`, or a class attribute `x = Cls`) | `self._address_class(n)` |
@@ -153,7 +156,7 @@ a header is a node of the header.
 | Code | Edge |
 |---|---|
 | File defines function | `defines` |
-| `#include "x.h"` / `<x.h>` | `imports`: next to the including file, from the root, or a unique project file ending in it. C and POSIX system headers give no edge; others become `third_party` modules |
+| `#include "x.h"` / `<x.h>` | `imports`, found the compiler's way: next to the including file (quoted only), the build's `-iquote` / `-I` / `-isystem` directories, from the root, and without a build the conventional `include/`, `inc/`, `src/`, `lib/`; last, for a quoted include, a unique project file ending in it inside the includer's own tree (never into `deps/`, `vendor/`, `third_party/`...). `<x.h>` never matches by file name alone, so a vendored `assert.h` doesn't replace libc's. C and POSIX system headers give no edge; others become `third_party` modules |
 | `f()` | `calls`, resolved like the linker: the same file, then headers it includes (also through other headers), then a unique non-`static` definition. That last case is `exact` only if the caller sees a prototype for `f`; otherwise `inferred`, `attrs.via: "name_only"`, since it may belong to another program in the repo |
 | `MACRO(...)` naming a function-like macro of the project | `calls` to the project functions its body calls, followed through nested macros; `attrs.via: "macro"`. Every `#define` of the macro counts (`#ifdef X / #define M ... / #else / #define M ...`), each with its own `#if` |
 | `f()` where `#define f g` is in force | `calls` to `g`. The edge to a function `f`, if there is one, is `inferred`, `attrs.inactive`, `attrs.condition: "!defined(f)"` |
@@ -178,8 +181,15 @@ Each `#if` is then evaluated per translation unit (a `.c` file and the headers i
 three-valued logic: on, off or unknown. Unknown counts as on, so an edge is only demoted when the
 `#if` is known to be off.
 
-- `compile_commands.json` at the root or in `build/`, if there is one: the `-D` / `-U` flags each
-  file is compiled with come first.
+- The build's `compile_commands.json` comes first: `--compile-commands FILE` (also on `diagnose`), else
+  the one at the root or in `build/` (`--compile-commands none` ignores any). From it, per file: `-D` / `-U`,
+  `-include` headers, `-I` / `-iquote` / `-isystem` directories (relative to the entry's `directory`;
+  they may lie outside the root, where a build puts a generated `config.h`, which is read for its
+  `#define`s and has no node), and the file list: a file in the build links only to definitions that
+  are in it. Without a database names no visible file defines are taken as off, which is a guess:
+  the frontend reports `conditions on N names defined by no visible file were assumed off: M edges
+  conditional; pass --compile-commands ...` on stderr, and the affected modules carry
+  `attrs.assumed_off_names`.
 - A name the project `#define`s is defined when one of the `#define`s the translation unit can
   see is in a branch that's on. While that's decided the name counts as not yet defined, so
   include guards and `#ifndef X / #define X default` hold.
