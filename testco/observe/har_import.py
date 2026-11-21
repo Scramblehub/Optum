@@ -13,7 +13,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from record import har_to_records  # noqa: E402
+from record import Pseudonymiser, har_to_records, load_key  # noqa: E402
 
 
 def main():
@@ -21,11 +21,13 @@ def main():
     ap.add_argument("har")
     ap.add_argument("--tool", action="append", default=[], metavar="HOST=TOOL", help="a host and the tool it is")
     ap.add_argument("-o", "--out", required=True, help="directory of recordings")
+    ap.add_argument("--key", help="pseudonymisation key file (without one, personal data is withheld)")
     a = ap.parse_args()
     hosts = dict(t.split("=", 1) for t in a.tool)
     def tool_for(host):
         return hosts.get(host) or next((t for h, t in hosts.items() if h.split(":")[0] == host), None)
-    records = har_to_records(json.load(open(a.har, encoding="utf-8")), tool_for)
+    records = har_to_records(json.load(open(a.har, encoding="utf-8")), tool_for,
+                             Pseudonymiser(load_key(a.key) if a.key else None))
     os.makedirs(a.out, exist_ok=True)
     counts = {}
     for r in records:

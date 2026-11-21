@@ -14,12 +14,17 @@ docker compose -f testco/compose.yaml down           # stop (add -v to delete th
 Everything listens on `127.0.0.1` only, and only through **`observe`**, the recording proxy
 (mitmproxy in reverse mode): the tools publish no ports of their own, so every exchange with them
 is recorded in `recordings/<tool>.jsonl` with secrets redacted (credential headers, fields named
-like secrets, Odoo's positional password). That's what each tool's behaviour is learned from
+like secrets, Odoo's positional password) and personal data pseudonymised: emails, phone numbers,
+names, address lines and postcodes become keyed tokens (the same person always gets the same
+token, so linking still works; emails stay email-shaped), under a key in `keys/pseudonym.key`
+(`python3 testco/observe/make_key.py`; never committed, mounted read-only into the proxy). With no
+key, personal values are withheld (`[personal]`); each record says which (`"personal":
+"pseudonymised:<key id>"` or `"withheld"`). That's what each tool's behaviour is learned from
 (the [plan](../docs/plans/phase3.md): "Learning a tool we can't read"). Browser sessions saved as
 HAR join them in the same format:
 
 ```sh
-python3 testco/observe/har_import.py session.har --tool 127.0.0.1:8069=accounting -o testco/recordings/
+python3 testco/observe/har_import.py session.har --tool 127.0.0.1:8069=accounting --key testco/keys/pseudonym.key -o testco/recordings/
 ```
 
 ## Services so far

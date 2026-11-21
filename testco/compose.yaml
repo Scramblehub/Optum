@@ -148,8 +148,9 @@ services:
       -s /observe/addon.py
     environment:
       RECORDINGS_DIR: /recordings
+      PSEUDONYM_KEY_FILE: /keys/pseudonym.key  # the company's key (testco/keys/, never committed)
     ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000"]
-    volumes: ["./observe:/observe:ro", "./recordings:/recordings"]
+    volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro"]
 
 volumes:
   shop-db:
