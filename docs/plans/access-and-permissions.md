@@ -112,8 +112,8 @@ Each of these sharpens existing work rather than starting a new track.
 |---|---|---|---|
 | 1 | **Pseudonymisation at capture:** a keyed hash for personal data, with a field policy | the recorder's redaction | in the test company, workflows, same-entity links and the model come out the same on pseudonymised recordings as on clear ones; no email or name appears in any recording |
 | 2 | **`optum access-plan`:** the exact access request per phase (identity, system, read or write, duration), generated from the deployment file and the stage plan | `deployment.json`, the model's operations | for stage 1 it lists only the switch points stage 1 changes; reviewed by hand against the stage |
-| 3 | **Approvals in the stage harness** | `stage1.py`'s gates | a switch without an approval record is refused; fallback works without one |
-| 4 | **A hash-chained audit log** for Optum's own actions | the owned service's audit log | removing or editing a line is detected |
+| 3 | **Approvals in the stage harness** (done: `optum audit approve` / `use-approval`; stage 1 needs two people for switch and retire) | `stage1.py`'s gates | a switch without an approval record is refused; fallback works without one |
+| 4 | **A hash-chained audit log** for Optum's own actions (done: `optum audit`, SHA-256 chain; `head` to keep elsewhere) | the owned service's audit log | removing or editing a line is detected |
 | 5 | **Retention and deletion with proof** | the recordings | deletion leaves a log of hashes; nothing recoverable remains |
 | 6 | **A locked-down deployment profile:** non-root, read-only filesystem, an egress allow-list, no Docker access for the operator | the test company's Compose file | the test company runs all five stage steps under it |
 | 7 | **A threat model:** what an attacker gets if each identity is stolen, and how that's limited | all of the above | reviewed before the first real engagement |

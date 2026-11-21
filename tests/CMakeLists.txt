@@ -4,6 +4,7 @@ add_executable(optum_tests
   test_ir_json.cpp
   test_score.cpp
   test_infer.cpp
+  test_audit.cpp
   test_python_frontend.cpp
   test_sql_http.cpp
   test_deep_nesting.cpp

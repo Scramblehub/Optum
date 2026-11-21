@@ -11,6 +11,7 @@
 #include "optum/export.hpp"
 #include "optum/frontend.hpp"
 #include "optum/frontends/binary.hpp"
+#include "optum/audit.hpp"
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
 #include "optum/ir.hpp"
@@ -376,6 +377,43 @@ int main(int argc, char** argv) {
   add_adapter_options(model_cmd);
   add_build_option(model_cmd);
 
+  // optum audit: the hash-chained log and approvals (docs/plans/access-and-permissions.md).
+  auto* audit_cmd = app.add_subcommand("audit", "Append to, check, and approve through Optum's hash-chained audit log");
+  audit_cmd->require_subcommand(1);
+  audit_cmd->footer(
+      "Example: optum audit approve log.jsonl --stage stage1 --step switch --by \"Ana\" --by \"Ben\"\n"
+      "         optum audit use-approval log.jsonl --stage stage1 --step switch --approvers 2 --actor harness\n"
+      "         optum audit verify log.jsonl      (exit 1 and the first broken line if edited)\n"
+      "Keep `optum audit head` somewhere else too: the chain can't prove its own end.");
+  std::string audit_log, audit_actor, audit_action, audit_subject, audit_detail = "{}", audit_stage, audit_step,
+                                                                    audit_checks = "{}";
+  std::vector<std::string> audit_by;
+  double audit_hours = 24;
+  std::size_t audit_min = 1;
+  auto* audit_verify_cmd = audit_cmd->add_subcommand("verify", "Check the chain; exit 1 at the first broken line");
+  audit_verify_cmd->add_option("log", audit_log, "Audit log (JSON lines)")->required();
+  auto* audit_head_cmd = audit_cmd->add_subcommand("head", "Print the last entry's hash (keep a copy elsewhere)");
+  audit_head_cmd->add_option("log", audit_log, "Audit log")->required();
+  auto* audit_append_cmd = audit_cmd->add_subcommand("append", "Append an entry");
+  audit_append_cmd->add_option("log", audit_log, "Audit log")->required();
+  audit_append_cmd->add_option("--actor", audit_actor, "Who did it")->required();
+  audit_append_cmd->add_option("--action", audit_action, "What they did")->required();
+  audit_append_cmd->add_option("--subject", audit_subject, "What it was done to");
+  audit_append_cmd->add_option("--detail", audit_detail, "Details (a JSON object)");
+  auto* audit_approve_cmd = audit_cmd->add_subcommand("approve", "Approve one step of one stage");
+  audit_approve_cmd->add_option("log", audit_log, "Audit log")->required();
+  audit_approve_cmd->add_option("--stage", audit_stage, "Stage, e.g. stage1")->required();
+  audit_approve_cmd->add_option("--step", audit_step, "Step, e.g. switch or retire")->required();
+  audit_approve_cmd->add_option("--by", audit_by, "An approver's name (repeatable; two for regulated systems)")->required();
+  audit_approve_cmd->add_option("--checks", audit_checks, "The checks as the approvers saw them (JSON)");
+  audit_approve_cmd->add_option("--valid-hours", audit_hours, "How long the approval stands")->capture_default_str();
+  auto* audit_use_cmd = audit_cmd->add_subcommand("use-approval", "Use an approval for a step (exit 1 if there's none)");
+  audit_use_cmd->add_option("log", audit_log, "Audit log")->required();
+  audit_use_cmd->add_option("--stage", audit_stage, "Stage")->required();
+  audit_use_cmd->add_option("--step", audit_step, "Step")->required();
+  audit_use_cmd->add_option("--approvers", audit_min, "Distinct approvers needed")->capture_default_str();
+  audit_use_cmd->add_option("--actor", audit_actor, "Who runs the step")->required();
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -440,6 +478,45 @@ int main(int argc, char** argv) {
       const auto m = optum::build_model(mi);
       if (model_format == "json") return write_text(m.dump(indent) + "\n", out_path);
       return write_text(optum::model_markdown(m), out_path);
+    }
+    if (*audit_cmd) {
+      auto parse_obj = [](const std::string& text, const char* what) {
+        try {
+          return nlohmann::json::parse(text);
+        } catch (const nlohmann::json::exception&) {
+          throw optum::IrError(std::string(what) + ": not valid JSON");
+        }
+      };
+      if (*audit_verify_cmd) {
+        const auto c = optum::audit_verify(audit_log);
+        if (c.ok) std::cout << audit_log << ": ok, " << c.entries << " entries, head " << c.head << "\n";
+        else std::cerr << audit_log << ": BROKEN at " << c.problem << "\n";
+        return c.ok ? 0 : 1;
+      }
+      if (*audit_head_cmd) {
+        const auto c = optum::audit_verify(audit_log);
+        if (!c.ok) {
+          std::cerr << audit_log << ": BROKEN at " << c.problem << "\n";
+          return 1;
+        }
+        std::cout << c.head << "\n";
+        return 0;
+      }
+      if (*audit_append_cmd) {
+        std::cout << optum::audit_append(audit_log, audit_actor, audit_action, audit_subject,
+                                         parse_obj(audit_detail, "--detail")).dump() << "\n";
+        return 0;
+      }
+      if (*audit_approve_cmd) {
+        std::cout << optum::audit_approve(audit_log, audit_stage, audit_step, audit_by, parse_obj(audit_checks, "--checks"),
+                                          audit_hours).dump() << "\n";
+        return 0;
+      }
+      if (*audit_use_cmd) {
+        const auto r = optum::audit_use_approval(audit_log, audit_stage, audit_step, audit_min, audit_actor);
+        (r.granted ? std::cout : std::cerr) << (r.granted ? "approved: " : "not approved: ") << r.reason << "\n";
+        return r.granted ? 0 : 1;
+      }
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");
