@@ -112,14 +112,32 @@ services:
     user: "1000:1000"  # writes into ./data, which the host also writes
     volumes: ["./company:/company:ro", "./driver:/driver:ro", "./data:/data"]
 
+  # The owned system's own database (the platform standards: docs/plans/phase3.md). Postgres,
+  # written only in transactions; reachable only inside the compose network.
+  owned-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: owned
+      POSTGRES_PASSWORD: ownedTestPassword00  # a fixed test credential, like the others here
+      POSTGRES_DB: owned
+    volumes: [owned-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U owned -d owned"]
+      interval: 3s
+      retries: 30
+
   # The owned system (stage 1): replaces the automation glue. Built by Optum, owned by the company.
   owned:
     build: ./company
     user: "1000:1000"  # writes into ./data, which the host also writes
     command: ["python", "/owned/orders_service.py"]
+    depends_on:
+      owned-db: {condition: service_healthy}
     environment:
       MODE: shadow
-    volumes: ["./company:/company:ro", "./owned:/owned:ro", "./data:/data"]
+      OWNED_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/owned
+      PYTHONPATH: /platform
+    volumes: ["./company:/company:ro", "./owned:/owned:ro", "./data:/data", "../Core/platform/python:/platform:ro"]
 
   hooks:
     image: node:22-alpine
@@ -153,6 +171,7 @@ services:
     volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro"]
 
 volumes:
+  owned-db:
   shop-db:
   shop-html:
   accounting-db:

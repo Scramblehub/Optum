@@ -227,3 +227,36 @@ Open `console.html` in a browser: an overview (what could go, capabilities, the 
 chain), each component's class with its evidence and the files it rests on, the capabilities, the
 orders' process map (hover a line for its median time; a table view for every number), and the
 stage's steps with its audit log. The data is in the page: no server, nothing fetched or sent.
+
+## The platform standards (`feat/platform`, first slice)
+
+What a spec can't show is filled by standards, the same for every service Optum builds
+(`Core/platform/python/optum_platform`; the plan: [phase3.md](../docs/plans/phase3.md), "What we
+can't see"). The owned orders service now runs on them, with its own Postgres database
+(`owned-db`):
+
+- **storage:** every write in a transaction;
+- **idempotency:** each payment event claimed once (`charge <id>`); a duplicate arriving while it's
+  being handled is told 409 (retry), one arriving after gets 200 and changes nothing; a failed
+  attempt releases its claim, and a claim whose holder died is taken over after two minutes;
+- **audit:** an append-only, hash-chained table written in the same transaction as the change (who,
+  what, before, after), in `optum audit`'s format;
+- **migrations:** versioned, each with a way back (`NNNN_name.up.sql` and `.down.sql`);
+- **backups:** a dump, restorable into a scratch database.
+
+Each is proved by a drill on the running company, on throwaway records only:
+
+```sh
+python3 testco/platform_drills.py all
+```
+
+| Drill | Result on the first run |
+|---|---|
+| kill a process mid-write | nothing of the transaction landed; the audit chain intact |
+| the same payment event 3× at once, then once more | answered 200, 409, 409, then 200; one posted invoice, the order completed once |
+| back up, keep writing, restore | the restore equals the database at the backup, table by table |
+| every migration down, then up, on a copy | the schema identical |
+| the audit table, exported | `optum audit verify`: chain intact |
+
+Still to come from the plan: point-in-time recovery, reverting one change from the audit, roles,
+retention per record type, GDPR export and erase, encryption and secrets checks, alerts.

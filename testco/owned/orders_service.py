@@ -23,9 +23,14 @@ import sys
 import requests
 
 sys.path.insert(0, "/company")
+sys.path.insert(0, "/platform")  # Core/platform/python: the platform standards (storage, idempotency, audit, migrations)
+from optum_platform import Platform  # noqa: E402
 from common import ACCOUNTING, ACCOUNTING_DB, ACCOUNTING_PASSWORD, SHOP, SHOP_AUTH  # noqa: E402
 
 STATE = "/data/stage1"
+ACTOR = "orders-service"
+PLATFORM = Platform(os.environ["OWNED_DSN"], service="orders", migrations="/owned/migrations")
+PLATFORM.migrate()
 os.makedirs(os.path.join(STATE, "shadow"), exist_ok=True)
 
 
@@ -65,6 +70,31 @@ def invoice_for(order):
 
 
 def handle_payment(order_id, charge_id):
+    """Returns the HTTP status for the sender: 200 done, 409 a duplicate is being handled right now."""
+    if mode() == "shadow":
+        handle_once(order_id, charge_id)
+        return 200
+    claim = PLATFORM.claim(f"charge {charge_id}", ACTOR)  # the same payment event twice: done once
+    if claim.done:
+        audit("duplicate_event", order=order_id, charge=charge_id, result=claim.result)
+        return 200
+    if claim.busy:
+        audit("duplicate_in_progress", order=order_id, charge=charge_id)
+        return 409
+    try:
+        result = handle_once(order_id, charge_id)
+    except Exception as e:
+        claim.release(f"{type(e).__name__}: {e}")
+        raise
+    with PLATFORM.transaction(ACTOR) as tx:
+        tx.execute("insert into handled_orders (order_id, charge, invoice, total) values (%s, %s, %s, %s) "
+                   "on conflict (order_id) do nothing", (str(order_id), charge_id, result.get("invoice"), result.get("total")))
+        tx.audit("order_handled", f"order {order_id}", before=None, after=result)
+    claim.finish(result)
+    return 200
+
+
+def handle_once(order_id, charge_id):
     order = requests.get(f"{SHOP}/orders/{order_id}", auth=SHOP_AUTH, timeout=60).json()
     wanted = invoice_for(order)
     if mode() == "shadow":
@@ -78,6 +108,7 @@ def handle_payment(order_id, charge_id):
                      json={"status": "processing", "set_paid": True, "transaction_id": charge_id})
         audit("order_paid", order=order_id, charge=charge_id, before="pending", after="processing")
     ref = wanted["ref"]
+    invoice = None
     moves = odoo("account.move", "search_read", [["ref", "=", ref], ["move_type", "=", "out_invoice"]],
                  fields=["state"])
     if not moves:
@@ -92,11 +123,13 @@ def handle_payment(order_id, charge_id):
         moves = [{"id": move, "state": "draft"}]
     # A draft left by an interrupted run is posted now, not skipped (a retry finishes the job).
     for m in moves:
+        invoice = m["id"]
         if m["state"] == "draft":
             odoo("account.move", "action_post", [m["id"]])
             audit("invoice_posted", order=order_id, invoice=m["id"], total=wanted["total"])
     requests.put(f"{SHOP}/orders/{order_id}", auth=SHOP_AUTH, timeout=60, json={"status": "completed"})
     audit("order_completed", order=order_id, before="processing", after="completed")
+    return {"invoice": invoice, "total": wanted["total"]}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -111,8 +144,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if event.get("type") == "charge.succeeded":
                 c = event["data"]["object"]
                 order = c["metadata"]["order_id"]
-                handle_payment(order, c["id"])
-            self.send_response(200)
+                self.send_response(handle_payment(order, c["id"]))
+            else:
+                self.send_response(200)
         except Exception as e:  # noqa: BLE001 (answer the event; the audit log keeps the reason)
             audit("error", order=order, error=f"{type(e).__name__}: {e}")
             self.send_response(500)
