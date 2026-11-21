@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as d:
         f.write(json.dumps(rec(4, "pending")) + "\n")
     model = os.path.join(d, "model.json")
     json.dump({"model_version": "0.1", "components": []}, open(model, "w"))
-    users = os.path.join(d, "users.json")
+    users = os.path.join(d, "config", "optum", "users.json")  # a folder that isn't there yet: made, owner only
 
     def add(name, role, pw):
         return subprocess.run([OPTUM, "users", "add", name, "--role", role, "--users", users], input=pw + "\n",
@@ -83,6 +83,7 @@ with tempfile.TemporaryDirectory() as d:
     assert add("admin", "admin", "admin-password-123").returncode == 0
     assert add("vee", "viewer", "viewer-password-123").returncode == 0
     assert stat.S_IMODE(os.stat(users).st_mode) == 0o600, oct(os.stat(users).st_mode)
+    assert stat.S_IMODE(os.stat(os.path.dirname(users)).st_mode) == 0o700, "the folder made for it: its owner's only"
     assert "admin-password-123" not in open(users).read(), "the users file holds hashes only"
     listed = subprocess.run([OPTUM, "users", "list", "--users", users], capture_output=True, text=True).stdout
     assert listed.split() == ["admin", "admin", "vee", "viewer"], listed

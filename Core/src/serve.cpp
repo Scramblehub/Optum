@@ -7,6 +7,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -87,14 +89,20 @@ ojson read_users(const std::filesystem::path& file) {
 }
 
 void write_users(const std::filesystem::path& file, const ojson& u) {
-  // Written whole to a new file readable by its owner only, then moved over the old one.
+  // Written whole to a new file readable by its owner only, then moved over the old one. A folder
+  // that isn't there yet (~/.config/optum on a new machine) is made, for its owner only.
+  const auto dir = file.parent_path();
+  if (!dir.empty() && !std::filesystem::exists(dir)) {
+    std::filesystem::create_directories(dir);
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+  }
   const auto tmp = file.string() + ".tmp";
   const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-  if (fd < 0) throw IrError(tmp + ": cannot write");
+  if (fd < 0) throw IrError(tmp + ": cannot write (" + std::strerror(errno) + ")");
   const std::string text = u.dump(1) + "\n";
   const bool ok = ::write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
   ::close(fd);
-  if (!ok) throw IrError(tmp + ": cannot write");
+  if (!ok) throw IrError(tmp + ": cannot write (" + std::strerror(errno) + ")");
   std::filesystem::rename(tmp, file);
 }
 
