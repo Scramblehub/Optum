@@ -92,7 +92,7 @@ The store is files in the repository (one folder per entry: code, tests, `entry.
 
 | # | Slice | Proved by |
 |---|---|---|
-| G1 | **Value-flow inference and the service plan** (`optum plan-service`, C++): steps 1-5 for stage 1's target, with evidence and questions | the plan's field sources equal the hand-written service's, field by field, on the test company; the same on pseudonymised recordings |
+| G1 | **Value-flow inference and the service plan** (`optum plan-service`, C++): steps 1-5 for stage 1's target, with evidence and questions (done: matches the hand-written service field by field; three questions) | the plan's field sources equal the hand-written service's, field by field, on the test company; the same on pseudonymised recordings |
 | G2 | **The function store** (`optum store`): harvest the company's duplicated helpers with provenance and tests from recordings; the platform's pieces | `optum store verify` runs every entry's tests; a duplicate collapses to one entry |
 | G3 | **Emit** a service from an approved plan, composed from the store | deterministic (generate twice: identical); the code review reads like the plan |
 | G4 | **Prove it live:** swap the generated service in for the hand-written one | the contract check, shadow and reconcile, the five platform drills, a business day: everything the hand-written service passed |

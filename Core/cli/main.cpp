@@ -16,6 +16,7 @@
 #include "optum/console.hpp"
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
+#include "optum/plan.hpp"
 #include "optum/ir.hpp"
 #include "optum/score.hpp"
 #include "optum/syntax_tree.hpp"
@@ -461,6 +462,20 @@ int main(int argc, char** argv) {
   console_cmd->add_option("--audit", console_audit, "An optum audit log");
   console_cmd->add_option("-o,--out", out_path, "Output HTML file (default: stdout)");
 
+  std::string plan_model, plan_recordings, plan_deployment, plan_target, plan_format = "markdown";
+  auto* plan_cmd = app.add_subcommand("plan-service", "What a replacement for one component must do, with evidence and questions");
+  plan_cmd->footer(
+      "Example: optum model testco/company ... -f json -o model.json\n"
+      "         optum plan-service --model model.json --recordings testco/recordings \\\n"
+      "           --deployment testco/deployment.json --target n8n:orders-to-accounting\n"
+      "The plan comes before any code (docs/plans/generator.md): every value's source, with evidence; gaps as questions.");
+  plan_cmd->add_option("--model", plan_model, "A model from optum model -f json")->required();
+  plan_cmd->add_option("--recordings", plan_recordings, "Folder of recorded traffic")->required();
+  plan_cmd->add_option("--deployment", plan_deployment, "What runs where")->required();
+  plan_cmd->add_option("--target", plan_target, "The component to replace (its id in the model)")->required();
+  plan_cmd->add_option("-f,--format", plan_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  plan_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
   disasm_cmd->add_option("binary", disasm_path, "x86-64 ELF executable or shared library")->required();
@@ -606,6 +621,18 @@ int main(int argc, char** argv) {
       ci.stage_state = console_stage;
       ci.audit_log = console_audit;
       return write_text(optum::console_page(ci), out_path);
+    }
+    if (*plan_cmd) {
+      std::ifstream min(plan_model);
+      if (!min) throw optum::IrError(plan_model + ": cannot open");
+      optum::PlanInputs pi;
+      pi.model = nlohmann::ordered_json::parse(min);
+      pi.recordings = plan_recordings;
+      pi.deployment = plan_deployment;
+      pi.target = plan_target;
+      const auto plan = optum::plan_service(pi);
+      if (plan_format == "json") return write_text(plan.dump(indent) + "\n", out_path);
+      return write_text(optum::plan_markdown(plan), out_path);
     }
     if (*disasm_cmd) {
       require_exists(disasm_path, "file");
