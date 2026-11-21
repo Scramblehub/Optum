@@ -216,6 +216,20 @@ and the nightly script; the *orders lifecycle* is split between the webhook (pro
 glue (completed); *shop → accounting synchronisation*; *reporting* (the VIP report). Shared code
 and the never-run cart flow match none and stay unclassified.
 
+Two more kinds of evidence, both from the recordings only. **Amount agreement** for billing: the
+order's total (the numeric field the order records carry, constant across its writes and reads) is
+compared with the invoice's amount (the sum of quantity × unit price over its lines, or nothing if
+the lines are not unambiguous), within 0.01 since the shop's prices include VAT; each
+implementation reports "amounts agree in N of M cases" with the disagreeing cases listed, or
+"amounts not observable". On the recorded company, the 25 invoices the n8n flow created and the 5
+from the nightly script all match their orders' totals (so do the owned service's 33 and the
+driver's 6). **Implementations outside the analysed code**: an actor in the traffic that is not a
+component (the owned service, the driver) but whose observed actions match a signature is listed
+under the capability as `outside_the_code`, with who it is from the deployment's actors, kept
+apart from the implementations. Only billing and the lifecycle can be matched from the actions
+observed per order. The owned service bills 33 orders and the driver 6 (the load scripts bill
+directly); the unattributed `company` client appears as setting orders pending.
+
 **The console.** One page over all of the above:
 
 ```sh
