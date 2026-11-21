@@ -55,6 +55,7 @@
   "driver": "customers and the payment provider (the business driver)",
   "owned": "the owned orders service (stage 1), not part of the code analysed here",
   "generated-orders": "the generated replacement for the n8n flow (testco/generated/orders)",
-  "generated-webhook": "the generated replacement for the payments webhook (testco/generated/webhook)"
+  "generated-webhook": "the generated replacement for the payments webhook (testco/generated/webhook)",
+  "generated-lifecycle": "the generated replacement for the orders-lifecycle capability (testco/generated/lifecycle)"
  }
 }

@@ -181,11 +181,40 @@ ojson plan_cases(const PlanInputs& in) {
 ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   const ojson& m = in.model;
   // The target, its operations, and the case the model found.
-  const ojson* comp = nullptr;
-  for (const auto& c : m["components"]) {
-    if (c["id"] == in.target) comp = &c;
+  // The target: one component, several, or a capability's implementations (planned as one: steps
+  // are named by what they do, so the same work done by different old components lines up).
+  std::vector<std::string> targets = in.targets;
+  if (!in.target.empty()) targets.push_back(in.target);
+  std::string target_name = targets.size() == 1 ? targets[0] : "";
+  if (!in.capability.empty()) {
+    for (const auto& cap : m.value("capabilities", ojson::array())) {
+      if (cap["name"] != in.capability) continue;
+      for (const auto& im : cap["implementations"]) targets.push_back(im["component"].get<std::string>());
+    }
+    if (targets.empty()) throw IrError("plan-service: no capability '" + in.capability + "' in the model");
+    target_name = "capability:" + in.capability;
   }
-  if (!comp) throw IrError("plan-service: no component '" + in.target + "' in the model");
+  std::sort(targets.begin(), targets.end());
+  targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
+  if (targets.empty()) throw IrError("plan-service: name a --target or a --capability");
+  if (target_name.empty()) {
+    for (const auto& t : targets) target_name += (target_name.empty() ? "" : "+") + t;
+  }
+  std::vector<const ojson*> comps;
+  for (const auto& t : targets) {
+    const ojson* found = nullptr;
+    for (const auto& c : m["components"]) {
+      if (c["id"] == t) found = &c;
+    }
+    if (!found) throw IrError("plan-service: no component '" + t + "' in the model");
+    comps.push_back(found);
+  }
+  std::string old_trigger;
+  std::set<std::string> seen_triggers;  // whole entries: "schedule" is not the same as "...a scheduler..."
+  for (const auto* c : comps) {
+    const std::string tr = (*c)["trigger"].get<std::string>();
+    if (seen_triggers.insert(tr).second) old_trigger += (old_trigger.empty() ? "" : "; ") + tr;
+  }
   if (!m.contains("workflows") || !m["workflows"].contains("case") || !m["workflows"]["case"].is_string()) {
     throw IrError("plan-service: the model has no workflow (run optum model with --recordings)");
   }
@@ -195,7 +224,9 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   std::string singular = case_resource;
   if (singular.size() > 1 && singular.back() == 's') singular.pop_back();
   std::set<std::string> target_ops;  // "system|operation"
-  for (const auto& o : (*comp)["operations"]) target_ops.insert(o["system"].get<std::string>() + "|" + o["operation"].get<std::string>());
+  for (const auto* c : comps) {
+    for (const auto& o : (*c)["operations"]) target_ops.insert(o["system"].get<std::string>() + "|" + o["operation"].get<std::string>());
+  }
 
   // The clients that run the target (the deployment's runs).
   std::ifstream dep_in(in.deployment);
@@ -206,12 +237,14 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     for (const auto& [client, pats] : dep["runs"].items()) {
       for (const auto& p : pats) {
         const std::string pat = p.get<std::string>();
-        const bool hit = !pat.empty() && pat.back() == '*' ? in.target.starts_with(pat.substr(0, pat.size() - 1)) : pat == in.target;
-        if (hit) clients.insert(client);
+        for (const auto& t : targets) {
+          const bool hit = !pat.empty() && pat.back() == '*' ? t.starts_with(pat.substr(0, pat.size() - 1)) : pat == t;
+          if (hit) clients.insert(client);
+        }
       }
     }
   }
-  if (clients.empty()) throw IrError("plan-service: the deployment says nothing runs " + in.target);
+  if (clients.empty()) throw IrError("plan-service: the deployment says nothing runs " + target_name);
 
   InferOptions io;
   io.recordings = in.recordings;
@@ -415,9 +448,9 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     if (labels == main_path) continue;
     std::string seq;
     for (const auto& l : labels) seq += (seq.empty() ? "" : " → ") + l;
-    questions.push_back({{"about", "a different path"},
-                         {"question", std::to_string(cs.size()) + " " + case_resource + " took another path: " + seq +
-                                          ". Should the replacement do that too, and when?"}});
+    questions.push_back({{"about", "path: " + seq},  // the path itself: each one answered on its own
+                         {"question", std::to_string(cs.size()) + " " + case_resource + " took this path instead. Should the "
+                                                                                     "replacement do that too, and when?"}});
   }
 
   // Where every value of every step comes from.
@@ -507,11 +540,13 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       best.kind = "unknown";
       best.of = of;
       auto consider = [&](Source s) {
-        auto rank = [](const Source& x) {
+        auto rank = [&](const Source& x) {
           const int full = x.support == x.of ? 1 : 0;
           const int pref = x.kind == "copy" && x.from.starts_with("step") ? 3 : x.kind == "copy" ? 4 : x.kind == "lookup" ? 3
                            : x.kind == "template" ? 2 : x.kind == "constant" ? 1 : 0;
-          return std::tuple<int, std::size_t, int>(full, x.support, pref);
+          // On a tie, the case's own record is the more direct evidence than the event that named it.
+          const int own = x.from.starts_with(singular + ".") ? 1 : 0;
+          return std::tuple<int, std::size_t, int, int>(full, x.support, pref, own);
         };
         if (rank(s) > rank(best)) best = std::move(s);
       };
@@ -665,7 +700,9 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   for (const auto& v : m["workflows"]["variants"]) {
     const auto& st = v["steps"];
     for (std::size_t i = 0; i < st.size(); ++i) {
-      if (st[i].get<std::string>().starts_with(in.target + ": ")) {
+      bool ours = false;
+      for (const auto& t : targets) ours = ours || st[i].get<std::string>().starts_with(t + ": ");
+      if (ours) {
         if (i > 0) before[st[i - 1].get<std::string>()] += v["cases"].get<long long>();
         break;
       }
@@ -677,7 +714,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     if (n > after_n) after = s, after_n = n;
   }
   ojson trigger = ojson::object();
-  trigger["old"] = (*comp)["trigger"];
+  trigger["old"] = old_trigger;
   if (!events.empty()) {
     std::string field;
     long long n = 0;
@@ -695,12 +732,12 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   if (!after.empty()) {
     trigger["work_follows"] = after;
     trigger["follows_in"] = after_n;
-    trigger["suggestion"] = "run on the event behind \"" + after + "\" instead of " + (*comp)["trigger"].get<std::string>() +
+    trigger["suggestion"] = "run on the event behind \"" + after + "\" instead of " + old_trigger +
                             ": the work can start as soon as it happens";
     questions.push_back({{"about", "trigger"},
                          {"question", "start the replacement on the event behind \"" + after + "\" (seen before this "
                                       "component's work in " + std::to_string(after_n) + " " + case_resource +
-                                      ") instead of " + (*comp)["trigger"].get<std::string>() + "?"}});
+                                      ") instead of " + old_trigger + "?"}});
   }
 
   // The platform standards each write needs, and the checks the old component already made.
@@ -790,7 +827,8 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   for (const auto& [b, n] : link_basis) basis[b] = n;
   ojson plan = ojson::object();
   plan["plan_version"] = "0.1";
-  plan["target"] = in.target;
+  plan["target"] = target_name;
+  if (targets.size() > 1) plan["replaces"] = targets;
   plan["case"] = case_name;
   plan["cases"] = per_case.size();
   plan["cases_on_main_path"] = main_cases.size();
@@ -844,7 +882,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     }
     ojson reads = ojson::array();
     for (const auto& e : all_reads) reads.push_back(rec_json(e));
-    (*cases_out)["target"] = in.target;
+    (*cases_out)["target"] = target_name;
     (*cases_out)["case"] = case_name;
     (*cases_out)["cases"] = cases;
     (*cases_out)["reads"] = reads;

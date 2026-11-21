@@ -205,6 +205,19 @@ services:
       SERVICE_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/gen_webhook
     volumes: ["./generated/webhook:/generated:ro", "../Core/platform/python:/platform:ro"]
 
+  generated-lifecycle:
+    build: ./company
+    user: "1000:1000"
+    command: ["python", "/generated/service.py"]
+    depends_on:
+      owned-db: {condition: service_healthy}
+    environment:
+      <<: *generated-env
+      MODE: ${LIFECYCLE_MODE:-shadow}
+      PORT: "7103"
+      SERVICE_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/gen_lifecycle
+    volumes: ["./generated/lifecycle:/generated:ro", "../Core/platform/python:/platform:ro"]
+
   hooks:
     image: node:22-alpine
     command: ["node", "/company/payments_webhook.js"]
@@ -221,7 +234,7 @@ services:
         aliases: [payments.testco.internal, accounting.testco.internal, automation.testco.internal,
                   shop.testco.internal, hooks.testco.internal, marketing.testco.internal,
                   owned.testco.internal, crm.testco.internal, generated-orders.testco.internal,
-                  generated-webhook.testco.internal]
+                  generated-webhook.testco.internal, generated-lifecycle.testco.internal]
     command: >-
       mitmdump --set block_global=false --set connection_strategy=lazy --set keep_host_header=true
       --mode reverse:http://payments:12111@12111
@@ -232,12 +245,13 @@ services:
       --mode reverse:http://owned:7000@7000
       --mode reverse:http://generated-orders:7101@7101
       --mode reverse:http://generated-webhook:7102@7102
+      --mode reverse:http://generated-lifecycle:7103@7103
       --mode reverse:http://crm:80@8090
       -s /observe/addon.py
     environment:
       RECORDINGS_DIR: /recordings
       PSEUDONYM_KEY_FILE: /keys/pseudonym.key  # the company's key (testco/keys/, never committed)
-    ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000", "127.0.0.1:7101:7101", "127.0.0.1:7102:7102", "127.0.0.1:8090:8090"]
+    ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000", "127.0.0.1:7101:7101", "127.0.0.1:7102:7102", "127.0.0.1:7103:7103", "127.0.0.1:8090:8090"]
     volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro"]
 
 volumes:

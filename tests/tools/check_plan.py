@@ -33,6 +33,10 @@ def plan_for(recordings, d, name):
 
 with tempfile.TemporaryDirectory() as d:
     plan = plan_for(os.path.join(FIX, "recordings"), d, "clear")
+    # The capability: the webhook and the n8n flow planned as one service, steps named by what they do.
+    cap = json.loads(subprocess.run([OPTUM, "plan-service", "--model", os.path.join(d, "clear.model.json"), "--recordings",
+                                     os.path.join(FIX, "recordings"), "--deployment", os.path.join(ROOT, "testco", "deployment.json"),
+                                     "--capability", "orders lifecycle", "-f", "json"], check=True, capture_output=True, text=True).stdout)
     # The same recordings, pseudonymised as the recorder writes them at a real company.
     sys.path.insert(0, os.path.join(ROOT, "testco", "observe"))
     from record import Pseudonymiser
@@ -47,6 +51,10 @@ with tempfile.TemporaryDirectory() as d:
                 dst.write(json.dumps(r) + "\n")
     pseudo = plan_for(pdir, d, "pseudo")
 
+check(cap["target"] == "capability:orders lifecycle" and "js:payments_webhook.js" in cap["replaces"] and
+      [s["label"] for s in cap["steps"]] == ["PUT /wp-json/wc/v3/orders/{} (status processing)"] + key["steps"] and
+      cap["preconditions"][0]["value"] == "pending",
+      f"the capability plan: the webhook's step, then the flow's, from a pending order: {[s['label'] for s in cap['steps']]}")
 check(plan["cases"] == 4 and plan["cases_on_main_path"] == 4, f"4 orders, all on the main path: {plan['cases']}, {plan['cases_on_main_path']}")
 check([s["label"] for s in plan["steps"]] == key["steps"], f"steps: {[s['label'] for s in plan['steps']]}")
 by_step = {s["label"]: {f["path"]: f for f in s["fields"]} for s in plan["steps"]}

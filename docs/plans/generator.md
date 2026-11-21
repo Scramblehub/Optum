@@ -100,6 +100,13 @@ The store is files in the repository (one folder per entry: code, tests, `entry.
 G1 comes first, and on its own it's useful: a plan that says, with evidence, what a replacement
 must do is the brief a person would otherwise write by hand.
 
+## Per capability (done, first)
+
+A plan can cover a capability (`--capability`) instead of one component: its implementations are
+planned together, steps named by what they do, so the same work done by different old components
+lines up. The orders-lifecycle capability, one generated service in place of three old components,
+replays 26 of 26 recorded orders equivalent and ran live with every check green.
+
 ## Decisions
 
 - **Languages: many, eventually, by the client's preference.** The service plan is language-neutral

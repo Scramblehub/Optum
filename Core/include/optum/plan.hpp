@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
 
 namespace optum {
 
@@ -20,6 +21,8 @@ struct PlanInputs {
   std::filesystem::path recordings;      // folder of <tool>.jsonl
   std::filesystem::path deployment;      // what runs where (the target's clients)
   std::string target;                    // a component id, e.g. n8n:orders-to-accounting
+  std::vector<std::string> targets;      // or several: a capability's implementations, planned as one
+  std::string capability;                // or a capability's name in the model (its implementations)
 };
 
 nlohmann::ordered_json plan_service(const PlanInputs& in);
