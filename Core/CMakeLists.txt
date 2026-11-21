@@ -20,6 +20,7 @@ add_library(optum_core
   src/model.cpp
   src/plan.cpp
   src/audit.cpp
+  src/retention.cpp
   src/console.cpp
   src/diagnose.cpp
   src/clones.cpp

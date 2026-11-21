@@ -28,3 +28,24 @@ set_tests_properties(cli_check_directory_is_an_error PROPERTIES PASS_REGULAR_EXP
 add_test(NAME cli_disasm_directory_is_an_error
          COMMAND sh -c "$<TARGET_FILE:optum> disasm ${CMAKE_SOURCE_DIR}/tests 2>&1; test $? -eq 1")
 set_tests_properties(cli_disasm_directory_is_an_error PROPERTIES PASS_REGULAR_EXPRESSION "is a directory, not an ELF file")
+
+# optum recordings: expire, delete with proof, verify-deleted, and a broken audit log refused.
+set(REC_DIR ${CMAKE_CURRENT_BINARY_DIR}/cli_recordings)
+add_test(NAME cli_recordings_roundtrip
+         COMMAND sh -c "set -e; d=${REC_DIR}; rm -rf $d $d.audit; mkdir -p $d; \
+printf '%s\\n' '{\"tool\":\"t\",\"started\":\"2020-01-01T00:00:00Z\"}' '{\"tool\":\"t\",\"started\":\"2999-01-01T00:00:00Z\"}' 'not json' > $d/t.jsonl; \
+O=$<TARGET_FILE:optum>; \
+$O recordings expire $d --keep-days 30 --audit $d.audit --dry-run | grep -q 'dry run'; test ! -e $d.audit; \
+$O recordings expire $d --keep-days 30 --audit $d.audit | grep -q '1 records removed'; \
+test $(wc -l < $d/t.jsonl) -eq 2; \
+$O recordings verify-deleted $d --audit $d.audit | grep -q ': ok'; \
+echo '{\"tool\":\"t\",\"started\":\"2020-01-01T00:00:00Z\"}' >> $d/t.jsonl; \
+if $O recordings verify-deleted $d --audit $d.audit; then exit 1; fi; \
+$O recordings delete $d --audit $d.audit --all | grep -q 'removed'; \
+test $(wc -c < $d/t.jsonl) -eq 0; \
+$O audit verify $d.audit | grep -q '2 entries'; \
+sed -i 's/optum recordings/someone else/' $d.audit; \
+if $O recordings delete $d --audit $d.audit --all; then exit 1; fi; \
+if $O recordings delete $d --audit $d.audit; then exit 1; fi; \
+echo done")
+set_tests_properties(cli_recordings_roundtrip PROPERTIES PASS_REGULAR_EXPRESSION "done")

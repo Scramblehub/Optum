@@ -1,0 +1,4 @@
+{
+  "_comment": "How long the orders service keeps each record type. regulated: true means never deleted by retention (tax documents live in the accounting system, kept 6 years by law).",
+  "handled_orders": {"keep_days": 730, "date_column": "handled_at", "regulated": false}
+}

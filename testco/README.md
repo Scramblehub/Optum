@@ -35,8 +35,11 @@ python3 testco/observe/har_import.py session.har --tool 127.0.0.1:8069=accountin
 | Accounting and tax filing | Odoo 18 with Invoicing (database `testco`, login `admin` / `admin`) | 8069 | kept |
 | Automation glue | n8n 1.80 | 5678 | replaced in stage 1 |
 | Web shop | WooCommerce 9.4 on WordPress 6.7 (API: `admin` / `testcoShopApiPassword00`, a fixed test credential) | 8080 | replaced in stage 7 |
+| CRM | EspoCRM 9.3.11 on its own MariaDB (REST API: `admin` / `testcoCrmApiPassword00`, a fixed test credential) | 8090 | replaced in stage 6 |
 
-The other six (spreadsheets, forms, email marketing, scheduling, help desk, CRM) come next.
+The other five (spreadsheets, forms, email marketing, scheduling, help desk) come next. EspoCRM was
+chosen for the CRM: one small PHP image plus a MariaDB (Twenty needs a server, a worker, Postgres and
+Redis), a plain REST API (`/api/v1/Contact`, HTTP Basic), and custom fields addable through the API.
 
 ## The data
 
@@ -64,12 +67,35 @@ python3 testco/check_regulated.py verify     # later: exit 1 if any tax document
 - **Shop**: 8 products, its 302 customers and 2,000 completed orders (every total matches the
   ground truth; the two John Smiths are two customers). WooCommerce is slow to load: ~8 minutes.
 - **Payments** (stripe-mock keeps nothing): 300 checkout calls, as recorded traffic.
+- **CRM** (EspoCRM): the shop's 302 customers as contacts (the same people: the two John Smiths are
+  two contacts, which EspoCRM's own duplicate check would refuse, so the loader skips it), and a
+  custom Contact field, *Loyalty tier*, which nothing fills or reads. Idempotent: a marker account
+  (not a contact) says it's loaded.
 - `data/ids.json` maps each generated record to the id the live tool gave it, for checking what
   Optum finds against the ground truth. Optum never reads it, nor `ground_truth.json`.
 
 Why `check_regulated.py`: Odoo locks a posted invoice's partner and date, but its API still lets
 the total and line prices be overwritten. A tool's own locking isn't evidence that tax documents
 are untouched; a fingerprint before a stage and a comparison after are.
+
+## Retention and deletion
+
+Recordings are kept for a set period and deleted on request, with proof:
+
+```sh
+optum recordings expire testco/recordings --keep-days 30 --audit audit.jsonl [--dry-run]
+optum recordings delete testco/recordings --audit audit.jsonl --tool accounting   # or --before TIME, --client C, --all
+optum recordings verify-deleted testco/recordings --audit audit.jsonl             # exit 1 if a removed line is back
+```
+
+Records are removed by their `"started"` time (records with no parseable time are kept, and counted);
+each touched file is rewritten atomically (temp file, fsync, rename), so no removed record stays in
+it. Each run appends one entry to the hash-chained audit log (`optum audit`) listing, per file, the
+records removed, the SHA-256 of each removed line, a root hash over them, and the file's hash before
+and after; no content goes into the log. It refuses to run if the log is broken. `--client` matches
+a record's `"client"` field or its User-Agent header. Limits, honestly: a tool cannot reach copies it
+didn't make. Backups, snapshots, shipped logs and SSD remanence are outside its guarantee, so the
+company's backups of the recordings folder must expire on the same schedule.
 
 ## The company's glue
 
@@ -80,6 +106,8 @@ are untouched; a fingerprint before a stage and a comparison after are.
 | n8n flow "Orders to accounting" (every 5 minutes) | paid shop orders → an invoice in accounting (if none yet) → the order completed |
 | `nightly_sync.py` | the same job, written before the flow and never switched off |
 | `vip_report.py` | customers with five or more orders; copies two helpers from `nightly_sync.py` |
+| `crm_sync.py` | nightly: the 100 newest shop customers → CRM contacts, if the CRM doesn't know the email |
+| `crm_catchup.py` | weekly: the same job over every shop customer, written by someone who didn't know of `crm_sync.py`; copies its `to_e164` helper |
 | `payments_webhook.js` (container `hooks`) | a "charge succeeded" event → the shop order paid |
 | n8n flow "Abandoned cart reminder" | active, listening on a webhook nothing calls |
 
@@ -100,8 +128,15 @@ events); it's kept out of `company/` because it isn't the company's code.
 **What Optum finds** (`optum diagnose testco/company --adapter "python3 Core/adapters/n8n/optum_n8n.py"`,
 answer key [expected_diagnosis.json](expected_diagnosis.json), checked by a ctest): the flow and the
 nightly script doing the same job (overlapping glue: the same 3 endpoints), and the two copied
-helpers (duplicated logic). The unused cart flow can't be seen from code; that's for the recorded
-traffic.
+helpers (duplicated logic); and, for the CRM, `crm_sync.py` and `crm_catchup.py` doing the same job
+(overlapping glue: the same 2 endpoints) with a copied `to_e164` (duplicated logic). The unused cart flow can't be seen from code; that's for the recorded
+traffic, as is the CRM's unused *Loyalty tier* field (in the CRM's schema, in no request or
+response value: planted waste in the tool, not in the code).
+
+```sh
+docker compose -f testco/compose.yaml exec company python crm_sync.py       # the nightly CRM sync
+docker compose -f testco/compose.yaml exec company python crm_catchup.py    # the weekly catch-up
+```
 
 ## Learning the tools' behaviour (`optum infer`)
 
@@ -271,6 +306,30 @@ python3 testco/platform_drills.py all
 | back up, keep writing, restore | the restore equals the database at the backup, table by table |
 | every migration down, then up, on a copy | the schema identical |
 | the audit table, exported | `optum audit verify`: chain intact |
+
+### Second slice (`feat/platform-2`)
+
+- **revert one change:** a row change audited with its table and key (the orders service does this
+  for `handled_orders`) can be undone with `Platform.revert(seq, actor, reason)`: the row goes back to
+  `before` in one transaction that also audits the revert (naming the reverted seq). If the row is no
+  longer as that change left it, the revert is refused and says what changed.
+- **retention per record type:** a small declared policy per service
+  ([`owned/retention.json`](owned/retention.json): table, `keep_days`, `date_column`, `regulated`),
+  applied with `Platform.apply_retention(policy, actor, dry_run)`. Regulated tables are never
+  touched, nor the platform's own tables; each deletion is audited by count and row keys, never content.
+
+| Drill | Result on the first run |
+|---|---|
+| bulk edit of 4 throwaway rows in one transaction, revert 1 | only that row changed back; the other rows, other tables and earlier audit entries unchanged by digest; chain intact; a row edited since was refused, naming the change |
+| rows aged in a scratch restore of the database, retention applied | dry run deleted nothing; apply deleted exactly the 3 rows past 730 days; a regulated table with old rows untouched; live database unchanged |
+
+Limits: revert handles one row per audit entry (a bulk edit is reverted entry by entry, and the
+caller picks which); the audit must have been written with table and key (older entries are
+refused); retention keys are dates in one column per table; there is no legal-hold or per-person
+erase yet (GDPR is a later slice).
+
+Still to come from the plan: point-in-time recovery, roles, GDPR export and erase, encryption and
+secrets checks, alerts.
 
 Still to come from the plan: point-in-time recovery, reverting one change from the audit, roles,
 retention per record type, GDPR export and erase, encryption and secrets checks, alerts.
