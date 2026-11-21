@@ -1309,6 +1309,8 @@ class Linker {
     emit(id(0), std::move(to), EdgeKind::Imports, Confidence::Exact, imp.line, nlohmann::json::object(), std::move(n));
   }
 
+  std::vector<std::pair<const char*, DefRef>> alts_;  // set per call site by method_calls
+
   void call_edge(const CallSite& cs, DefRef target, Confidence c, const char* via = nullptr,
                  const char* narrowed_by = nullptr) {
     const Def& d = p_.def(target);
@@ -1316,6 +1318,13 @@ class Linker {
     nlohmann::json attrs = nlohmann::json::object();
     if (via) attrs["via"] = via;
     if (narrowed_by) attrs["narrowed_by"] = narrowed_by;
+    {
+      std::vector<std::string> rules;  // other rules that resolve to this target: recorded only
+      for (const auto& [rule, t] : alts_) {
+        if (t == target) rules.push_back(rule);
+      }
+      frontends::set_also_via(attrs, std::move(rules), via);
+    }
     emit(id(cs.attr), p_.id(target), EdgeKind::Calls, c, cs.line, std::move(attrs));
   }
 
@@ -1339,6 +1348,12 @@ class Linker {
   }
 
   void method_calls(const CallSite& cs, const Value& obj, const std::string& name) {
+    alts_.clear();
+    // The method-name rule, for the record, when the receiver's type already found the target.
+    if (obj.kind != Value::Kind::Unknown && !name.starts_with("[") && !name.starts_with("#") &&
+        !is_builtin_method(name, cs.callee.sub[0])) {
+      if (const auto* ms = p_.methods_named(name); ms && ms->size() == 1) alts_.emplace_back("unique_method_name", ms->front());
+    }
     switch (obj.kind) {
       case Value::Kind::This:
       case Value::Kind::Declared: {
@@ -1365,7 +1380,10 @@ class Linker {
         }
         if (auto mth = p_.lookup_method(obj.ref, name)) {
           if (obj.guess) call_edge(cs, *mth, Confidence::Inferred, "return_value");
-          else if (cs.callee.sub[0].kind == Expr::Kind::New) call_edge(cs, *mth, Confidence::Exact);
+          else if (cs.callee.sub[0].kind == Expr::Kind::New) {
+            alts_.emplace_back("local_type", *mth);  // the receiver is typed either way
+            call_edge(cs, *mth, Confidence::Exact);
+          }
           else call_edge(cs, *mth, Confidence::Inferred, "local_type");
         }
         return;
@@ -1414,6 +1432,7 @@ class Linker {
   }
 
   void on_call(const CallSite& cs) {
+    alts_.clear();
     const Expr& callee = cs.callee;
     callbacks(cs);
     if (cs.is_new) {

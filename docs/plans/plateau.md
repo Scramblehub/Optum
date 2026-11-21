@@ -65,8 +65,14 @@ redis, and on libgit2 and jq (fresh).
 
 ## Round 3: first items
 
-- **Multi-path edges.** Every rule that finds the same edge is recorded (`via` stays the first;
-  `also_via` lists the rest); targets are chosen as today, so precision doesn't move. The gate then
+- **Multi-path edges (done).** Every rule that finds the same edge is recorded (`via` stays the
+  primary, chosen as before; `also_via` lists the rest, docs/ir.md); targets are chosen as today,
+  so precision doesn't move. Edges the same call site or different call sites reach by different
+  rules merge their rules (`Graph::add_edge`); within a call site, Python and JS also record
+  `unique_method_name` when the receiver's type found the target, and `local_type` when it was
+  exact through `X().m()`; C records a same-named function-like macro (`macro`). Not run for
+  recording: rules that need a second resolution pass per call (function pointers, overrides,
+  callbacks). `compare.py --sole-support RULE` and per-`via` sole/multi counts. The gate then
   lists, for a rule about to change, the edges whose *only* support is that rule: the ones at risk,
   known before a change ships (round 2's npm regression would have shown up here). Agreement
   between independent rules becomes evidence in its own right.

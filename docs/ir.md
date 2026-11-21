@@ -64,6 +64,14 @@ inside `attrs`, so typos in an adapter's output show up at once.
 
 There is at most one edge per (`from`, `to`, `kind`). Call counts and the like go in `attrs`.
 
+**Rules that found a call: `via` and `also_via`.** A `calls` edge found by an inference rule has
+`attrs.via`, the rule's name (an exact edge has none). When another rule resolves the same
+(caller, callee), it is listed in `attrs.also_via`: an array of rule names, sorted, without
+duplicates and without the `via` itself; absent when there is none. `also_via` only records
+support for an edge that exists: a rule that would reach a different target adds no edge. An edge's
+support is its `via` (or "exact") plus `also_via`; the edges resting on one rule alone are the
+ones at risk when that rule changes (`tests/plateau/compare.py --sole-support RULE`).
+
 ## Locations
 
 ```json
@@ -106,7 +114,9 @@ Ids must be stable between runs, so graphs from different runs and frontends can
 - `name`, `loc` and `frontend`: the first non-empty value is kept.
 - `confidence`: the stronger one is kept (`exact` > `observed` > `inferred`).
 - `attrs`: combined key by key; for the same key, the later graph's value wins.
-- Edges merge by (`from`, `to`, `kind`) with the same rules.
+- Edges merge by (`from`, `to`, `kind`) with the same rules, except `via` and `also_via`: `via`
+  follows the rule above (the later graph's wins), and `also_via` becomes the union of both
+  graphs' `also_via` and of the `via` the merge replaced, minus the surviving `via`.
 
 ## Versioning
 
