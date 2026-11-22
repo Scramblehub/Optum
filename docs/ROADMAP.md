@@ -151,7 +151,7 @@ The gate as set in [plans/phase3.md](plans/phase3.md); the original line, kept f
 reconciles exactly, and the before/after simplicity numbers from section 3.4 of the concept doc
 are reported.
 
-**Alongside Phase 3:** the builder's suite (what a UI builder needs from what Optum learned) and
+**Alongside Phase 3:** the builder's suite (now Optum Suite) (what a UI builder needs from what Optum learned) and
 Optum's console (graphs and monitoring around the architect's questions):
 [plans/builders-suite.md](plans/builders-suite.md).
 

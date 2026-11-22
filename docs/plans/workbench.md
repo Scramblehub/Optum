@@ -1,7 +1,7 @@
-# Plan: the suite as the workbench for the new frontend
+# Plan: Optum Suite, the workbench for the new frontend
 
 *Draft of 2026-11-21, revised the same day after an independent critique. For review before anything
-is built. Extends [builders-suite.md](builders-suite.md): the suite stops being only a page about what
+is built. Extends [builders-suite.md](builders-suite.md): the Suite stops being only a page about what
 Optum learned and becomes the place where a team's new frontend is built, compared with what it
 replaces, and checked live against the model.*
 
@@ -19,13 +19,14 @@ the contract, the rules, a mock back end and a preview (the Develop workspace). 
 
 ## Two sides, two models, one process
 
-Once a stack reaches the dev environment, the work splits in two. Each side has its own model, its
+Once a stack reaches the dev environment, the work splits in two: **Optum Workshop**, the back-end
+process, and **Optum Suite**, the frontend workbench, under the one name Optum. Each side has its own model, its
 own tools and its own permissions. They meet only at a set of versioned, read-only hand-off files.
 
-| | Back-end side | Front-end side |
+| | Optum Workshop: the back end | Optum Suite: the frontend |
 |---|---|---|
-| **what it is** | Optum's process: learning, generation, the gate, the polish session ([polish-layer.md](polish-layer.md)) | the suite: the workbench, its checks and previews (this plan) |
-| **its model** | the polish model, over `optum mcp` on the stack | the suite's model, used only to help build the frontend |
+| **what it is** | learning, generation, the gate, the polish session ([polish-layer.md](polish-layer.md)) | the Suite: the workbench, its checks and previews (this plan) |
+| **its model** | the polish model, over `optum mcp` on the stack | the Suite's model, used only to help build the frontend |
 | **its decision point** | the back-end proposal: the services, flows and data layout (Optum's evidence), then the polish | the frontend proposal: architecture, organisation and hierarchical layers, made on this side from the hand-off files; a separate decision from the back end's |
 | **what the model does** | improves the generated stack (naming, organisation, small fixes) with the Optum engineer and the customer's lead | suggests only: the frontend's architecture, its organisation and layers, and a process or function that would help a flow; explains a check that failed. **It writes no code** |
 | **what it can see** | the stack, the plans, the specs (no recorded values) | the hand-off files and the developers' frontend project; never the stack's internals, the plans or the specs |
@@ -46,7 +47,7 @@ don't offer, the request is classed as in [polish-layer.md](polish-layer.md) §4
 - **nothing like it in the recordings:** a feature service, built by the feature team or the back-end
   crew.
 
-The suite shows the request, its classing and its status. The workspace keeps building against the
+The Suite shows the request, its classing and its status. The workspace keeps building against the
 contract version it names until a person moves it.
 
 **Why split them:**
@@ -58,7 +59,7 @@ contract version it names until a person moves it.
 - **Less to protect on each side.** Frontend developers and contractors get the hand-off files, not
   the back end. The front-end model never sees the stack's internals, and neither model sees recorded
   values or personal data.
-- **Either side can be swapped.** A customer with their own frontend team can skip the suite's model.
+- **Either side can be swapped.** A customer with their own frontend team can skip the Suite's model.
   A stack built another way can still hand off through the same files.
 
 **One process all the same.** It's one engagement, with one pipeline: generate, gate, polish,
@@ -66,7 +67,7 @@ hand-off, build, verify, switch. The hand-off point is a named event in the audi
 stack's commit and its contract version, approved. Both sides' actions go into the same chain, each
 marked with its side and its model.
 
-**For Optum's own code (later):** today the suite is part of the core (`optum suite`, `optum serve`).
+**For Optum's own code (later):** today the Suite is part of the core (`optum suite`, `optum serve`).
 It should become its own component that reads only the hand-off files, so the split holds inside
 Optum as well as at the customer. This is a refactor to plan after the trial, not now.
 
@@ -75,7 +76,7 @@ Optum as well as at the customer. This is a refactor to plan after the trial, no
 | # | Piece | Gives |
 |---|---|---|
 | 1 | `proposal.json` per stage, and the Compare workspace | today and the proposal side by side, with their numbers |
-| 2 | The frontend architecture proposal, a workspace per team front end, and `./suite --dev` | the shape of the frontend, and the developers' own project running inside the suite's preview |
+| 2 | The frontend architecture proposal, a workspace per team front end, and `./suite --dev` | the shape of the frontend, and the developers' own project running inside the Suite's preview |
 | 3 | Checks marked on the preview and as editor links; a language server only if builders ask | problems shown at the element and at the line |
 | 4 | A canary step, measured per side | real cases on the new side before the switch |
 
@@ -84,7 +85,7 @@ Optum as well as at the customer. This is a refactor to plan after the trial, no
 **`proposal.json`**, one per stage, written by the core from what already exists: the model, the
 plan, replay, cost, `optum link`, and the before and after figures. The period slicing that
 `testco/before_after.py` does today moves into `optum model --compare`, so a product artifact
-doesn't depend on a test script. The suite only draws it:
+doesn't depend on a test script. The Suite only draws it:
 
 | Part | Today | Proposed | From |
 |---|---|---|---|
@@ -133,11 +134,11 @@ work/backends/<service>/
 ```
 
 A regeneration that changes a contract produces a new contract version. The workspace keeps building
-against the version it names until someone moves it, and the suite shows what changed between the
+against the version it names until someone moves it, and the Suite shows what changed between the
 two.
 
-**The frontend architecture proposal** (`architecture.md` and `.json` in the workspace). It's the
-front-end side's own decision point, separate from the back-end proposal: the suite's model makes it
+**The frontend architecture proposal** (`architecture.md` and `.json` in the workspace). It's Optum
+Suite's own decision point, separate from the back-end proposal: the Suite's model makes it
 from the hand-off files, with Optum's figures (tasks per role, how often, the lifecycles) as its
 evidence. It is **suggestive only**: architecture, organisation and hierarchical layers, and where a
 process or function would help a flow. Developers adopt it, change it or ignore it; it is never code:
@@ -158,7 +159,7 @@ The developers choose the stack. Optum recommends the one most developers alread
 TypeScript and Vite. The checks need JSX or templates to place their marks on the page (§3), and
 React meets that.
 
-`./suite --dev <team-frontend>` runs the developers' own dev server in the suite's preview pane, with
+`./suite --dev <team-frontend>` runs the developers' own dev server in the Suite's preview pane, with
 hot reload, against the mock back end (which enforces the learned lifecycles as today). It also
 generates the typed clients from the contracts (that's back-end contract, not frontend) and the
 dev-build plugin for the checks. It creates no screens.
@@ -196,7 +197,7 @@ off by default.
 element, in the Scene's marks (red for errors, amber for warnings, never colour alone). Probable
 placements are dashed. Findings that can't be placed (a missing screen) are listed apart.
 
-**The editor.** The suite's light editor for quick edits, and every finding has an "open in editor"
+**The editor.** The Suite's light editor for quick edits, and every finding has an "open in editor"
 link (`vscode://file/...:line`). The findings are also written as JSON for any tool to read. A
 language server, in the C++ core, comes only if builders ask for diagnostics inside the editor.
 

@@ -1,7 +1,7 @@
-# Plan: the polish layer, between generation and the suite
+# Plan: the polish layer, the end of Optum Workshop before Optum Suite
 
 *Draft of 2026-11-22. Where a model, over MCP, makes a generated stack better before developers build
-on it. It sits in step 5 of [engagement.md](engagement.md), between `optum generate` and the suite's
+on it. It sits in step 5 of [engagement.md](engagement.md), between `optum generate` and Optum Suite's
 workbench ([workbench.md](workbench.md)).*
 
 ## Why
@@ -27,7 +27,7 @@ Gate checks (our tools) ── a mistake found ──► back to Optum: fix the 
 Polish: the MCP server opened on the stack; the model improves it, with the person or people
       │ approved
       ▼
-The suite: developers build the frontend on the polished stack
+The Suite: developers build the frontend on the polished stack
       │
       └── a feature no recorded workflow has ──► a feature service, to the feature team or the project's back-end crew
 ```
@@ -111,12 +111,12 @@ The session ends with a summary of what changed and why, kept with the stack.
 **Where the model runs is the customer's choice,** like everything else that touches their code: a
 model service under their data terms, or one hosted in their own environment.
 
-## 3. Into the suite
+## 3. Into Optum Suite
 
-The approved, polished stack is handed off to the front-end side: its contracts, proposals and mock
-back end, as versioned read-only files. The suite has its own, separate model for frontend work,
+The approved, polished stack is handed off to Optum Suite: its contracts, proposals and mock
+back end, as versioned read-only files. The Suite has its own, separate model for frontend work,
 which never sees the stack's internals ([workbench.md](workbench.md), "Two sides"). The polished stack
-is what developers see in the suite. The workbench's checks (the
+is what developers see in the Suite. The workbench's checks (the
 frontend against the back end's contracts and flows) run against the polished stack, with its
 names. From here, changes go through the customer's normal review, and the stack is theirs.
 

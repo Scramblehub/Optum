@@ -80,7 +80,7 @@ step that should need a person's approval.
 - **Regulated records are read, never written,** except by an owned service doing its job
   under the stage's contract. The fingerprint check that runs before and after every stage step
   stays mandatory.
-- **Recording staff's use of a UI** (for the interface work in the builder's suite) is
+- **Recording staff's use of a UI** (for the interface work in Optum Suite) is
   aggregated by role and never kept per person. Where the law requires it (works councils in
   much of the EU, for example) the company consults its staff first.
 

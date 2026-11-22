@@ -1,4 +1,4 @@
-# Plan: the builder's suite and Optum's console
+# Plan: the builder's suite (now Optum Suite) and Optum's console
 
 *Draft of 2026-11-20, for review. Builds on the [Phase 3 plan](phase3.md); a direction still being
 refined, so this is a starting shape, not a commitment.*

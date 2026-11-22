@@ -100,7 +100,7 @@ Frequency isn't importance (a rarely used security approval must stay one step a
 role), so mismatch is a signal per role, never an automatic layout rule. Usage is aggregated by
 role by default, not tracked per person.
 
-This sharpens the builder's suite's "what's used today" and "task maps", and the console's views:
+This sharpens Optum Suite's "what's used today" and "task maps", and the console's views:
 **one graph, several projections** (system map, data, workflows, interface, findings), with a
 selection kept across them. The isometric view suits the system map. Workflow playback (animated
 paths, thicker where more frequent, before and after a change) suits task maps.

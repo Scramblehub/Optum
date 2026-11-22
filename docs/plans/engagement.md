@@ -1,14 +1,30 @@
 # Plan: an engagement, from first call to follow-ups
 
-*Draft of 2026-11-22. What happens, step by step, when a company buys an Optum package for one area
-of its business (a team, a branch). It strings together what the other plans define:
+*Draft of 2026-11-22. What happens, step by step, when a company buys **Optum Teams** for one area
+of its business (a team, a branch). The other services are cut from the same steps (below). It strings together what the other plans define:
 - [access-and-permissions.md](access-and-permissions.md): access by phase;
 - [services-for-teams.md](services-for-teams.md): scope, the two layers, overviews and hooks;
 - [phase3.md](phase3.md): the stages;
-- [workbench.md](workbench.md): the suite as the frontend workbench.
+- [workbench.md](workbench.md): the Suite as the frontend workbench.
 
 It also fills what they leave open. Each step says what exists today and what is still to build.
 It's a paper process, to test on the trial company (~Dec 6–13) before any real one.*
+
+## The names, and what each service covers
+
+**Optum** is the whole. It has two parts:
+- **Optum Workshop:** the back-end process: learning, finding the waste, generating, the gate and the
+  polish.
+- **Optum Suite:** the frontend workbench: the proposal shown, Compare, Develop and the checks.
+
+They meet only at versioned hand-off files ([workbench.md](workbench.md), "Two sides").
+
+| Service | For | Steps it covers |
+|---|---|---|
+| **Optum Solo** | one person, or a small business with one team | all of them, lighter: one sitting for scoping, a shorter observation, usually one stage |
+| **Optum Teams** | one team or branch of a larger company | all of them (this plan) |
+| **Optum Overhaul** | the whole company | Teams, repeated team by team on one company model, with the overviews across them |
+| **Optum Audit** | a company that wants the findings, not the build | 0 to 4 only: we install, observe, learn and present the findings and the proposal. Nothing is built or switched, and the access ends after step 4 |
 
 ## The shape of it
 
@@ -17,8 +33,8 @@ It's a paper process, to test on the trial company (~Dec 6–13) before any real
 | 0 | Scoping and agreement | 1–2 weeks | sponsor, team lead, IT, security, data protection |
 | 1 | Installing Optum | days | IT |
 | 2 | Observing | 2–6 weeks (a full business cycle) | the team, working as usual |
-| 3 | Learning and finding the waste | 1–2 weeks, overlapping 2 | none (results reviewed in the suite) |
-| 4 | The proposal, in the suite | 1 week | sponsor, team lead, the team |
+| 3 | Learning and finding the waste | 1–2 weeks, overlapping 2 | none (results reviewed in the Suite) |
+| 4 | The proposal, in the Suite | 1 week | sponsor, team lead, the team |
 | 5 | Building: back end generated, frontend by developers | per stage | developers |
 | 6 | Security, with the customer | runs alongside 5 | IT, security |
 | 7 | Phasing SaaS out (and integrating what stays) | per stage, timed to the contracts | team lead, finance |
@@ -50,6 +66,9 @@ One team at a time. A second team is a new engagement on the same company model
 - **People data rule, in the contract:** the per-person layer is for design only. It is pseudonymous,
   never shown per named person, and never used to evaluate anyone's performance. Where the law needs
   it (works councils, staff consultation), the company consults first.
+- **Each tool's terms:** what each in-scope tool's terms allow (observing, exporting, automated
+  access, reverse engineering, building a substitute), read and signed off by the customer's counsel
+  ([ip-clean-room.md](ip-clean-room.md)). A tool whose terms forbid observing it isn't observed.
 - **The baseline:** what the team's SaaS costs today, the renewal dates and notice periods (these set
   step 7's timeline), and who approves changes.
 - **Interviews:** the team lead and two or three of the team say how the work runs and what hurts.
@@ -61,7 +80,7 @@ the company answers file, and an engagement checklist template.
 ## 1. Installing Optum
 
 Optum is installed where the company's data already is, never on Optum's servers:
-- **The core** (`optum`, the suite) runs as one unprivileged container or VM in the company's cloud
+- **Optum** (Workshop and Suite) runs as one unprivileged container or VM in the company's cloud
   account or server room. It has a read-only filesystem, no Docker access, and outbound traffic only
   to the hosts in the access plan.
 - **The recorder** sits on the network path to the in-scope systems. The company's operations team
@@ -123,6 +142,22 @@ reviewed scope.
 - **Minimum group size:** no team figure is shown for a group smaller than the agreed minimum.
 - **Nothing leaves the company's environment** unless the company exports it (a report, a count).
 
+**SaaS where we can't see the code.** Most of a team's tools are someone else's servers. Optum
+never needs their code: it learns a tool from what crosses to and from it. How reliable each channel
+is:
+
+| Channel | What it sees | How reliable | State |
+|---|---|---|---|
+| **The company's own code and glue calling a SaaS API** | every call, request and answer, via an egress proxy or the company's API gateway (TLS ended there, with the company's own certificate, on servers the company runs) | **high:** this is how the test company is recorded, and `optum infer` learns each tool's behaviour from it | built (the recorder); the egress profile for real HTTPS SaaS is to build |
+| **Staff using a SaaS in the browser** | the web app's own calls to its back end (its internal API), learnt like any other | **high when captured**; continuous capture needs the company's TLS-inspecting proxy on managed devices, or the managed browser extension | HAR import built; continuous capture to build |
+| **The vendor's own records** | audit logs, event APIs, webhook and integration settings (Stripe's events, a CRM's audit trail) | **high for what they cover;** the only window on what a SaaS does on its own | adapters per vendor, to build |
+| **SaaS talking to SaaS directly** (a payment provider's webhook to the shop, an integration platform) | never crosses the company's network. Seen through the vendors' records (above), and through its *effects*: a record appearing in one tool with no call the company made | **medium:** the effects are reliable, the cause is inferred | the model already lists writes no component made ("outside the code"); a named finding is to build |
+| **Published descriptions** | everything a tool offers (OpenAPI, route indexes, schema endpoints) | **high for the denominator** of how much is used | built (`fetch_contracts.py`, `--contracts`) |
+| **The vendor's internal logic** (a scoring algorithm) | only its outputs, on the customer's own records | **as behaviour only**, and only where the tool's terms allow it ([ip-clean-room.md](ip-clean-room.md)) | by design: rebuilt from the customer's needs, not copied |
+
+The blind spot that's left: work a SaaS does entirely inside itself, with no event, no log and no
+effect in another system. That's what the interviews and the company answers file are for.
+
 **Large programs that run many functions.** A program the team depends on (an in-house system, a
 monolith, a desktop app) isn't watched function by function in production:
 - **Static first:** the graph (`optum graph`, Python, JS/TS, C, binaries) maps every function, call
@@ -168,9 +203,9 @@ person in it under a pseudonymous token.
 **Exists:** all of the commands above. **To build:** the per-person layer in the model and the
 suite (`feat/testco-teams`), and the concentration flag.
 
-## 4. The proposal, in the suite
+## 4. The proposal, in the Suite
 
-The suite shows the results to the sponsor, the team lead and the team:
+The Suite shows the results to the sponsor, the team lead and the team:
 - **Scene:** today's systems against the proposed ones; what's retired, what's kept, what's new.
 - **Flows:** each case's path today against the proposed path, step by step.
 - **Compare** (to build: next suite work): side by side, with the numbers and their basis. This is
@@ -194,19 +229,19 @@ The customer decides: which stage first, which optimizations to rehearse, and wh
   Nothing goes back to the generator after that: the polished stack is the source of truth.
 - **Features no recorded workflow has** become a feature service, built by the feature team or the
   project's back-end crew, and attached through the same contracts ([polish-layer.md](polish-layer.md) §4).
-- **Two sides from here, two models** ([workbench.md](workbench.md), "Two sides"): the back-end side
-  (Optum's process and the polish model) and the front-end side (the suite and its own model, only
+- **Two sides from here, two models** ([workbench.md](workbench.md), "Two sides"): Optum Workshop
+  (the back end, with the polish model) and Optum Suite (the frontend, with its own model, only
   for frontend work). They meet only at versioned, read-only hand-off files: the contracts, the
   proposals and the mock back end. The frontend asks the back end for changes; it never edits it.
 - **Frontend: the developers'.** Optum proposes the architecture (screens per role, what each needs
-  from the back end, the flows) and never writes UI code. The suite's Develop tab is the workbench
+  from the back end, the flows) and never writes UI code. The Suite's Develop tab is the workbench
   ([workbench.md](workbench.md)): their editor, a live view of the frontend so far, and checks.
   - **What the checks are:** after each build, or on demand, Optum checks the frontend against the
     back end's contracts and the proposed flows. Anything broken is marked on the live page itself,
     not only in the editor.
 - **The repository is the customer's from the first commit,** reviewed and merged by their process.
 
-**Exists:** generate, the platform, the suite's base. **To build:** the Develop tab, the live checks,
+**Exists:** generate, the platform, the Suite's base. **To build:** the Develop tab, the live checks,
 and hooks in generated services ([services-for-teams.md](services-for-teams.md)).
 
 ## 6. Security, with the customer
@@ -411,6 +446,9 @@ In order of what an engagement hits first:
 | feature-service template | 5, 12 | [polish-layer.md](polish-layer.md) §4 |
 | OpenTelemetry input and sampling | 2 | when a large program needs it |
 | engagement checklist and runbook templates | 0, 10 | paper first, tried at the trial |
+| egress capture profile for real HTTPS SaaS; continuous browser capture | 2 | the recorder, at a real company |
+| vendor audit-log and event adapters; "effects with no call" finding | 2, 3 | per vendor, as engagements need them |
+| `terms` per system, enforced; terms checklist; `optum provenance`; licences in the function store | 0, 5 | [ip-clean-room.md](ip-clean-room.md) |
 
 ## Decisions for you
 
