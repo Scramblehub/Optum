@@ -285,16 +285,24 @@ proves each one fires: break the sync, see the alert, as the platform drills do 
 
 The overview is where it comes together, not the only place it lives.
 
-**Access for IT and security, per service, least privilege:**
-- **Operate:** IT can restart, roll back a migration, restore a backup or run a drill. It can't read
-  sensitive records.
-- **Investigate:** security can read the security events and the audit, and personal values only
-  through a logged, time-limited break-glass grant that one more person approves.
-- **No cross-reach:** a service's operate and investigate roles reach only that service. Security's
-  tooling never gets the accounting service's data, and the reverse.
+**Who decides security: the customer, never Optum.** Optum doesn't create users, grant
+permissions, or install and configure security tooling on its own. A program that sets up access by
+itself is dangerous (it holds the keys it hands out) and fragile (it breaks when the company's
+identity setup or policies change). The split:
 
-These grants are part of the generated access matrix, tested per role like the others. The
-breach drill also checks that an IT or security credential can't reach what its role excludes.
+| Optum | The customer (their IT and security) |
+|---|---|
+| generates the service's hooks: the events, metrics and logs a monitor or SIEM can use | decides which tools receive them, and wires them up |
+| integrates with what the customer already runs: their identity provider for sign-in (SSO), their roles and groups, their monitoring, their deployment pipeline | owns those systems; Optum gets only what they grant |
+| **proposes** an access policy per service (roles from those observed in the old tool, least privilege, operate apart from investigate, no cross-reach), as reviewable config with the evidence for each line | reviews, changes and applies it, in their own tools, by their own process |
+| proposes monitors and thresholds, each with its evidence | chooses which to run, sets the thresholds, owns the alerts |
+| shows in the console what is configured and what it sees: who could read each sensitive class, the gaps between the proposal and what was applied | controls the console's own access too |
+| checks, read-only, that what runs matches what the customer applied, and says where it doesn't | decides what to do about a difference |
+
+So a generated service starts with no access at all, apart from what the customer's identity
+provider and policy grant it. The breach drill tests the policy the customer applied, not one
+Optum invented. Emergency access (break-glass) and who approves it are the customer's procedure;
+Optum logs its use in the audit chain.
 
 ## A demo company for prospective customers
 
@@ -357,7 +365,7 @@ on the front.
 | 8 | `feat/partition-drills` | Replay, outage, breach and move drills on a mirror, with verdicts and coverage | 1–2 weeks |
 | 9 | Suite and console | A Services view in the builder's suite (services as platforms, boundaries as walls labelled with their degree), and the measures per partition in the console | with 4 and 8 |
 | 10 | `feat/overviews` | The management and the IT/security overviews, generated with the services, read-only, access per view audited | with 7 |
-| 10b | `feat/service-ops` | Hooks and monitors in every generated service (health, metrics, logs, security events, audit export), monitors from measured thresholds with a drill each, OpenTelemetry/SIEM/pager adapters, and the operate and investigate roles with break-glass | with 7 |
+| 10b | `feat/service-ops` | Hooks in every generated service (health, metrics, logs, security events, audit export); integration with the customer's identity provider and monitoring; **proposed** access policies and monitors as reviewable config (the customer applies them); a read-only check that what runs matches what they applied | with 7 |
 | 11 | `feat/demo-company` | The demo: the grown test company run as a scripted, clickable engagement for prospects, one team's stage end to end | after 8 |
 
 **Gate:**
