@@ -12,9 +12,11 @@ opened to the network.
 
 ## Start it
 
+From the repo, `./suite` does everything: it fetches the libraries, builds, and serves the demo. Or by hand:
+
 ```sh
-optum users add admin --role admin --users ~/.config/optum/users.json   # asks for the password
-optum serve --model demo/model.json --recordings demo/recordings --users ~/.config/optum/users.json
+optum serve --model demo/model.json --recordings demo/recordings
+# the first run at a terminal asks for an admin's name and password
 # serving the builder's suite on http://127.0.0.1:8400/
 ```
 
@@ -47,7 +49,10 @@ If a build fails, the last good suite is still served and the page shows the err
 ## Users and sign-in
 
 - **Users file:** `optum users add NAME --role admin|viewer`, `optum users remove NAME`, `optum users
-  list`, each with `--users FILE`.
+  list`. The file is `~/.config/optum/users.json` (or `$XDG_CONFIG_HOME/optum/users.json`); `--users FILE`
+  picks another.
+  - With no admin yet, `optum serve` at a terminal asks for one. Without a terminal it refuses to start,
+    so nobody can be created without a person typing the name and password.
   - Passwords are asked for (or read from stdin), never passed as arguments, and are at least 12
     characters.
   - Only PBKDF2-SHA256 hashes are stored (600,000 iterations, a random salt each), in a file only its

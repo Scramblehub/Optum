@@ -56,6 +56,39 @@ std::string read_password(const std::string& prompt) {
   return pw;
 }
 
+// Where the users file lives unless --users says otherwise: $XDG_CONFIG_HOME/optum/users.json, or
+// ~/.config/optum/users.json.
+std::string default_users_file() {
+  if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) return (std::filesystem::path(x) / "optum" / "users.json").string();
+  if (const char* h = std::getenv("HOME"); h && *h) return (std::filesystem::path(h) / ".config" / "optum" / "users.json").string();
+  return "users.json";
+}
+
+// First run at a terminal: no admin yet, so offer to make one rather than stop. (Not at a terminal,
+// serve refuses as before: nothing is ever created without a person typing it.)
+void first_admin(const std::filesystem::path& file) {
+  for (const auto& u : optum::users_list(file))
+    if (u.value("role", "") == "admin") return;
+  if (!isatty(STDIN_FILENO)) return;
+  std::cerr << "No one can sign in yet: make the first admin (stored in " << file.string() << ", passwords hashed).\n"
+            << "name [admin]: " << std::flush;
+  std::string name;
+  std::getline(std::cin, name);
+  if (name.empty()) name = "admin";
+  for (;;) {
+    const std::string pw = read_password("password for " + name + " (12 characters or more): ");
+    if (read_password("again: ") != pw) { std::cerr << "they don't match; once more\n"; continue; }
+    try {
+      optum::users_add(file, name, "admin", pw);
+      std::cerr << name << " (admin) -> " << file.string() << "\n";
+      return;
+    } catch (const std::exception& e) {
+      std::cerr << e.what() << "\n";
+      if (!std::cin) throw;
+    }
+  }
+}
+
 int write_text(const std::string& text, const std::string& out_path) {
   if (out_path.empty() || out_path == "-") {
     std::cout << text;
@@ -611,19 +644,20 @@ int main(int argc, char** argv) {
   optum::ServeOptions serve_opt;
   auto* serve_cmd = app.add_subcommand("serve", "The builder's suite as a web app: sign-in, the suite, the mock back end, hot reload");
   serve_cmd->footer(
-      "Example: optum serve --model demo/model.json --recordings demo/recordings --users ~/.config/optum/users.json\n"
+      "Example: optum serve --model demo/model.json --recordings demo/recordings (or just ./suite from the repo)\n"
       "Listens on 127.0.0.1 only: open http://127.0.0.1:8400/ (the downloadable app), or reach it through a\n"
-      "Cloudflare Tunnel (the web app; docs/serve.md). Add users first: optum users add NAME --role admin --users FILE");
+      "Cloudflare Tunnel (the web app; docs/serve.md). The first run at a terminal asks for an admin; more: optum users add NAME [--role admin]");
   serve_cmd->add_option("--model", serve_opt.model, "A model from optum model -f json")->required();
   serve_cmd->add_option("--recordings", serve_opt.recordings, "Recorded traffic (watched: a change rebuilds the suite)")->required();
-  serve_cmd->add_option("--users", serve_opt.users, "The users file (optum users add)")->required();
+  serve_opt.users = default_users_file();
+  serve_cmd->add_option("--users", serve_opt.users, "The users file (optum users add)")->capture_default_str();
   serve_cmd->add_option("--port", serve_opt.port, "The port on 127.0.0.1 (0: any free one)")->capture_default_str();
   serve_cmd->add_option("--dev-template", serve_opt.dev_template,
                         "Read the page template from this file on every build and watch it (front-end work)");
   serve_cmd->add_flag("--secure-cookies", serve_opt.secure_cookies, "Mark cookies Secure: when it's reached over https (the tunnel)");
   serve_cmd->add_option("--session-hours", serve_opt.session_hours, "How long a sign-in lasts")->capture_default_str();
 
-  std::string users_file, users_name, users_role = "viewer";
+  std::string users_file = default_users_file(), users_name, users_role = "viewer";
   auto* users_cmd = app.add_subcommand("users", "Who may sign in to optum serve");
   users_cmd->require_subcommand(1);
   auto* users_add = users_cmd->add_subcommand("add", "Add a user, or set an existing one's role and password (asked for, never an argument)");
@@ -632,7 +666,7 @@ int main(int argc, char** argv) {
   auto* users_rm = users_cmd->add_subcommand("remove", "Remove a user");
   users_rm->add_option("name", users_name, "The user name")->required();
   auto* users_ls = users_cmd->add_subcommand("list", "The users and their roles");
-  for (auto* c : {users_add, users_rm, users_ls}) c->add_option("--users", users_file, "The users file")->required();
+  for (auto* c : {users_add, users_rm, users_ls}) c->add_option("--users", users_file, "The users file")->capture_default_str();
 
   std::string disasm_path;
   auto* disasm_cmd = app.add_subcommand("disasm", "Research aid: an ELF binary's functions and instructions, as JSON");
@@ -893,6 +927,7 @@ int main(int argc, char** argv) {
       return write_text(optum::cost_markdown(r), out_path);
     }
     if (*serve_cmd) {
+      first_admin(serve_opt.users);
       serve_opt.log = [](const std::string& line) { std::cerr << line << std::endl; };
       return optum::serve(serve_opt);
     }
