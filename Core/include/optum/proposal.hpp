@@ -57,4 +57,8 @@ struct ProposalInputs {
 nlohmann::ordered_json build_proposal(const ProposalInputs& in);
 std::string proposal_markdown(const nlohmann::ordered_json& proposal);
 
+// Changes beyond like-for-like, each with its evidence, from the plans (poll or schedule -> event,
+// search then create, a read nothing uses) and the model (the same work done more than once).
+// build_proposal lists them; optum next uses them for the next round after a stage.
+nlohmann::ordered_json find_optimizations(const std::vector<nlohmann::ordered_json>& plans, const nlohmann::ordered_json& model);
 }  // namespace optum
