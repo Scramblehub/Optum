@@ -14,6 +14,19 @@ TEST_CASE("infer: ids in paths fold, names don't", "[infer]") {
   CHECK(template_path("/api/v2/users") == "/api/v2/users");
   CHECK(template_path("/x_short/deadbeef") == "/x_short/deadbeef");  // a word, not an id
   CHECK(template_path("") == "");
+  // Generated tokens: 12+ letters and digits with the digits in two or more runs (a spreadsheet's
+  // document id, an Airtable-style table id); names a person gives keep one run at most.
+  CHECK(template_path("/api/docs/eEKiDdnBVq1Py86C9rt6RP/tables/VIPs/records") == "/api/docs/{}/tables/VIPs/records");
+  CHECK(template_path("/api/v2/tables/m1ju4n2rkc1d656/records") == "/api/v2/tables/{}/records");
+  CHECK(template_path("/reports/orders2024/summary") == "/reports/orders2024/summary");
+  CHECK(template_path("/api/v2/subscriptionPlans") == "/api/v2/subscriptionPlans");
+}
+
+TEST_CASE("infer: a generic collection word takes the resource's name from before it", "[infer]") {
+  CHECK(resource_name("/api/docs/{}/tables/VIPs/records") == "VIPs");
+  CHECK(resource_name("/api/v2/tables/{}/records") == "records");  // after an id, the word stays
+  CHECK(resource_name("/wp-json/wc/v3/orders/{}") == "orders");
+  CHECK(resource_name("/api/v1/Contact") == "Contact");
 }
 
 TEST_CASE("infer: a JSON-RPC create is an operation on its model, with the record's fields", "[infer]") {

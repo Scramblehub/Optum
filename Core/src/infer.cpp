@@ -188,6 +188,8 @@ std::string started_of(const json& r) {
 
 }  // namespace
 
+std::string resource_name(const std::string& templated_path) { return resource_of(templated_path); }
+
 std::string template_path(std::string_view path) {
   std::string out;
   std::size_t start = 0;

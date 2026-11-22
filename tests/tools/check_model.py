@@ -23,9 +23,15 @@ with tempfile.TemporaryDirectory() as d:
     code = os.path.join(d, "company")
     shutil.copytree(os.path.join(ROOT, "testco", "company"), code)
     out = os.path.join(d, "model.json")
+    # The fixture's recordings are from before stage 1: the deployment as declared then (nothing retired yet).
+    dep = json.load(open(os.path.join(ROOT, "testco", "deployment.json")))
+    for sys_ in dep["systems"].values():
+        sys_.pop("retired", None)
+    deployment = os.path.join(d, "deployment.json")
+    json.dump(dep, open(deployment, "w"))
     cmd = [OPTUM, "model", code, "--adapter", f"{PY} {os.path.join(ROOT, 'Core', 'adapters', 'n8n', 'optum_n8n.py')}",
            "--recordings", os.path.join(FIX, "recordings"), "--n8n", os.path.join(code, "n8n"),
-           "--deployment", os.path.join(ROOT, "testco", "deployment.json"), "-f", "json", "-o", out]
+           "--deployment", deployment, "-f", "json", "-o", out]
     subprocess.run(cmd, check=True, capture_output=True)
     m = json.load(open(out))
     comps = {c["id"]: c for c in m["components"]}

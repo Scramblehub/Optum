@@ -188,3 +188,15 @@ TEST_CASE("link: scored pairwise against a ground truth, ids compared as text") 
   CHECK(s["miss_sample"][0]["why"] == "no shared identity key");
   CHECK(!link_markdown(r).empty());
 }
+
+TEST_CASE("link: places a person is kept, as far as identity shows") {
+  const auto r = run({src("shop", {{{"id", 1}, {"email", "a@example.com"}}, {{"id", 2}, {"email", "b@example.com"}}}),
+                      src("crm", {{{"id", "c1"}, {"email", "A@example.com"}}, {{"id", "c9"}, {"first_name", "No key"}}}),
+                      src("sheets", {{{"id", "r1"}, {"email", "a@example.com"}}})});
+  const auto& p = r["places"];
+  CHECK(p["people"] == 3);  // a (3 tools), b (shop only), the record with no key (one tool: a lower bound)
+  CHECK(p["by_systems"]["3"] == 1);
+  CHECK(p["by_systems"]["1"] == 2);
+  CHECK(p["max"] == 3);
+  CHECK(p["in_more_than_one"] == 1);
+}

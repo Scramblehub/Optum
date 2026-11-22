@@ -36,8 +36,12 @@ python3 testco/observe/har_import.py session.har --tool 127.0.0.1:8069=accountin
 | Automation glue | n8n 1.80 | 5678 | replaced in stage 1 |
 | Web shop | WooCommerce 9.4 on WordPress 6.7 (API: `admin` / `testcoShopApiPassword00`, a fixed test credential) | 8080 | replaced in stage 7 |
 | CRM | EspoCRM 9.3.11 on its own MariaDB (REST API: `admin` / `testcoCrmApiPassword00`, a fixed test credential) | 8090 | replaced in stage 6 |
+| Shared spreadsheet | Grist 1.7.22 (one default staff identity; `load.py` makes its API key through Grist's own minimal login) | 8484 | replaced in stage 2 |
+| Forms | NocoDB 2026.10.2, an Airtable-like tool: a public sign-up form over a Responses table (admin `admin@testco.example` / `testcoFormsPassword00`, a fixed test credential) | 8086 | replaced in stage 2 |
 
-The other five (spreadsheets, forms, email marketing, scheduling, help desk) come next. EspoCRM was
+The other three (email marketing, scheduling, help desk) come next ([plan](../docs/plans/stages-3-7.md)). The two
+tools' API keys are issued at load time and kept in `data/tool_tokens.json` (mode 0600, never committed), where the
+company's scripts read them. EspoCRM was
 chosen for the CRM: one small PHP image plus a MariaDB (Twenty needs a server, a worker, Postgres and
 Redis), a plain REST API (`/api/v1/Contact`, HTTP Basic), and custom fields addable through the API.
 
@@ -67,6 +71,10 @@ python3 testco/check_regulated.py verify     # later: exit 1 if any tax document
 - **Shop**: 8 products, its 302 customers and 2,000 completed orders (every total matches the
   ground truth; the two John Smiths are two customers). WooCommerce is slow to load: ~8 minutes.
 - **Payments** (stripe-mock keeps nothing): 300 checkout calls, as recorded traffic.
+- **Spreadsheet** (Grist): a document "Customer lists" with a VIPs tab (the 60 hand-kept rows, notes and all) and an
+  empty Leads tab.
+- **Forms** (NocoDB): a base "Marketing" with a Responses table holding the 125 past responses, and a shared
+  "Sign up" form over it, which is where new sign-ups arrive.
 - **CRM** (EspoCRM): the shop's 302 customers as contacts (the same people: the two John Smiths are
   two contacts, which EspoCRM's own duplicate check would refuse, so the loader skips it), and a
   custom Contact field, *Loyalty tier*, which nothing fills or reads. Idempotent: a marker account
@@ -110,6 +118,8 @@ company's backups of the recordings folder must expire on the same schedule.
 | `crm_catchup.py` | weekly: the same job over every shop customer, written by someone who didn't know of `crm_sync.py`; copies its `to_e164` helper |
 | `payments_webhook.js` (container `hooks`) | a "charge succeeded" event → the shop order paid |
 | n8n flow "Abandoned cart reminder" | active, listening on a webhook nothing calls |
+| `leads_sync.py` (hourly) | new sign-up form responses → a CRM contact if the CRM doesn't know the email, and a row on the spreadsheet's Leads tab |
+| `vip_sheet.py` (weekly) | the VIP list (`vip_report.py`'s customers with five or more orders) into the spreadsheet by email, leaving staff's notes alone |
 
 All of it calls the tools by internal names (`shop.testco.internal`, `accounting.testco.internal`,
 ...) that lead to the recording proxy, so every call is recorded and the same endpoint has the same
@@ -207,6 +217,97 @@ maximum).
 Not yet: the owned service is written by hand from the spec, not generated; reconciling replays
 recorded inputs only through live shadowing; and the platform pieces (backups, restore drill)
 come with `feat/platform`.
+
+## Stage 2: the spreadsheet and the forms tool, replaced (`testco/stages/stage2.py`)
+
+The website's sign-up form posts to the forms tool; every hour `leads_sync.py` turns new responses
+into CRM contacts and Leads rows; every week `vip_sheet.py` rewrites the VIP list, where staff keep
+notes. Stage 2 replaces both tools and both scripts with one owned service,
+`owned/lists_service.py` (container `owned-lists`, port 7200, its own database `lists` on the
+platform): a sign-up is kept, its person's CRM contact found or made, one lead per person; the VIP
+list is computed from the shop's orders every 10 minutes with staff notes kept on it.
+
+```sh
+python3 testco/stages/stage2.py import      # the tools' records moved in by identity (optum link), once
+python3 testco/stages/stage2.py shadow      # the form posts to both; the old tools count
+python3 testco/stages/stage2.py day --seed N  # sign-ups, VIP notes, orders; then the company's scheduled scripts
+python3 testco/stages/stage2.py reconcile   # each shadow sign-up against what the old glue did; the VIP lists
+python3 testco/stages/stage2.py switch      # needs 5+ agreeing sign-ups, none differing, the VIP lists equal, every check green
+python3 testco/stages/stage2.py fallback    # the old tools count again; nothing lost (written through while live)
+python3 testco/stages/stage2.py retire      # the spreadsheet (.grist and JSON) and the responses archived; the tools stopped
+python3 testco/stages/stage2.py check       # leads, vips, identity, regulated, contract
+python3 testco/stages/stage2.py resend-failed   # sign-ups the form saw fail, sent again under the same id
+python3 testco/stages/stage2.py measure     # sign-up to CRM contact, old glue against owned service
+```
+
+**One owner per step.** In shadow the old tools hold the data: the form posts to both, the owned
+service keeps the sign-ups and works out what it would do to the CRM (only reading it), and follows
+the staff's notes in the spreadsheet every minute. Live, the owned service holds them and the old
+tools follow: each response is written through to the forms tool and each note and VIP to the
+spreadsheet, so the fallback finds everything there (the old leads script then makes no second
+contact: it finds the one the owned service made). After retire nothing follows.
+
+**The import, by identity.** `import` exports the spreadsheet's VIPs, the form's responses and the
+shop's customers, links them with `optum link` (email, phone with country code; never names), scores
+the links against the ground truth (in the live tools' ids, through `data/ids.json`: Optum itself
+never reads either) and moves every record with an identity key into the owned service, once. The
+checks keep its precision ≥ 99% with no false link.
+
+**The checks**, after every step:
+- **leads:** every sign-up kept (in the forms tool or the owned service), its person exactly one CRM
+  contact: existing customers signing up never get a second one, and an email typed with a capital
+  and a stray space is still the same person;
+- **vips:** where the VIP list is kept now, it equals the shop's customers with five or more
+  completed orders (the spreadsheet holds counts as text: compared as numbers), with every note
+  staff wrote;
+- **identity**, **regulated** and **contract** (the owned service's CRM writes and contact fields
+  within the old glue's, from the recordings).
+
+Approvals: two people for switch and retire (personal data moves); on the test bench, `--test-bench`
+uses the automated approver, in a separate test-bench log, marked as such.
+
+**First run (2026-11-22):** import (139 responses, 264 VIP rows; link precision 1.0, recall 0.979, no
+false link), shadow with two days (16 sign-ups agreeing, the VIP lists equal), switch, a live day,
+fallback with a day on the old tools, switch again, a live day, retire, two days after: 62 sign-ups
+by 59 people, each one CRM contact; 251 VIPs; 17 staff notes kept; every check green at every step.
+Sign-up to CRM contact: **1.56 s** median for the owned service; the old glue's **7 s** here is only
+how soon the scripted day ran it (it is hourly in the company).
+
+The retire found a bug: the owned service kept writing through to the tools it had just retired,
+so the first day after retire failed 8 sign-ups (kept, but answered 500). Fixed (nothing follows
+after retire), and the 8 recovered by `resend-failed`: each finished once, as its claim allows.
+Two learning gaps in the core showed up too and are fixed: generated ids such as Grist's document
+ids weren't folded in endpoints, and a generic last segment (`/tables/VIPs/records`) named the
+resource "records" instead of the table.
+
+## Before and after (`testco/before_after.py`)
+
+```sh
+python3 testco/before_after.py      # writes data/before_after/{stage1,stage2,both,places}.md and .json
+```
+
+Slices the recordings at each stage's shadow and retire, declares the deployment as it was in each
+period (a system retired later still paid for), leaves retired glue out of the code, and compares
+with `optum model --compare` ([docs/simplicity.md](../docs/simplicity.md)). Places a customer is
+kept are measured from what the systems hold, not from traffic: every system's people linked by
+`optum link`, the same live shop, CRM and accounting on both sides.
+
+| | Before stage 1 | After stage 2 |
+|---|---|---|
+| services paid for | 8 | 5 |
+| glue components | 7 | 2 |
+| lines of glue | 191 | 66 |
+| automation flow nodes | 10 | 0 |
+
+| Places a customer is kept (stage 2) | Before | After |
+|---|---|---|
+| systems holding people | 5 | 4 |
+| most places one person is kept | 5 | 4 |
+| people kept in 5 places | 71 | 0 |
+
+The traffic-based figures (systems seen keeping customers, integrations) depend on how long each
+window was watched, and the windows here are minutes against a day: `optum model --compare` warns,
+and they are left out of this table.
 
 ## What could go: `optum model`
 
@@ -345,9 +446,6 @@ erase yet (GDPR is a later slice).
 
 Still to come from the plan: point-in-time recovery, roles, GDPR export and erase, encryption and
 secrets checks, alerts.
-
-Still to come from the plan: point-in-time recovery, reverting one change from the audit, roles,
-retention per record type, GDPR export and erase, encryption and secrets checks, alerts.
 
 ## A plan for a replacement (`optum plan-service`)
 
@@ -504,6 +602,19 @@ is counted (an hour a month running the nightly script by hand, which the model 
 a person): then owning costs 44% less, break-even after 5.6 months (**replace**), and it flips back
 if upkeep passes 0.9 hours a month. Both answers rest on assumptions a real company would set; the
 report says so.
+
+Stage 2's case counts sign-ups, not orders (`"volume": {"case": "sign-up", "cases_per_month": N}`):
+
+```sh
+python3 testco/measure_costs.py --stage 2 --orders 0 --signups 30 -o testco/costs/stage2-measurements.json
+optum cost --measurements testco/costs/stage2-measurements.json --inputs testco/costs/stage2-inputs.json
+```
+
+Measured over 30 sign-ups: the lists service uses about 0.03 vCPU and 32 MB, its database 9 MB. The
+spreadsheet cancels nothing (it comes with the office suite kept for email: counted as 0); the forms
+tool is a made-up 25 a month, and an hour a month of staff tidying the sheet is an assumption. With
+those, owning costs 33 a month against 65 (49% less), break-even after 5 months (**replace**); it
+flips if upkeep passes about an hour a month, or if the old side really costs under 42.
 
 ## One service per capability
 
