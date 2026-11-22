@@ -17,6 +17,58 @@ the contract, the rules, a mock back end and a preview (the Develop workspace). 
 - a real project to build the frontend in, with an editor they already use;
 - being told, on the rendered page itself, where the frontend breaks the model's rules.
 
+## Two sides, two models, one process
+
+Once a stack reaches the dev environment, the work splits in two. Each side has its own model, its
+own tools and its own permissions. They meet only at a set of versioned, read-only hand-off files.
+
+| | Back-end side | Front-end side |
+|---|---|---|
+| **what it is** | Optum's process: learning, generation, the gate, the polish session ([polish-layer.md](polish-layer.md)) | the suite: the workbench, its checks and previews (this plan) |
+| **its model** | the polish model, over `optum mcp` on the stack | the suite's model, used only to help build the frontend |
+| **what the model does** | improves the generated stack (naming, organisation, small fixes) with the Optum engineer and the customer's lead | helps developers build screens against the contracts and the architecture proposal: explains a check that failed, suggests how to structure a screen, writes alongside them in their project |
+| **what it can see** | the stack, the plans, the specs (no recorded values) | the hand-off files and the developers' frontend project; never the stack's internals, the plans or the specs |
+| **what it can write** | the polish session's branch of the stack | the developers' project, as they direct it |
+| **who works there** | the Optum project team (back-end crew), the customer's IT lead or CTO | the developers building the frontend (the customer's, or a contractor's) |
+
+**The hand-off: the only thing that crosses.** Each file is versioned and read-only on the front-end
+side:
+- the contracts (`openapi.json`, `types.ts`) of the approved, polished stack;
+- each stage's `proposal.json` and the frontend architecture proposal;
+- the mock back end, which enforces the learned lifecycles;
+- the rules the UI must respect, and the check results.
+
+**Front end to back end: requests, never edits.** When the frontend needs something the contracts
+don't offer, the request is classed as in [polish-layer.md](polish-layer.md) §4 and routed:
+- **a change to an existing step:** a contract change, made by the back-end crew in the stack, which
+  produces a new contract version;
+- **nothing like it in the recordings:** a feature service, built by the feature team or the back-end
+  crew.
+
+The suite shows the request, its classing and its status. The workspace keeps building against the
+contract version it names until a person moves it.
+
+**Why split them:**
+- **Optum develops as two products.** The back-end process (learning, generation, the gate) and the
+  suite change at their own pace, joined by a versioned interface. A change to one doesn't break the
+  other, and each can be tested on its own.
+- **Each model's job is small and focused.** A model sees only what its side needs, which suits small
+  models and keeps their mistakes local.
+- **Less to protect on each side.** Frontend developers and contractors get the hand-off files, not
+  the back end. The front-end model never sees the stack's internals, and neither model sees recorded
+  values or personal data.
+- **Either side can be swapped.** A customer with their own frontend team can skip the suite's model.
+  A stack built another way can still hand off through the same files.
+
+**One process all the same.** It's one engagement, with one pipeline: generate, gate, polish,
+hand-off, build, verify, switch. The hand-off point is a named event in the audit chain: the polished
+stack's commit and its contract version, approved. Both sides' actions go into the same chain, each
+marked with its side and its model.
+
+**For Optum's own code (later):** today the suite is part of the core (`optum suite`, `optum serve`).
+It should become its own component that reads only the hand-off files, so the split holds inside
+Optum as well as at the customer. This is a refactor to plan after the trial, not now.
+
 ## The order (agreed 2026-11-21)
 
 | # | Piece | Gives |
@@ -73,7 +125,9 @@ work/<team-frontend>/
   frontend/            the developers' project (theirs: Optum never writes here)
   checks/              the last check results, and suppressions with their reasons (theirs)
 work/backends/<service>/
-  generated/           a generated service (read-only; regenerated from its plan)
+  generated/           a generated service before its gate and polish (read-only; regenerated from its plan)
+  polished/            after the gate and the polish session: the source of truth, never regenerated over
+                       (polish-layer.md)
   owned/               a hand-built service, where a plan isn't complete yet (theirs: never regenerated over)
 ```
 

@@ -110,7 +110,10 @@ model service under their data terms, or one hosted in their own environment.
 
 ## 3. Into the suite
 
-The approved, polished stack is what developers see in the suite. The workbench's checks (the
+The approved, polished stack is handed off to the front-end side: its contracts, proposals and mock
+back end, as versioned read-only files. The suite has its own, separate model for frontend work,
+which never sees the stack's internals ([workbench.md](workbench.md), "Two sides"). The polished stack
+is what developers see in the suite. The workbench's checks (the
 frontend against the back end's contracts and flows) run against the polished stack, with its
 names. From here, changes go through the customer's normal review, and the stack is theirs.
 

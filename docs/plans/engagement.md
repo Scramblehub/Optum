@@ -194,6 +194,10 @@ The customer decides: which stage first, which optimizations to rehearse, and wh
   Nothing goes back to the generator after that: the polished stack is the source of truth.
 - **Features no recorded workflow has** become a feature service, built by the feature team or the
   project's back-end crew, and attached through the same contracts ([polish-layer.md](polish-layer.md) §4).
+- **Two sides from here, two models** ([workbench.md](workbench.md), "Two sides"): the back-end side
+  (Optum's process and the polish model) and the front-end side (the suite and its own model, only
+  for frontend work). They meet only at versioned, read-only hand-off files: the contracts, the
+  proposals and the mock back end. The frontend asks the back end for changes; it never edits it.
 - **Frontend: the developers'.** Optum proposes the architecture (screens per role, what each needs
   from the back end, the flows) and never writes UI code. The suite's Develop tab is the workbench
   ([workbench.md](workbench.md)): their editor, a live view of the frontend so far, and checks.
