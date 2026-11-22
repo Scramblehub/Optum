@@ -249,6 +249,53 @@ These overviews are generated with the services, from the same model, so they ca
 what runs. Neither view can change data in the team services. Changes go through the services and
 their approvals.
 
+## Hooks and monitors in every service
+
+A view isn't enough for IT and security: they need access, permissions and tools for each system
+they look after. So every generated service comes with its monitoring and its operational access
+built in, generated from the same model, in the same commit as the service, and tested by the
+same drills. Nothing is added by hand afterwards, so nothing drifts.
+
+**What each service emits** (the platform standards' "knowing it works", made concrete):
+
+| Hook | What | Generated from |
+|---|---|---|
+| health | liveness and readiness, with each dependency checked (its store, the kept systems it calls) | the plan's dependencies |
+| metrics | cases, time per step, errors per operation, queue and claim backlogs, sync staleness per link | the plan's steps; the sync links |
+| logs | structured, one line per step with the case id carried across services; personal values pseudonymised as in the recordings | the platform |
+| security events | sign-ins, permission denials, access to each sensitive class (who read what, when), admin actions, approvals used, unusual volume | the sensitivity classes; the roles |
+| audit export | the hash-chained audit, streamable, with its head published elsewhere so it can't be quietly rewritten | the platform's audit |
+
+**Monitors** are generated per service from what is known about it, not from generic templates:
+- an error rate above what the recordings showed;
+- a step slower than its measured time;
+- a sync link staler than its contract;
+- a claim stuck past its lease;
+- an audit chain that doesn't verify;
+- a sensitive class read by someone outside the roles that did so before;
+- a kept system answering in a shape its contract doesn't have.
+
+Each monitor names the evidence its threshold came from, and the company can change it. A drill
+proves each one fires: break the sync, see the alert, as the platform drills do today.
+
+**Into the tools IT and security already use.** Adapters, not a new console to learn:
+- metrics and traces through OpenTelemetry (so Prometheus, Grafana or Datadog);
+- security events to their SIEM (syslog or OTLP);
+- alerts to their pager or chat.
+
+The overview is where it comes together, not the only place it lives.
+
+**Access for IT and security, per service, least privilege:**
+- **Operate:** IT can restart, roll back a migration, restore a backup or run a drill. It can't read
+  sensitive records.
+- **Investigate:** security can read the security events and the audit, and personal values only
+  through a logged, time-limited break-glass grant that one more person approves.
+- **No cross-reach:** a service's operate and investigate roles reach only that service. Security's
+  tooling never gets the accounting service's data, and the reverse.
+
+These grants are part of the generated access matrix, tested per role like the others. The
+breach drill also checks that an IT or security credential can't reach what its role excludes.
+
 ## A demo company for prospective customers
 
 The test company becomes the demo: a made-up business, run end to end, to show a prospect what an
@@ -310,6 +357,7 @@ on the front.
 | 8 | `feat/partition-drills` | Replay, outage, breach and move drills on a mirror, with verdicts and coverage | 1–2 weeks |
 | 9 | Suite and console | A Services view in the builder's suite (services as platforms, boundaries as walls labelled with their degree), and the measures per partition in the console | with 4 and 8 |
 | 10 | `feat/overviews` | The management and the IT/security overviews, generated with the services, read-only, access per view audited | with 7 |
+| 10b | `feat/service-ops` | Hooks and monitors in every generated service (health, metrics, logs, security events, audit export), monitors from measured thresholds with a drill each, OpenTelemetry/SIEM/pager adapters, and the operate and investigate roles with break-glass | with 7 |
 | 11 | `feat/demo-company` | The demo: the grown test company run as a scripted, clickable engagement for prospects, one team's stage end to end | after 8 |
 
 **Gate:**
