@@ -365,6 +365,20 @@ On stage 1, the tax invoice is derived from the order, and regulated: never merg
 reports, the proposal also lists the pairs of systems that hold the same people (after stage 2: the
 CRM and the owned lists service share 303), which is where references would cut copies.
 
+**Optimizations: beyond like-for-like.** The proposed layout does exactly what the old glue did, so the
+replay can prove it. Changes beyond that are listed apart, each with its evidence, what it needs and its
+status. None is in the layout: each is a choice, trusted only once a replay of the changed service
+agrees. Found from the plans and the model:
+- **start on the event, not a poll:** the leads glue polled the forms tool (4 reads, a median 225 s
+  apart here; hourly in the company); the orders flow's work followed the payment webhook in 14 cases;
+- **combine search and create:** the CRM contact is made only when the search found nothing (18 and
+  20 cases): one create-if-missing call, if the CRM offers one;
+- **a read nothing uses:** the orders flow's invoice count is never referenced by a later step. It may
+  be a guard for a case the recordings never show, so it's a question for a person, not a removal;
+- **the same work, done more than once:** the n8n flow and the nightly script each do billing, setting
+  orders completed and the shop-to-accounting sync. The webhook, which only sets orders to processing,
+  splits the lifecycle with them and isn't counted as a duplicate.
+
 Without `--after` (before a stage has run), the numbers are projected from the plans and the
 retirements, and they matched what stage 2 later measured. A component the stage leaves in place that
 still uses a retired system is flagged. Without `--hand-built "lists service=py:vip_sheet"`, stage 2's
