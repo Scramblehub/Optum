@@ -26,6 +26,7 @@
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
 #include "optum/proposal.hpp"
+#include "optum/scorecard.hpp"
 #include "optum/link.hpp"
 #include "optum/suite.hpp"
 #include "optum/serve.hpp"
@@ -664,6 +665,26 @@ int main(int argc, char** argv) {
   proposal_cmd->add_option("-f,--format", prop_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   proposal_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string sc_label = "now", sc_model, sc_link, sc_cost, sc_proposal, sc_history, sc_format = "markdown";
+  std::vector<std::string> sc_replays, sc_scores;
+  bool sc_no_record = false;
+  auto* scorecard_cmd = app.add_subcommand("scorecard", "Every number Optum produces, in one place, with its basis and its trend");
+  scorecard_cmd->footer(
+      "Example: optum scorecard --label \"after stage 2\" --model model.json --link link.json --cost cost.json \\\n"
+      "           --replay leads.replay.json --proposal proposal.json --history scorecards.jsonl\n"
+      "Every value is copied from its report; with --history, this run is appended and each metric shows its change since the last.");
+  scorecard_cmd->add_option("--label", sc_label, "What this scorecard is of (a stage, a date)")->capture_default_str();
+  scorecard_cmd->add_option("--model", sc_model, "optum model -f json");
+  scorecard_cmd->add_option("--link", sc_link, "optum link over the systems' people");
+  scorecard_cmd->add_option("--cost", sc_cost, "optum cost -f json");
+  scorecard_cmd->add_option("--replay", sc_replays, "optum replay run -f json (repeatable)");
+  scorecard_cmd->add_option("--proposal", sc_proposal, "optum proposal -f json");
+  scorecard_cmd->add_option("--score", sc_scores, "NAME=FILE: optum score --json (repeatable)");
+  scorecard_cmd->add_option("--history", sc_history, "A JSON-lines file of earlier scorecards: trends from it, this one appended");
+  scorecard_cmd->add_flag("--no-record", sc_no_record, "Read the history but don't append this run");
+  scorecard_cmd->add_option("-f,--format", sc_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  scorecard_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   auto* cost_cmd = app.add_subcommand("cost", "A stage's business case: owning against the SaaS, every line with its basis");
   cost_cmd->footer(
       "Example: python3 testco/measure_costs.py --orders 8     (measured, on the test company)\n"
@@ -1039,6 +1060,56 @@ int main(int argc, char** argv) {
       const auto r = optum::build_proposal(pin);
       if (prop_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::proposal_markdown(r), out_path);
+    }
+    if (*scorecard_cmd) {
+      auto load = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::ordered_json::parse(in);
+        } catch (const nlohmann::json::exception& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      optum::ScorecardInputs sci;
+      sci.label = sc_label;
+      if (!sc_model.empty()) sci.model = load(sc_model);
+      if (!sc_link.empty()) sci.link = load(sc_link);
+      if (!sc_cost.empty()) sci.cost = load(sc_cost);
+      if (!sc_proposal.empty()) sci.proposal = load(sc_proposal);
+      for (const auto& f : sc_replays) sci.replays.push_back(load(f));
+      for (const auto& s : sc_scores) {
+        const auto eq = s.find('=');
+        if (eq == std::string::npos || eq == 0) throw optum::IrError("--score: NAME=FILE, got " + s);
+        sci.scores.emplace_back(s.substr(0, eq), load(s.substr(eq + 1)));
+      }
+      if (!sc_history.empty() && std::filesystem::exists(sc_history)) {
+        std::ifstream hin(sc_history);
+        std::string line;
+        for (int n = 1; std::getline(hin, line); ++n) {
+          if (line.empty()) continue;
+          try {
+            sci.history.push_back(nlohmann::ordered_json::parse(line));
+          } catch (const nlohmann::json::exception& e) {
+            throw optum::IrError(sc_history + ":" + std::to_string(n) + ": invalid JSON: " + e.what());
+          }
+        }
+      }
+      auto card = optum::build_scorecard(sci);
+      if (!sc_history.empty() && !sc_no_record) {
+        auto stamped = card;
+        stamped["recorded_at"] = [] {
+          const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+          char buf[32];
+          std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&t));
+          return std::string(buf);
+        }();
+        std::ofstream hout(sc_history, std::ios::app);
+        hout << stamped.dump() << "\n";
+        if (!hout) throw optum::IrError(sc_history + ": cannot append");
+      }
+      if (sc_format == "json") return write_text(card.dump(indent) + "\n", out_path);
+      return write_text(optum::scorecard_markdown(card), out_path);
     }
     if (*cost_cmd) {
       std::ifstream mi(cost_measurements), ii(cost_inputs);
