@@ -8,7 +8,7 @@ so the ground truth can be checked against what Optum finds. Optum never reads t
 ground_truth.json): it learns from the tools themselves.
 
 Idempotent: run twice, it loads once (accounting checks for a marker partner, the shop for its products,
-the CRM for a marker account).
+the CRM for a marker account, the sheets and forms tools for the document and table they made).
 """
 import argparse
 import base64
@@ -25,6 +25,12 @@ SHOP = PROXY + ":8080/wp-json/wc/v3"
 SHOP_AUTH = "Basic " + base64.b64encode(b"admin:testcoShopApiPassword00").decode()  # fixed test credential (shop/setup.sh)
 CRM = PROXY + ":8090/api/v1"
 CRM_AUTH = "Basic " + base64.b64encode(b"admin:testcoCrmApiPassword00").decode()  # fixed test credential (compose.yaml)
+SHEETS = PROXY + ":8484"
+FORMS = PROXY + ":8086"
+FORMS_LOGIN = {"email": "admin@testco.example", "password": "testcoFormsPassword00"}  # fixed test credential (compose.yaml)
+# The tools' API keys, made at load time (Grist and NocoDB issue them; nothing fixed to commit). The
+# company's scripts read them from here, as a company's would from its secrets store.
+TOKENS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tool_tokens.json")
 MARKER = "testco-loaded"
 # Our own harness (loading, checks) labels its requests, so the proxy can tell them from the
 # company's traffic and Optum doesn't learn from its own test tools (testco/README.md).
@@ -207,10 +213,106 @@ def load_payments(data, ids):
     print(f"payments: {n} checkout calls recorded (stripe-mock answers in Stripe's shape and keeps nothing)")
 
 
+def api(base, method, path, payload=None, headers=None):
+    req = urllib.request.Request(base + path, None if payload is None else json.dumps(payload).encode(), method=method,
+                                 headers={"Content-Type": "application/json", **(headers or {}), **HARNESS})
+    return json.loads(urllib.request.urlopen(req, timeout=300).read() or b"null")
+
+
+def tokens():
+    return json.load(open(TOKENS)) if os.path.exists(TOKENS) else {}
+
+
+def save_tokens(t):
+    os.makedirs(os.path.dirname(TOKENS), exist_ok=True)
+    fd = os.open(TOKENS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(t, f, indent=1)
+
+
+def grist_key():
+    """Grist has no login system here: one default staff identity. Its minimal login gives a session,
+    and the session makes an API key (once; kept in data/tool_tokens.json)."""
+    import http.cookiejar
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener.open(urllib.request.Request(SHEETS + "/login", headers=HARNESS), timeout=60).read()
+    req = urllib.request.Request(SHEETS + "/api/profile/apiKey", b"{}", method="POST",
+                                 headers={"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", **HARNESS})
+    return opener.open(req, timeout=60).read().decode().strip().strip('"')
+
+
+SHEET_COLUMNS = {
+    "VIPs": ["email", "first_name", "last_name", "orders", "notes"],
+    "Leads": ["email", "first_name", "last_name", "source", "response_id"],
+}
+
+
+def load_sheets(data, ids):
+    """The hand-kept spreadsheet (Google Sheets' role): a document "Customer lists" with the VIP list
+    staff keep notes on, and a Leads tab the forms glue appends to."""
+    t = tokens()
+    if "sheets" not in t:
+        t["sheets"] = {"key": grist_key()}
+        save_tokens(t)
+    auth = {"Authorization": "Bearer " + t["sheets"]["key"]}
+    if t["sheets"].get("doc"):
+        print("sheets: already loaded")
+        return
+    started = time.time()
+    ws = api(SHEETS, "GET", "/api/orgs/current/workspaces", headers=auth)[0]["id"]
+    doc = api(SHEETS, "POST", f"/api/workspaces/{ws}/docs", {"name": "Customer lists"}, headers=auth)
+    api(SHEETS, "POST", f"/api/docs/{doc}/tables", {"tables": [
+        {"id": name, "columns": [{"id": c, "fields": {"label": c}} for c in cols]} for name, cols in SHEET_COLUMNS.items()]},
+        headers=auth)
+    rows = data["records"]
+    made = api(SHEETS, "POST", f"/api/docs/{doc}/tables/VIPs/records", {"records": [
+        {"fields": {"email": r["email"], "first_name": r["first_name"], "last_name": r["last_name"], "notes": r["notes"]}}
+        for r in rows]}, headers=auth)["records"]
+    ids["sheets"] = {str(r["id"]): m["id"] for r, m in zip(rows, made)}
+    t["sheets"]["doc"] = doc
+    save_tokens(t)
+    print(f"sheets: document {doc}, {len(made)} VIP rows in {time.time() - started:.0f} s")
+
+
+def load_forms(data, ids):
+    """The forms tool (Typeform's role): a base "Marketing" with a Responses table and a public sign-up
+    form over it. Past responses are loaded as the table's rows; new ones arrive through the form."""
+    t = tokens()
+    jwt = api(FORMS, "POST", "/api/v1/auth/user/signin", FORMS_LOGIN)["token"]
+    if "forms" not in t:
+        t["forms"] = {"token": api(FORMS, "POST", "/api/v1/tokens", {"description": "company scripts"},
+                                   headers={"xc-auth": jwt})["token"]}
+        save_tokens(t)
+    if t["forms"].get("table"):
+        print("forms: already loaded")
+        return
+    started = time.time()
+    auth = {"xc-auth": jwt}
+    base = api(FORMS, "POST", "/api/v2/meta/bases", {"title": "Marketing"}, headers=auth)["id"]
+    cols = [{"column_name": c, "title": c, "uidt": "SingleLineText"} for c in ("first_name", "last_name", "email", "how_did_you_hear")]
+    table = api(FORMS, "POST", f"/api/v2/meta/bases/{base}/tables", {"table_name": "responses", "title": "Responses", "columns": cols},
+                headers=auth)["id"]
+    view = api(FORMS, "POST", f"/api/v2/meta/tables/{table}/forms", {"title": "Sign up"}, headers=auth)["id"]
+    uuid = api(FORMS, "POST", f"/api/v2/meta/views/{view}/share", {}, headers=auth)["uuid"]
+    recs = data["records"]
+    ids["forms"] = {}
+    tok = {"xc-token": t["forms"]["token"]}
+    for i in range(0, len(recs), 100):
+        batch = recs[i:i + 100]
+        made = api(FORMS, "POST", f"/api/v2/tables/{table}/records", [
+            {"first_name": r["first_name"], "last_name": r["last_name"], "email": r["email"],
+             "how_did_you_hear": r["answers"].get("how_did_you_hear")} for r in batch], headers=tok)
+        ids["forms"].update({str(r["id"]): m["Id"] for r, m in zip(batch, made)})
+    t["forms"].update({"base": base, "table": table, "form": uuid})
+    save_tokens(t)
+    print(f"forms: base {base}, table {table}, public form {uuid}, {len(recs)} past responses in {time.time() - started:.0f} s")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
-    ap.add_argument("--tools", default="shop,accounting,payments,crm")
+    ap.add_argument("--tools", default="shop,accounting,payments,crm,sheets,forms")
     a = ap.parse_args()
     ids_path = os.path.join(a.data, "ids.json")
     ids = json.load(open(ids_path)) if os.path.exists(ids_path) else {}
@@ -224,6 +326,10 @@ def main():
             load_payments(data, ids)
         elif tool == "crm":
             load_crm(data, ids)
+        elif tool == "sheets":
+            load_sheets(data, ids)
+        elif tool == "forms":
+            load_forms(data, ids)
         else:
             print(f"{tool}: no loader yet")
     json.dump(ids, open(ids_path, "w"), indent=1)

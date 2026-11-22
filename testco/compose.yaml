@@ -132,6 +132,29 @@ services:
       retries: 60
       start_period: 30s
 
+  # Replaced in stage 2: shared spreadsheets (Google Sheets' role). Grist, signed in as one default
+  # staff identity (no login system: the API key is made through its own minimal login, by load.py).
+  sheets:
+    image: gristlabs/grist:1.7.22
+    environment:
+      GRIST_DEFAULT_EMAIL: staff@testco.example
+      GRIST_SINGLE_ORG: testco
+      GRIST_IN_SERVICE: "true"
+      GRIST_FORCE_LOGIN: "true"
+      GRIST_TELEMETRY_LEVEL: "off"
+      GRIST_ALLOW_AUTOMATIC_VERSION_CHECKING: "false"
+    volumes: [sheets-data:/persist]
+
+  # Replaced in stage 2: forms (Typeform's role). NocoDB, an Airtable-like tool whose shared form
+  # views are how many companies run their sign-up forms; responses land in one of its tables.
+  forms:
+    image: nocodb/nocodb:2026.10.2
+    environment:
+      NC_ADMIN_EMAIL: admin@testco.example  # fixed test credential, like the others here
+      NC_ADMIN_PASSWORD: testcoFormsPassword00
+      NC_DISABLE_TELE: "true"
+    volumes: [forms-data:/usr/app/data]
+
   # The company's own code (the glue Optum analyses and, in stage 1, replaces): its Python
   # scripts, and its payments webhook (Node). Both call the tools by their internal names.
   company:
@@ -170,6 +193,20 @@ services:
     environment:
       MODE: shadow
       OWNED_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/owned
+      PYTHONPATH: /platform
+    volumes: ["./company:/company:ro", "./owned:/owned:ro", "./data:/data", "../Core/platform/python:/platform:ro"]
+
+  # The owned lists service (stage 2): replaces the spreadsheet and the forms tool, with their glue.
+  owned-lists:
+    build: ./company
+    user: "1000:1000"
+    command: ["python", "/owned/lists_service.py"]
+    depends_on:
+      owned-db: {condition: service_healthy}
+    environment:
+      MODE: shadow
+      PORT: "7200"
+      SERVICE_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/lists
       PYTHONPATH: /platform
     volumes: ["./company:/company:ro", "./owned:/owned:ro", "./data:/data", "../Core/platform/python:/platform:ro"]
 
@@ -227,14 +264,15 @@ services:
   # per tool, recording every exchange with secrets redacted.
   observe:
     image: mitmproxy/mitmproxy:11.1.3
-    depends_on: [payments, accounting, automation, shop, hooks, owned, crm]
+    depends_on: [payments, accounting, automation, shop, hooks, owned, crm, sheets, forms, owned-lists]
     # The tools' internal names all lead here (each on its own port), so every call is recorded.
     networks:
       default:
         aliases: [payments.testco.internal, accounting.testco.internal, automation.testco.internal,
                   shop.testco.internal, hooks.testco.internal, marketing.testco.internal,
                   owned.testco.internal, crm.testco.internal, generated-orders.testco.internal,
-                  generated-webhook.testco.internal, generated-lifecycle.testco.internal]
+                  generated-webhook.testco.internal, generated-lifecycle.testco.internal, sheets.testco.internal,
+                  forms.testco.internal, owned-lists.testco.internal]
     command: >-
       mitmdump --set block_global=false --set connection_strategy=lazy --set keep_host_header=true
       --mode reverse:http://payments:12111@12111
@@ -247,14 +285,19 @@ services:
       --mode reverse:http://generated-webhook:7102@7102
       --mode reverse:http://generated-lifecycle:7103@7103
       --mode reverse:http://crm:80@8090
+      --mode reverse:http://sheets:8484@8484
+      --mode reverse:http://forms:8080@8086
+      --mode reverse:http://owned-lists:7200@7200
       -s /observe/addon.py
     environment:
       RECORDINGS_DIR: /recordings
       PSEUDONYM_KEY_FILE: /keys/pseudonym.key  # the company's key (testco/keys/, never committed)
-    ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000", "127.0.0.1:7101:7101", "127.0.0.1:7102:7102", "127.0.0.1:7103:7103", "127.0.0.1:8090:8090"]
+    ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000", "127.0.0.1:7101:7101", "127.0.0.1:7102:7102", "127.0.0.1:7103:7103", "127.0.0.1:8090:8090", "127.0.0.1:8484:8484", "127.0.0.1:8086:8086", "127.0.0.1:7200:7200"]
     volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro"]
 
 volumes:
+  sheets-data:
+  forms-data:
   crm-db:
   crm-html:
   owned-db:
