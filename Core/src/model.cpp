@@ -11,18 +11,12 @@
 #include <sstream>
 
 #include "optum/infer.hpp"
+#include "optum/simplicity.hpp"
 
 namespace optum {
-namespace {
-
-using json = nlohmann::json;
-using ojson = nlohmann::ordered_json;
-namespace fs = std::filesystem;
-
-// --------------------------------------------------------------------------------- provenance
 
 // Content hash for staleness (FNV-1a, 64 bits): detects change, not tampering.
-std::string content_hash(const fs::path& p) {
+std::string content_hash(const std::filesystem::path& p) {
   std::ifstream in(p, std::ios::binary);
   if (!in) return "missing";
   std::uint64_t h = 1469598103934665603ULL;
@@ -37,6 +31,14 @@ std::string content_hash(const fs::path& p) {
   s << std::hex << std::setw(16) << std::setfill('0') << h;
   return s.str();
 }
+
+namespace {
+
+using json = nlohmann::json;
+using ojson = nlohmann::ordered_json;
+namespace fs = std::filesystem;
+
+// --------------------------------------------------------------------------------- provenance
 
 ojson inputs_json(const std::set<std::string>& paths) {
   ojson out = ojson::array();
@@ -132,7 +134,7 @@ struct Component {
   std::set<std::string> observed_endpoints;
   std::set<std::string> observed_paths;             // "system|path": for static uses whose method isn't known
   std::set<std::string> files, dependents, recordings;
-  long long calls = 0;
+  long long calls = 0, steps = 0;  // steps: an automation flow's nodes
   bool never_ran = false;
   bool uses_declared = false;  // traffic reached it through the deployment's runs (declared)
 };
@@ -622,6 +624,7 @@ ojson build_model(const ModelInputs& in) {
     const std::string u = unit_of(n.id, unit_ids);
     if (u.empty()) continue;
     if (n.loc && !n.loc->file.empty()) comps[u].files.insert((in.source_root / n.loc->file).string());
+    if (n.kind == NodeKind::Step) ++comps[u].steps;
     if (n.attrs.is_object() && n.attrs.contains("trigger") && n.attrs["trigger"].is_string()) {
       comps[u].trigger = n.attrs["trigger"].get<std::string>();
     }
@@ -1075,7 +1078,7 @@ ojson build_model(const ModelInputs& in) {
       std::string component;
       std::vector<std::string> covers, evidence;
       long long cases = 0;
-      ojson amounts;  // billing: how the created records' amounts compare with the cases' totals
+      ojson amounts = ojson();  // billing: how the created records' amounts compare with the cases' totals
     };
     // Amount agreement for the records an actor (or component) created in a resource, per case.
     // A case counts as agreeing or disagreeing only when it got one record, whose amount and the
@@ -1266,6 +1269,17 @@ ojson build_model(const ModelInputs& in) {
     comp["capabilities"] = it == caps_of.end() ? std::vector<std::string>{} : it->second;
   }
 
+  // Simplicity, measured (Optum-concept.md 3.4): the figures a stage is reported by, before and after.
+  SimplicityInputs si;
+  si.components = components;
+  for (const auto& [id, c] : comps) {
+    si.files[id].assign(c.files.begin(), c.files.end());
+    if (c.steps) si.steps[id] = c.steps;
+  }
+  si.deployment = in.deployment;
+  si.recordings = in.recordings;
+  si.window = window;
+
   ojson m = ojson::object();
   m["model_version"] = "0.1";
   m["source"] = g.source;
@@ -1275,6 +1289,7 @@ ojson build_model(const ModelInputs& in) {
   m["outside_the_code"] = unattributed;
   m["workflows"] = workflows;
   m["capabilities"] = capabilities;
+  m["simplicity"] = build_simplicity(si);
   m["classes"] = {
       {"independently_removable", "nothing depends on it, and it never ran or everything it writes is also written by another component (the condition says which must stay)"},
       {"replaceable_after_dependents_change", "covered like the above, but other components depend on it and must change first"},
@@ -1357,6 +1372,7 @@ std::string model_markdown(const ojson& m) {
     }
     s << ".\n";
   }
+  if (m.contains("simplicity")) s << simplicity_markdown(m["simplicity"]);
   return s.str();
 }
 
@@ -1375,6 +1391,9 @@ ojson check_model(const ojson& model, const fs::path& base) {
   };
   for (const auto& c : model["components"]) check(c, c["id"].get<std::string>());
   for (const auto& s : model["systems"]) check(s, "system " + s["name"].get<std::string>());
+  if (model.contains("simplicity")) {
+    for (const auto& f : model["simplicity"]["figures"]) check(f, "simplicity: " + f["name"].get<std::string>());
+  }
   ojson out = ojson::object();
   out["stale"] = stale;
   out["fresh"] = fresh;

@@ -28,6 +28,10 @@ struct ModelInputs {
   std::filesystem::path deployment;            // what runs where (required)
 };
 
+// Content hash of a file for staleness (FNV-1a, 64 bits, hex): detects change, not tampering;
+// "missing" if it can't be read.
+std::string content_hash(const std::filesystem::path& p);
+
 // Throws IrError on a malformed deployment file or unreadable recordings.
 nlohmann::ordered_json build_model(const ModelInputs& in);
 std::string model_markdown(const nlohmann::ordered_json& model);

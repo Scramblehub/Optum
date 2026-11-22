@@ -7,6 +7,7 @@ add_executable(optum_tests
   test_audit.cpp
   test_retention.cpp
   test_link.cpp
+  test_simplicity.cpp
   test_python_frontend.cpp
   test_sql_http.cpp
   test_deep_nesting.cpp
