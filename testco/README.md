@@ -292,9 +292,10 @@ resource "records" instead of the table.
 session in `xc-auth`), which the recorder's fixed list of credential headers didn't know, so the
 key went into the recordings unredacted. Grist's key went in too, in the body of the call that made
 it. The recorder now judges header names by the same secret-word rule as fields, and redacts a bare
-body from any endpoint that issues credentials (`check_observe.py` covers both). The lines recorded
-before the fix still hold the two keys. They are test-bench keys for tools that are now stopped.
-Scrubbing those lines is a rewrite of the recordings, so it waits for a decision.
+body from any endpoint that issues credentials (`check_observe.py` covers both). The 51 lines recorded before the
+fix (50 in `forms.jsonl`, 1 in `sheets.jsonl`) were scrubbed with the user's approval: only the key
+values changed, each file was rewritten atomically, and the hash-chained `data/recordings-audit.jsonl`
+holds the lines changed, with each line's and each file's hashes before and after (never the keys).
 
 ## Before and after (`testco/before_after.py`)
 
