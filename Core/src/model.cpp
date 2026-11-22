@@ -11,6 +11,7 @@
 #include <sstream>
 
 #include "optum/infer.hpp"
+#include "optum/usage.hpp"
 #include "optum/simplicity.hpp"
 
 namespace optum {
@@ -683,6 +684,7 @@ ojson build_model(const ModelInputs& in) {
   std::map<std::string, std::string> actor_of;  // "client|system|METHOD /path" -> component(s) or the client
   ojson workflows = ojson::object();
   ojson window = ojson::array({nullptr, nullptr});
+  ojson usage = nullptr;
   std::set<std::string> never_ran_flows;
   if (!in.recordings.empty()) {
     InferOptions io;
@@ -691,6 +693,14 @@ ojson build_model(const ModelInputs& in) {
     const auto by_tool = load_recordings(io);
     const InferResult inferred = infer(io);
     window = inferred.observed["window"];
+    if (!in.contracts.empty()) {
+      UsageInputs ui;
+      ui.specs = inferred.specs;
+      ui.contracts = in.contracts;
+      std::ifstream din(in.deployment);
+      ui.deployment = nlohmann::json::parse(din, nullptr, false);
+      usage = build_usage(ui);
+    }
     for (const auto& f : inferred.observed["findings"]) never_ran_flows.insert(f["flow"].get<std::string>());
     for (const auto& [tool, recs] : by_tool) {
       std::map<std::string, std::vector<json>> by_client;
@@ -1290,6 +1300,7 @@ ojson build_model(const ModelInputs& in) {
   m["workflows"] = workflows;
   m["capabilities"] = capabilities;
   m["simplicity"] = build_simplicity(si);
+  if (!usage.is_null()) m["usage"] = usage;
   m["classes"] = {
       {"independently_removable", "nothing depends on it, and it never ran or everything it writes is also written by another component (the condition says which must stay)"},
       {"replaceable_after_dependents_change", "covered like the above, but other components depend on it and must change first"},
@@ -1373,6 +1384,7 @@ std::string model_markdown(const ojson& m) {
     s << ".\n";
   }
   if (m.contains("simplicity")) s << simplicity_markdown(m["simplicity"]);
+  if (m.contains("usage")) s << usage_markdown(m["usage"]);
   return s.str();
 }
 

@@ -1,11 +1,13 @@
 {
- "about": "What runs where in the test company: declared, as a company (or its deployment config) would tell Optum. optum model uses it to attribute recorded traffic to code, and marks every conclusion that relies on it as resting on declared evidence. \"subscription\": true marks a service the company pays for (the stand-ins for paid SaaS); the company's own containers (hooks) have none. A cancelled service stays listed with \"retired\": \"<date>\", so models before and after a stage count the same systems (docs/simplicity.md). Stage 1 retired the automation tool and the old webhook (2026-11-21, UTC); stage 2 the spreadsheet and the forms tool (2026-11-22).",
+ "about": "What runs where in the test company: declared, as a company (or its deployment config) would tell Optum. optum model uses it to attribute recorded traffic to code, and marks every conclusion that relies on it as resting on declared evidence. \"subscription\": true marks a service the company pays for (the stand-ins for paid SaaS); the company's own containers (hooks) have none. A cancelled service stays listed with \"retired\": \"<date>\", so models before and after a stage count the same systems (docs/simplicity.md). Stage 1 retired the automation tool and the old webhook (2026-11-21, UTC); stage 2 the spreadsheet and the forms tool (2026-11-22). \"monthly\" is a system's price a month and \"price_basis\" says how firm it is (illustrative: the test company's made-up bills); payments are charged per transaction, so no monthly price is declared.",
  "systems": {
   "shop": {
    "subscription": true,
    "hosts": [
     "shop.testco.internal:8080"
-   ]
+   ],
+   "monthly": 25,
+   "price_basis": "illustrative: the test company's made-up bill"
   },
   "accounting": {
    "subscription": true,
@@ -14,7 +16,9 @@
    ],
    "regulated": [
     "account.move"
-   ]
+   ],
+   "monthly": 22,
+   "price_basis": "illustrative: the test company's made-up bill"
   },
   "payments": {
    "subscription": true,
@@ -26,14 +30,18 @@
    "subscription": true,
    "hosts": [
     "marketing.testco.internal:9000"
-   ]
+   ],
+   "monthly": 15,
+   "price_basis": "illustrative: the test company's made-up bill"
   },
   "automation": {
    "subscription": true,
    "hosts": [
     "automation.testco.internal:5678"
    ],
-   "retired": "2026-11-21"
+   "retired": "2026-11-21",
+   "monthly": 20,
+   "price_basis": "illustrative: the test company's made-up bill"
   },
   "hooks": {
    "hosts": [
@@ -45,21 +53,27 @@
    "subscription": true,
    "hosts": [
     "crm.testco.internal:8090"
-   ]
+   ],
+   "monthly": 20,
+   "price_basis": "illustrative: the test company's made-up bill"
   },
   "sheets": {
    "subscription": true,
    "hosts": [
     "sheets.testco.internal:8484"
    ],
-   "retired": "2026-11-22"
+   "retired": "2026-11-22",
+   "monthly": 0,
+   "price_basis": "assumption: comes with the office suite kept for email"
   },
   "forms": {
    "subscription": true,
    "hosts": [
     "forms.testco.internal:8086"
    ],
-   "retired": "2026-11-22"
+   "retired": "2026-11-22",
+   "monthly": 25,
+   "price_basis": "illustrative: the test company's made-up bill"
   }
  },
  "runs": {

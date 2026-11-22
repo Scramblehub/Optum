@@ -424,6 +424,7 @@ int main(int argc, char** argv) {
   infer_cmd->add_option("-o,--out", infer_out, "Output folder")->required();
   infer_cmd->add_flag("-q,--quiet", quiet, "Don't print the summary to stderr");
 
+  std::string model_contracts;
   std::string model_path, model_recordings, model_n8n, model_deployment, model_format = "markdown", model_check;
   auto* model_cmd = app.add_subcommand("model", "What each component does to which data, and whether it could go");
   model_cmd->footer(
@@ -437,6 +438,9 @@ int main(int argc, char** argv) {
   model_cmd->add_option("--recordings", model_recordings, "Folder of recorded traffic (<tool>.jsonl)");
   model_cmd->add_option("--n8n", model_n8n, "Folder of the automation tool's exported flows");
   model_cmd->add_option("--deployment", model_deployment, "What runs where: systems, hosts, clients (JSON)");
+  model_cmd->add_option("--contracts", model_contracts,
+                        "Folder of <tool>.json: what each service publishes it offers (operations, kinds of record, fields); "
+                        "adds how much of each is used (docs/simplicity.md)");
   model_cmd->add_option("--check", model_check, "A saved model (JSON): list conclusions whose inputs changed");
   std::vector<std::string> model_compare;
   bool model_force = false;
@@ -783,6 +787,7 @@ int main(int argc, char** argv) {
       mi.recordings = model_recordings;
       mi.n8n = model_n8n;
       mi.deployment = model_deployment;
+      mi.contracts = model_contracts;
       const auto m = optum::build_model(mi);
       if (model_format == "json") return write_text(m.dump(indent) + "\n", out_path);
       return write_text(optum::model_markdown(m), out_path);
