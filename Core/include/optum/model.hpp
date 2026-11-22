@@ -26,6 +26,7 @@ struct ModelInputs {
   std::filesystem::path recordings;            // folder of <tool>.jsonl (optional)
   std::filesystem::path n8n;                   // exported automation flows (optional)
   std::filesystem::path deployment;            // what runs where (required)
+  std::filesystem::path contracts;             // what each service publishes it offers (optional: optum::build_usage)
 };
 
 // Content hash of a file for staleness (FNV-1a, 64 bits, hex): detects change, not tampering;

@@ -200,6 +200,63 @@ recorded before pseudonymisation was on. That is what the warnings are for: thes
 come from windows too different to say what the stage did to them. A real stage's report needs a
 window of similar length on each side, with the same systems behind the proxy.
 
+## How much of each service is used
+
+The waste that matters most is rarely a slow process. It's a service paid for in full and used for a
+sliver of what it does. With `--contracts DIR`, `optum model` sets what the recordings show the
+company doing against what each service says it offers:
+
+```sh
+python3 testco/fetch_contracts.py                     # each tool's published description -> testco/data/contracts/
+optum model testco/company ... --deployment testco/deployment.json --contracts testco/data/contracts
+```
+
+**What a service offers** comes from the description it publishes about itself, never its code: an
+OpenAPI file, a route index, a schema endpoint. One file per tool: `{"operations": [{"method",
+"path"}], "resources": {"<kind>": {"fields": [...]}}}`, ids as `{}` in paths, an RPC operation as
+`{"method": "rpc", "path": "rpc <model>.<method>"}`. `testco/fetch_contracts.py` writes them for the
+test company:
+- the shop: WooCommerce's route index;
+- the CRM: EspoCRM's metadata (its business record types and their fields);
+- accounting: Odoo's models and fields;
+- payments: Stripe's published OpenAPI description.
+
+**What counts as used:**
+- **a kind of record:** any operation on it is called;
+- **an operation:** it is called. A recorded path matches a described one when it is the same, or
+  ends with it (a description written without the service's base path);
+- **a field:** the company sends it in a body, or filters by it in a query. Fields only received
+  don't count: a response carries every field whether anyone looks at it or not. Query keys that are
+  the API's own (`per_page`, `where[0][value]`) aren't fields.
+
+Optum's own harness is left out, as everywhere. Raw numbers, least-used service first, each with the
+monthly price the deployment declares (`"monthly"`, with its `"price_basis"`), or "not declared".
+
+**On the test company** (illustrative prices):
+
+| Service | Kinds of record used | Operations used | Price a month |
+|---|---|---|---|
+| accounting | 3 of 280 (1.1%) | 6 of 2800 (0.2%) | 22 |
+| payments | 1 of 78 (1.3%) | 1 of 612 (0.2%) | per transaction |
+| CRM | 1 of 14 (7.1%) | 2 of 84 (2.4%) | 20 |
+| shop | 3 of 16 (18.8%) | 6 of 221 (2.7%) | 25 |
+
+Within what is used: the CRM's contacts get 9 of their 47 fields (the planted *Loyalty tier* is not
+among them), the shop's orders 7 of 28, payments' charges 5 of 29.
+
+**Limits:**
+- A share says how much of what a service offers the company touches. It doesn't say what the rest is
+  worth: accounting's other 277 kinds of record are mostly modules this company never installed a use
+  for, but tax filing, which it does need, is a few of them. Whether the used part is cheaper in house
+  is the cost case's job, and whether it can be learned at all is the replay's.
+- A description may not list everything: Odoo's model list doesn't describe each model's own actions,
+  so `account.move.action_post` (posting an invoice, 145 calls) is counted apart, as outside the
+  description.
+- Tools whose value is a general store, such as a spreadsheet, offer more than their API shows
+  (formulas, charts, sharing). Their share is measured on the API alone.
+- No description, no share: the stage 2 tools (`forms`, `sheets`) are listed as paid services without
+  one, because they were retired before their descriptions were fetched.
+
 ## Limits
 
 - Customers are followed by email only. A person with two emails is two people (the test company's

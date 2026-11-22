@@ -37,6 +37,7 @@ add_library(optum_core
   src/replay.cpp
   src/cost.cpp
   src/proposal.cpp
+  src/usage.cpp
   src/link.cpp
   src/suite.cpp
   src/serve.cpp
