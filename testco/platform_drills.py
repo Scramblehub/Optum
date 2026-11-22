@@ -108,12 +108,28 @@ def drill_idempotency():
     event = json.dumps({"type": "charge.succeeded", "data": {"object": {
         "id": charge, "amount": round(float(order["total"]) * 100), "metadata": {"order_id": str(order["id"])}}}}).encode()
 
-    def send(_):
-        req = urllib.request.Request(OWNED, event, {"Content-Type": "application/json", **HARNESS})
+    # The event goes where Stripe sends it now (data/stripe_endpoints): the owned service when it is
+    # live, or, since stage 1's generated services took over, to them (and the owned one shadowing).
+    try:
+        owned_live = open(os.path.join(HERE, "data", "stage1", "mode")).read().strip() == "live"
+    except OSError:
+        owned_live = True
+    ports = {"owned": 7000, "generated-orders": 7101, "generated-webhook": 7102, "generated-lifecycle": 7103}
+    if owned_live:
+        targets = [OWNED]
+    else:
+        targets = [f"http://127.0.0.1:{ports[u.split('//')[1].split('.')[0]]}/stripe-events"
+                   for u in open(os.path.join(HERE, "data", "stripe_endpoints")).read().split() if u]
+
+    def send_to(url):
+        req = urllib.request.Request(url, event, {"Content-Type": "application/json", **HARNESS})
         try:
             return urllib.request.urlopen(req, timeout=120).status
         except urllib.error.HTTPError as e:
             return e.code
+
+    def send(_):  # one delivery, to every endpoint (as Stripe does); its status is the worst answer
+        return max(send_to(u) for u in targets)
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         at_once = sorted(pool.map(send, range(3)))
     later = send(0)
@@ -121,13 +137,19 @@ def drill_idempotency():
     invoices = odoo("account.move", "search_read", [["ref", "=", f"order {order['id']}"], ["move_type", "=", "out_invoice"]],
                     fields=["state", "amount_total"])
     status = shop_api("GET", f"/orders/{order['id']}")["status"]
-    handled = psql(f"select count(*) from handled_orders where order_id = '{order['id']}'")
-    state = psql(f"select state from platform_idempotency where key = 'charge {charge}'")
-    ok = (len(invoices) == 1 and invoices[0]["state"] == "posted" and status == "completed" and handled == "1"
-          and state == "done" and at_once.count(200) >= 1 and set(at_once) <= {200, 409} and later == 200)
+    if owned_live:
+        handled = psql(f"select count(*) from handled_orders where order_id = '{order['id']}'")
+        state = psql(f"select state from platform_idempotency where key = 'charge {charge}'")
+        claims_ok, claims = handled == "1" and state == "done", f"{handled} handled record, claim {state}"
+    else:  # each generated service claims the event once ('event <id>'), in its own database
+        got = {db: psql(f"select state from platform_idempotency where key = 'event {charge}'", db)
+               for db in ("gen_orders", "gen_webhook", "gen_lifecycle")}
+        claims_ok = all(v in ("done", "") for v in got.values()) and "done" in got.values()
+        claims = "claims " + ", ".join(f"{db} {v or 'none'}" for db, v in got.items()) + f" (sent to {len(targets)} endpoints)"
+    ok = (len(invoices) == 1 and invoices[0]["state"] == "posted" and status == "completed" and claims_ok
+          and at_once.count(200) >= 1 and set(at_once) <= {200, 409} and later == 200)
     return ok, (f"order {order['id']}: 3 deliveries at once answered {at_once}, a 4th later {later}; "
-                f"{len(invoices)} invoice ({invoices[0]['state'] if invoices else '-'}), order {status}, "
-                f"{handled} handled record, claim {state}")
+                f"{len(invoices)} invoice ({invoices[0]['state'] if invoices else '-'}), order {status}, {claims}")
 
 
 def drill_backup():

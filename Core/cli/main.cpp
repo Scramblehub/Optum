@@ -19,11 +19,13 @@
 #include "optum/console.hpp"
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
+#include "optum/simplicity.hpp"
 #include "optum/plan.hpp"
 #include "optum/store.hpp"
 #include "optum/generate.hpp"
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
+#include "optum/link.hpp"
 #include "optum/suite.hpp"
 #include "optum/serve.hpp"
 #include "optum/ir.hpp"
@@ -428,13 +430,20 @@ int main(int argc, char** argv) {
       "Example: optum model testco/company --adapter \"python3 Core/adapters/n8n/optum_n8n.py\" \\\n"
       "           --recordings testco/recordings --n8n testco/company/n8n --deployment testco/deployment.json\n"
       "         optum model --check model.json       which conclusions rest on inputs that changed since\n"
-      "Plan: docs/plans/capabilities.md. Every conclusion lists its evidence and the inputs it rests on.");
+      "         optum model --compare before.json after.json    the simplicity figures, before and after\n"
+      "Plan: docs/plans/capabilities.md; the simplicity figures: docs/simplicity.md. Every conclusion lists\n"
+      "its evidence and the inputs it rests on.");
   model_cmd->add_option("path", model_path, "The company's code (directory)");
   model_cmd->add_option("--recordings", model_recordings, "Folder of recorded traffic (<tool>.jsonl)");
   model_cmd->add_option("--n8n", model_n8n, "Folder of the automation tool's exported flows");
   model_cmd->add_option("--deployment", model_deployment, "What runs where: systems, hosts, clients (JSON)");
   model_cmd->add_option("--check", model_check, "A saved model (JSON): list conclusions whose inputs changed");
-  model_cmd->add_option("-f,--format", model_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  std::vector<std::string> model_compare;
+  bool model_force = false;
+  model_cmd->add_option("--compare", model_compare, "Two saved models (JSON), BEFORE AFTER: each simplicity figure before and after")
+      ->expected(2);
+  model_cmd->add_flag("--force", model_force, "With --compare: print the figures even when the models aren't comparable");
+  model_cmd->add_option("-f,--format", model_format, "markdown (md) or json")->check(CLI::IsMember({"markdown", "md", "json"}))->capture_default_str();
   model_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
   model_cmd->add_option("-j,--threads", threads, "Worker threads; 0 = all cores");
   model_cmd->add_flag("-q,--quiet", quiet, "Don't print progress to stderr");
@@ -553,6 +562,10 @@ int main(int argc, char** argv) {
   std::string plan_capability;
   plan_cmd->add_option("--target", plan_targets, "A component to replace (its id in the model; repeatable: planned as one)");
   plan_cmd->add_option("--capability", plan_capability, "Or a capability in the model: its implementations, planned as one");
+  std::string plan_case;
+  plan_cmd->add_option("--case", plan_case,
+                       "The kind of record one unit of work is about, \"SYSTEM RESOURCE\" (e.g. \"forms records\"); "
+                       "default: chosen by evidence, else the model's workflow case");
   plan_cmd->add_option("-f,--format", plan_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   plan_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
@@ -612,6 +625,8 @@ int main(int argc, char** argv) {
   std::string rp_capability;
   rp_prepare->add_option("--target", rp_targets, "An old component (repeatable)");
   rp_prepare->add_option("--capability", rp_capability, "Or a capability in the model: its implementations");
+  std::string rp_case;
+  rp_prepare->add_option("--case", rp_case, "The case kind, as for plan-service (default: chosen by evidence)");
   rp_prepare->add_option("-o,--out", out_path, "The mirror (JSON)");
   auto* rp_run = replay_cmd->add_subcommand("run", "Run a candidate on the mirror and compare, case by case");
   rp_run->add_option("--service", rp_service, "A generated service's folder")->required();
@@ -630,6 +645,25 @@ int main(int argc, char** argv) {
   cost_cmd->add_option("--inputs", cost_inputs, "Prices, bills, staff hours, downtime cost: each with its basis")->required();
   cost_cmd->add_option("-f,--format", cost_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   cost_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
+  std::vector<std::string> link_sources, link_keys;
+  std::string link_truth, link_format = "json", link_country;
+  bool link_redact = false;
+  auto* link_cmd = app.add_subcommand("link", "Link records about the same person across tools' exports, by identity only, with evidence");
+  link_cmd->footer(
+      "Example: optum link testco/data/{shop,crm,helpdesk,payments}.json -f md\n"
+      "         optum link crm.json shop.json --key crm.shop_customer_id=shop -o links.json\n"
+      "Only an email address, a phone number with its country code or a declared id links two records; names never do.\n"
+      "A key on two records of one tool links nothing; a cluster that would hold two records of one tool is held as a\n"
+      "conflict (docs/link.md). --redact replaces key values with HMAC-SHA256 hashes, keyed by $OPTUM_REDACT_KEY\n"
+      "(random per run when unset).");
+  link_cmd->add_option("sources", link_sources, "Tool exports: {\"tool\": name, \"records\": [...]}")->required();
+  link_cmd->add_option("--key", link_keys, "TOOL.FIELD=NAMESPACE: FIELD holds an id of NAMESPACE (a tool's own ids, or a shared name); repeatable");
+  link_cmd->add_option("--phone-country", link_country, "Country code (digits) for phone numbers written without one; else they link nothing");
+  link_cmd->add_flag("--redact", link_redact, "Key values become short keyed hashes, so the output can be shared");
+  link_cmd->add_option("--truth", link_truth, "A ground truth ({\"people\": {id: [{tool, id}]}}) to score against: tests only");
+  link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
   std::string suite_model, suite_recordings, suite_out;
   auto* suite_cmd = app.add_subcommand("suite", "The builder's suite: what the person building the screens needs, from what Optum learned");
@@ -706,6 +740,26 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (*model_cmd) {
+      if (!model_compare.empty()) {
+        auto load = [](const std::string& file) {
+          std::ifstream in(file);
+          if (!in) throw optum::IrError(file + ": cannot open");
+          try {
+            return nlohmann::ordered_json::parse(in);
+          } catch (const nlohmann::json::exception& e) {
+            throw optum::IrError(file + ": invalid JSON: " + e.what());
+          }
+        };
+        const auto c = optum::compare_models(load(model_compare[0]), load(model_compare[1]));
+        for (const auto& p : c["problems"]) std::cerr << "optum: NOT COMPARABLE: " << p.get<std::string>() << "\n";
+        for (const auto& w : c["warnings"]) std::cerr << "optum: WARNING: " << w.get<std::string>() << "\n";
+        if (!c["comparable"].get<bool>() && !model_force) {
+          std::cerr << "optum: the two models can't be compared as they are (--force prints the figures anyway)\n";
+          return 1;
+        }
+        if (model_format == "json") return write_text(c.dump(indent) + "\n", out_path);
+        return write_text(optum::comparison_markdown(c), out_path);
+      }
       if (!model_check.empty()) {
         std::ifstream in(model_check);
         if (!in) throw optum::IrError(model_check + ": cannot open");
@@ -835,6 +889,7 @@ int main(int argc, char** argv) {
       pi.deployment = plan_deployment;
       pi.targets = plan_targets;
       pi.capability = plan_capability;
+      pi.case_kind = plan_case;
       const auto plan = optum::plan_service(pi);
       if (plan_format == "json") return write_text(plan.dump(indent) + "\n", out_path);
       return write_text(optum::plan_markdown(plan), out_path);
@@ -905,6 +960,7 @@ int main(int argc, char** argv) {
         pi.deployment = rp_deployment;
         pi.targets = rp_targets;
         pi.capability = rp_capability;
+        pi.case_kind = rp_case;
         return write_text(optum::replay_prepare(pi).dump() + "\n", out_path);
       }
       if (*rp_run) {
@@ -925,6 +981,30 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*link_cmd) {
+      auto read = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::json::parse(in);
+        } catch (const nlohmann::json::parse_error& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      std::vector<optum::LinkSource> sources;
+      for (const auto& f : link_sources) sources.push_back({f, read(f)});
+      optum::LinkOptions lo;
+      for (const auto& k : link_keys) lo.keys.push_back(optum::parse_link_key(k));
+      if (link_country.find_first_not_of("0123456789") != std::string::npos)
+        throw optum::IrError("--phone-country: digits only (44, 1, 353)");
+      lo.phone_country = link_country;
+      lo.redact = link_redact;
+      if (const char* k = std::getenv("OPTUM_REDACT_KEY")) lo.redact_key = k;
+      if (!link_truth.empty()) lo.truth = read(link_truth);
+      const auto r = optum::link_records(sources, lo);
+      if (link_format == "md") return write_text(optum::link_markdown(r), out_path);
+      return write_text(r.dump(indent) + "\n", out_path);
     }
     if (*serve_cmd) {
       first_admin(serve_opt.users);

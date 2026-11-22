@@ -33,6 +33,20 @@ bool id_segment(std::string_view s) {
       std::all_of(s.begin() + static_cast<std::ptrdiff_t>(us) + 1, s.end(), is_alnum)) {
     return true;
   }
+  // A generated token (a spreadsheet's document id, an Airtable-style table id): 12 or more letters
+  // and digits, with the digits in two or more separate runs. Names a person gives ("orders2024",
+  // "VIPs", "v3") have none or one run, so they stay.
+  if (s.size() >= 12 && std::all_of(s.begin(), s.end(), is_alnum)) {
+    int runs = 0, letters = 0;
+    bool in_digits = false;
+    for (char c : s) {
+      const bool d = c >= '0' && c <= '9';
+      if (d && !in_digits) ++runs;
+      if (!d) ++letters;
+      in_digits = d;
+    }
+    if (runs >= 2 && letters >= 2) return true;
+  }
   return false;
 }
 
@@ -113,17 +127,24 @@ std::optional<RpcCall> rpc_call(const json& rec) {
   return std::nullopt;
 }
 
-// The resource an endpoint is about: its last named segment (orders in /wc/v3/orders/{}).
+// The resource an endpoint is about: its last named segment (orders in /wc/v3/orders/{}). A generic
+// collection word ("records", "rows") names no resource of its own: a named segment just before it
+// does (VIPs in /docs/{}/tables/VIPs/records); after an id, the word stays.
 std::string resource_of(const std::string& path) {
-  std::string last;
+  static const std::set<std::string> generic = {"records", "rows", "items", "entries", "data", "values"};
+  std::vector<std::string> segs;
   std::size_t start = 0;
   while (start <= path.size()) {
     const auto end = std::min(path.find('/', start), path.size());
-    const std::string seg = path.substr(start, end - start);
-    if (!seg.empty() && seg != "{}") last = seg;
+    if (end > start) segs.push_back(path.substr(start, end - start));
     start = end + 1;
   }
-  return last.empty() ? path : last;
+  for (std::size_t i = segs.size(); i-- > 0;) {
+    if (segs[i] == "{}") continue;
+    if (generic.count(segs[i]) && i > 0 && segs[i - 1] != "{}") return segs[i - 1];
+    return segs[i];
+  }
+  return path;
 }
 
 // A counter that remembers first-seen order, so ties keep it (as most_common does).
@@ -166,6 +187,8 @@ std::string started_of(const json& r) {
 }
 
 }  // namespace
+
+std::string resource_name(const std::string& templated_path) { return resource_of(templated_path); }
 
 std::string template_path(std::string_view path) {
   std::string out;

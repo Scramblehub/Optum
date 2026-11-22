@@ -30,11 +30,13 @@ add_library(optum_core
   src/verify.cpp
   src/infer.cpp
   src/model.cpp
+  src/simplicity.cpp
   src/plan.cpp
   src/store.cpp
   src/generate.cpp
   src/replay.cpp
   src/cost.cpp
+  src/link.cpp
   src/suite.cpp
   src/serve.cpp
   src/audit.cpp

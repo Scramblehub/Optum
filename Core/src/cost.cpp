@@ -27,7 +27,11 @@ ojson cost_case(const json& m, const json& in) {
   const json& stage = need(in, "stage");
   const json& prices = need(in, "prices");
   const double hours = 730.0;  // a month of always-on running
-  const double volume = need(need(in, "volume"), "orders_per_month").get<double>();
+  // The unit work is counted in: orders by default; a stage whose cases are something else (sign-ups)
+  // names them: "volume": {"case": "sign-up", "cases_per_month": N}, and its measurements "cases": n.
+  const json& vol = need(in, "volume");
+  const std::string unit = vol.value("case", std::string("order"));
+  const double volume = (vol.contains("cases_per_month") ? vol["cases_per_month"] : need(vol, "orders_per_month")).get<double>();
   const double share = 1.0 / std::max(1.0, stage.value("shared_by", 1.0));
   ojson lines = ojson::array();
   auto line = [&](const std::string& side, const std::string& item, double monthly, const std::string& basis, const std::string& how) {
@@ -38,7 +42,7 @@ ojson cost_case(const json& m, const json& in) {
   // Owning: running. Compute and memory as measured, scaled from the measured day to the month's
   // volume where they depend on it, priced at the host's rates, never below the smallest host.
   const json& containers = need(m, "containers");
-  const double measured_orders = std::max(1.0, need(m, "orders").get<double>());
+  const double measured_orders = std::max(1.0, (m.contains("cases") ? m["cases"] : need(m, "orders")).get<double>());
   const double window_h = need(m, "window_seconds").get<double>() / 3600.0;
   double vcpu_hours = 0, gb_ram = 0;
   std::vector<std::string> parts;
@@ -60,7 +64,7 @@ ojson cost_case(const json& m, const json& in) {
   for (const auto& p : parts) joined += (joined.empty() ? "" : ", ") + p;
   double owned = 0;
   owned += line("owning", "compute and memory", std::max(compute, floor_host), "measured × estimate",
-                "measured CPU per order × " + std::to_string(static_cast<int>(volume)) + " orders, memory held all month (" + joined +
+                "measured CPU per " + unit + " × " + std::to_string(static_cast<int>(volume)) + " " + unit + "s, memory held all month (" + joined +
                     "); never below the smallest host (" + (compute < floor_host ? "the floor applies" : "above the floor") + ")");
   // Storage and backups: the databases as measured, growing per case for a year.
   double db_gb = 0, backup_gb = 0;
@@ -130,7 +134,7 @@ ojson cost_case(const json& m, const json& in) {
   report["firmness"] = bases.count("illustrative") ? "illustrative: some figures are made up (the test company's bills); replace them before deciding"
                        : bases.count("assumption") ? "rests on assumptions the company sets (staff hours, downtime cost)"
                                                    : "measured and quoted figures only";
-  report["measured"] = {{"at", m.value("measured_at", "")}, {"window_seconds", m.value("window_seconds", 0.0)}, {"orders", m.value("orders", 0)}};
+  report["measured"] = {{"at", m.value("measured_at", "")}, {"window_seconds", m.value("window_seconds", 0.0)}, {"cases", m.contains("cases") ? m["cases"] : m.value("orders", json(0))}, {"case", unit}};
   return report;
 }
 
@@ -157,8 +161,8 @@ std::string cost_markdown(const ojson& r) {
     s << "| " << l["side"].get<std::string>() << " | " << l["item"].get<std::string>() << " | " << money(l["monthly"]) << " | "
       << l["basis"].get<std::string>() << " | " << l["how"].get<std::string>() << " |\n";
   }
-  s << "\nMeasured on the test company " << r["measured"]["at"].get<std::string>() << ": " << r["measured"]["orders"].dump()
-    << " orders over " << r["measured"]["window_seconds"].dump() << " s.\n";
+  s << "\nMeasured on the test company " << r["measured"]["at"].get<std::string>() << ": " << r["measured"]["cases"].dump()
+    << " " << r["measured"]["case"].get<std::string>() << "s over " << r["measured"]["window_seconds"].dump() << " s.\n";
   return s.str();
 }
 

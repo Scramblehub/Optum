@@ -1,0 +1,24 @@
+{
+ "about": "Answers to the plan for py:leads_sync on the plan-cases fixture (its cases are form responses, forms records): as testco/stages/leads-answers.json, for the fixture's table.",
+ "target": "py:leads_sync",
+ "service": "leads-generated",
+ "systems": {
+  "forms": {"kind": "rest", "url_env": "FORMS_URL", "url_default": "http://forms.testco.internal:8086",
+            "headers_env": {"xc-token": "FORMS_TOKEN"}},
+  "crm": {"kind": "rest", "url_env": "CRM_URL", "url_default": "http://crm.testco.internal:8090",
+          "auth_env": ["CRM_USER", "CRM_PASSWORD"]},
+  "sheets": {"kind": "rest", "url_env": "SHEETS_URL", "url_default": "http://sheets.testco.internal:8484",
+             "headers_env": {"Authorization": {"env": "SHEETS_KEY", "prefix": "Bearer "}}}
+ },
+ "case_read": {"system": "forms", "path": "/api/v2/tables/mt4b7q0x2forms9/records/{}",
+               "why": "each new response is read by id as the work starts"},
+ "answers": {
+  "trigger": {"poll": {"system": "forms", "path": "/api/v2/tables/mt4b7q0x2forms9/records",
+                       "query": {"where": "(Id,gt,{last})", "sort": "Id", "limit": 200},
+                       "every_seconds": 3600, "start_after_env": "LEADS_START_AFTER", "start_after_default": "0"},
+              "why": "no event is recorded; poll the responses as the old script did"},
+  "path: GET /api/v1/Contact → POST /api/docs/{}/tables/Leads/records": {
+   "decision": "the same branch: create the CRM contact only when the search by email finds none",
+   "why": "one CRM contact per person"}
+ }
+}

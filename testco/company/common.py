@@ -14,3 +14,11 @@ PAYMENTS_KEY = "sk_test_123"
 HOOKS = os.environ.get("HOOKS_URL", "http://hooks.testco.internal:3000")
 CRM = os.environ.get("CRM_URL", "http://crm.testco.internal:8090/api/v1")
 CRM_AUTH = ("admin", "testcoCrmApiPassword00")  # a fixed test credential, like the others
+SHEETS = os.environ.get("SHEETS_URL", "http://sheets.testco.internal:8484/api")
+FORMS = os.environ.get("FORMS_URL", "http://forms.testco.internal:8086/api/v2")
+
+
+def tool_tokens():
+    """The API keys the spreadsheet and forms tools issued (kept where the company keeps secrets)."""
+    import json
+    return json.load(open(os.environ.get("TOOL_TOKENS", "/data/tool_tokens.json")))

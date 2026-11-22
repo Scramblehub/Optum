@@ -299,7 +299,8 @@ ojson generate_service(const GenerateInputs& in) {
   }
   py
      << "# Every step below names its plan step and where each value comes from, with its support.\n"
-     << "import http.server\nimport json\nimport os\nimport sys\n\n"
+     << (answers.contains("trigger") && answers["trigger"].contains("poll") ? "import json\nimport os\nimport sys\nimport time\n\n"
+                                                                             : "import http.server\nimport json\nimport os\nimport sys\n\n")
      << "sys.path.insert(0, os.environ.get(\"OPTUM_PLATFORM\", \"/platform\"))\n"
      << "from optum_platform import Platform  # noqa: E402  (the platform standards: transactions, idempotency, audit)\n\n";
 
@@ -322,10 +323,24 @@ ojson generate_service(const GenerateInputs& in) {
     py << U << "_URL = os.environ.get(" << json(cfg["url_env"].get<std::string>()).dump() << ", "
        << json(cfg.value("url_default", "")).dump() << ")\n";
     if (cfg["kind"] == "rest") {
-      py << "\n\ndef call_" << sys << "(method, path, body=None):\n"
-         << "    auth = (os.environ[" << json(cfg["auth_env"][0].get<std::string>()).dump() << "], os.environ["
-         << json(cfg["auth_env"][1].get<std::string>()).dump() << "])\n"
-         << "    return rest_json(method, " << U << "_URL + path, auth=auth, body=body)\n\n\n";
+      py << "\n\ndef call_" << sys << "(method, path, body=None, params=None, headers=None):\n";
+      std::string auth = "None";
+      if (cfg.contains("auth_env")) {
+        py << "    auth = (os.environ[" << json(cfg["auth_env"][0].get<std::string>()).dump() << "], os.environ["
+           << json(cfg["auth_env"][1].get<std::string>()).dump() << "])\n";
+        auth = "auth";
+      }
+      if (cfg.contains("headers_env")) {
+        // Credentials sent as headers (an API token): {"Header": "ENV"} or {"Header": {"env": "ENV", "prefix": "Bearer "}}.
+        py << "    headers = dict(headers or {})\n";
+        for (const auto& [h, v] : cfg["headers_env"].items()) {
+          const std::string env = v.is_string() ? v.get<std::string>() : v["env"].get<std::string>();
+          const std::string prefix = v.is_object() ? v.value("prefix", "") : "";
+          py << "    headers[" << json(h).dump() << "] = " << (prefix.empty() ? "" : json(prefix).dump() + " + ") << "os.environ["
+             << json(env).dump() << "]\n";
+        }
+      }
+      py << "    return rest_json(method, " << U << "_URL + path, auth=" << auth << ", body=body, params=params, headers=headers)\n\n\n";
     } else {
       py << "\n\ndef call_" << sys << "(model, method, args, kwargs=None):\n"
          << "    return odoo_rpc(" << U << "_URL, os.environ[" << json(cfg["db_env"].get<std::string>()).dump() << "], int(os.environ["
@@ -346,6 +361,63 @@ ojson generate_service(const GenerateInputs& in) {
      << "                       (str(case_id), step, label, json.dumps(payload)))\n"
      << "        return f\"draft:{case_id}:{step}\"\n"
      << "    return call()\n\n\n";
+
+  // Helpers for what the plan saw, each emitted only where a step needs it.
+  bool any_only_if = false, any_query = false, any_norm = false;
+  for (const auto& st : plan["steps"]) {
+    any_only_if = any_only_if || st.contains("only_if");
+    for (const auto& f : st["fields"]) {
+      any_query = any_query || f["path"].get<std::string>().starts_with("query.");
+      any_norm = any_norm || f["source"].contains("normalised");
+    }
+  }
+  const json& trig = answers["trigger"];
+  const bool poll = trig.contains("poll");
+  if (any_only_if) {
+    py << "def found(result):\n"
+       << "    \"\"\"Whether a read found anything (the plan's rule): a count above zero; a list, bare or wrapped under\n"
+       << "    list/records/data/items/results; a total or count above zero beside it; any other non-empty value.\"\"\"\n"
+       << "    if isinstance(result, dict):\n"
+       << "        for k in (\"total\", \"count\"):\n"
+       << "            if isinstance(result.get(k), (int, float)) and not isinstance(result.get(k), bool):\n"
+       << "                return result[k] > 0\n"
+       << "        for k in (\"list\", \"records\", \"data\", \"items\", \"results\"):\n"
+       << "            if isinstance(result.get(k), list):\n"
+       << "                return len(result[k]) > 0\n"
+       << "    return bool(result)\n\n\n";
+  }
+  if (any_query) {
+    py << "def bracket_query(params, prefix=\"\"):\n"
+       << "    \"\"\"Query parameters from their nested form ({\"where\": [{\"value\": x}]}) to bracketed keys (where[0][value]=x).\"\"\"\n"
+       << "    out = {}\n"
+       << "    for k, v in (params.items() if isinstance(params, dict) else enumerate(params)):\n"
+       << "        key = f\"{prefix}[{k}]\" if prefix else str(k)\n"
+       << "        if isinstance(v, (dict, list)):\n"
+       << "            out.update(bracket_query(v, key))\n"
+       << "        else:\n"
+       << "            out[key] = v\n"
+       << "    return out\n\n\n";
+  }
+  if (any_norm) {
+    py << "def norm_text(value):\n"
+       << "    \"\"\"A copy trimmed and lower-cased, as the plan saw the old component send it.\"\"\"\n"
+       << "    return str(value).strip().lower() if value is not None else \"\"\n\n\n";
+  }
+  if (poll) {
+    py << "def records_of(body):\n"
+       << "    \"\"\"The records a list read returned: a bare list, or one wrapped under list/records/data/items/results.\"\"\"\n"
+       << "    if isinstance(body, dict):\n"
+       << "        for k in (\"list\", \"records\", \"data\", \"items\", \"results\"):\n"
+       << "            if isinstance(body.get(k), list):\n"
+       << "                return body[k]\n"
+       << "    return body if isinstance(body, list) else []\n\n\n"
+       << "def record_id(record):\n"
+       << "    \"\"\"A record's id: under id, Id or ID.\"\"\"\n"
+       << "    for k in (\"id\", \"Id\", \"ID\"):\n"
+       << "        if record.get(k) is not None:\n"
+       << "            return record[k]\n"
+       << "    return None\n\n\n";
+  }
 
   // The work for one case.
   const json& case_read = ans["case_read"];
@@ -411,19 +483,37 @@ ojson generate_service(const GenerateInputs& in) {
   }
 
   bool in_guard = false;
+  long open_only_if = 0;  // the read deciding the open "only if it found nothing" block
   for (const auto& st : plan["steps"]) {
     const long n = st["n"].get<long>();
     const std::string label = st["label"].get<std::string>();
     const std::string op = st["operation"].get<std::string>();
     const std::string sys = st["system"].get<std::string>();
     std::string ind = "    ";
-    if (guarded.count(n) && !in_guard) {
+    const long only_if = st.contains("only_if") ? st["only_if"]["step"].get<long>() : 0;
+    if (only_if) {
+      if (only_if != open_only_if) {
+        // The branch the plan found (and the answers confirmed): made only when the read found nothing.
+        std::string names;
+        for (const auto& o : plan["steps"]) {
+          if (o.contains("only_if") && o["only_if"]["step"].get<long>() == only_if) names += "r" + std::to_string(o["n"].get<long>()) + " = ";
+        }
+        py << "    " << names << "None\n"
+           << "    # Only if step " << only_if << " found nothing (plan: " << st["only_if"]["support"].get<std::string>() << ")\n"
+           << "    if not found(r" << only_if << "):\n";
+        open_only_if = only_if;
+      }
+      ind = "        ";
+    } else {
+      open_only_if = 0;
+    }
+    if (!only_if && guarded.count(n) && !in_guard) {
       py << "    # One per " << singular << " (plan standards): only if step " << check_step << " found none\n"
          << "    if not r" << check_step << ":\n";
       in_guard = true;
     }
     if (in_guard && !guarded.count(n)) in_guard = false;
-    if (in_guard) ind = "        ";
+    if (in_guard && !only_if) ind = "        ";
     py << ind << "# Step " << n << ": " << label << " (" << sys << ", " << st["access"].get<std::string>() << ")\n";
     Shape root;
     for (const auto& f : st["fields"]) {
@@ -445,6 +535,10 @@ ojson generate_service(const GenerateInputs& in) {
       } else if (kind == "copy" || kind == "lookup") {
         expr = py_access(src["from"].get<std::string>(), singular, iter);
         why = kind + " of " + src["from"].get<std::string>();
+        if (src.contains("normalised")) {
+          expr = "norm_text(" + expr + ")";
+          why += ", " + src["normalised"].get<std::string>();
+        }
       } else if (kind == "template") {
         const std::string text = src["text"].get<std::string>();
         const std::string pre = text.substr(0, text.find('{')), suf = text.substr(text.find('}') + 1);
@@ -517,20 +611,36 @@ ojson generate_service(const GenerateInputs& in) {
       py << ind << "p" << n << " = " << args << "\n";
     } else {
       const std::string method = op.substr(0, op.find(' '));
-      std::string path = op.substr(op.find(' ') + 1);
-      std::string url = json(path).dump();
-      std::string body = "None";
+      const std::string path = op.substr(op.find(' ') + 1);
+      std::string body = "None", query, headers;
+      std::map<std::string, std::string> parts;  // path.id, path.p1...
       for (auto& [k, c] : root.keys) {
         if (k == "body") body = emit(*c);
+        if (k == "query") query = emit(*c);
+        if (k == "headers") headers = emit(*c);
         if (k == "path") {
-          for (auto& [k2, c2] : c->keys) {
-            if (k2 == "id") url = json(path.substr(0, path.find("{}"))).dump() + " + str(" + emit(*c2) + ")" +
-                                  (path.find("{}") + 2 < path.size() ? " + " + json(path.substr(path.find("{}") + 2)).dump() : "");
-          }
+          for (auto& [k2, c2] : c->keys) parts[k2] = emit(*c2);
         }
       }
-      call = "call_" + sys + "(" + json(method).dump() + ", " + url + ", p" + std::to_string(n) + ")";
+      // The path with each placeholder filled: the last (at the end) is path.id, others path.p1, path.p2...
+      std::vector<std::string> pieces;
+      for (std::size_t from = 0;;) {
+        const auto at = path.find("{}", from);
+        pieces.push_back(path.substr(from, at == std::string::npos ? std::string::npos : at - from));
+        if (at == std::string::npos) break;
+        from = at + 2;
+      }
+      std::string url = pieces[0].empty() && pieces.size() > 1 ? "" : json(pieces[0]).dump();
+      for (std::size_t i = 1; i < pieces.size(); ++i) {
+        const std::string name = i + 1 == pieces.size() && pieces[i].empty() ? "id" : "p" + std::to_string(i);
+        if (!parts.count(name)) throw IrError("generate: " + label + ": nothing in the plan fills the path's {} (path." + name + ")");
+        url += (url.empty() ? "" : " + ") + std::string("str(") + parts[name] + ")" + (pieces[i].empty() ? "" : " + " + json(pieces[i]).dump());
+      }
+      call = "call_" + sys + "(" + json(method).dump() + ", " + url + ", p" + std::to_string(n) +
+             (query.empty() ? "" : ", params=bracket_query(q" + std::to_string(n) + ")") + (headers.empty() ? "" : ", headers=h" + std::to_string(n)) + ")";
       py << ind << "p" << n << " = " << body << "\n";
+      if (!query.empty()) py << ind << "q" << n << " = " << query << "\n";
+      if (!headers.empty()) py << ind << "h" << n << " = " << headers << "\n";
     }
     if (st["access"] == "write") {
       py << ind << "r" << n << " = write(case_id, " << n << ", " << json(label).dump() << ", p" << n << ", lambda: " << call << ")\n";
@@ -541,32 +651,77 @@ ojson generate_service(const GenerateInputs& in) {
   }
   py << "    return {\"case\": str(case_id), \"shadow\": SHADOW}\n\n\n";
 
-  // The trigger.
-  const json& ev = answers["trigger"]["event"];
-  py << "class Handler(http.server.BaseHTTPRequestHandler):\n"
-     << "    \"\"\"The trigger (answers: " << answers["trigger"].value("why", "") << ").\"\"\"\n\n"
-     << "    def answer(self, status):\n        self.send_response(status)\n        self.end_headers()\n\n"
-     << "    def do_POST(self):\n"
-     << "        if self.path != " << json(ev["path"].get<std::string>()).dump() << ":\n            return self.answer(404)\n"
-     << "        event = json.loads(self.rfile.read(int(self.headers.get(\"content-length\", 0))))\n"
-     << "        if event.get(\"type\") != " << json(ev["type"].get<std::string>()).dump() << ":\n            return self.answer(200)\n"
-     << "        case_id = " << event_access(ev["case_id"].get<std::string>()) << "\n"
-     << "        claim = PLATFORM.claim(\"event \" + str(" << event_access(ev["key"].get<std::string>()) << "), ACTOR)\n"
-     << "        if claim.done:\n            return self.answer(200)\n"
-     << "        if claim.busy:\n            return self.answer(409)\n"
-     << "        try:\n            result = run(case_id, event)\n"
-     << "        except NotReady as e:\n            claim.release(f\"not ready: {e}\")\n            return self.answer(409)\n"
-     << "        except Exception as e:  # noqa: BLE001 (released, so the sender's retry can do it; the audit keeps why)\n"
-     << "            claim.release(f\"{type(e).__name__}: {e}\")\n            return self.answer(500)\n"
-     << "        with PLATFORM.transaction(ACTOR) as tx:\n"
-     << "            tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + str(case_id), before=None, after=result)\n"
-     << "        claim.finish(result)\n"
-     << "        return self.answer(200)\n\n"
-     << "    def log_message(self, *args):\n        pass\n\n\n"
-     << "if __name__ == \"__main__\":\n"
-     << "    port = int(os.environ.get(\"PORT\", \"7100\"))\n"
-     << "    print(f\"{SERVICE} on :{port} ({'shadow' if SHADOW else 'live'}), generated from plan " << hash << "\", flush=True)\n"
-     << "    http.server.ThreadingHTTPServer((\"0.0.0.0\", port), Handler).serve_forever()\n";
+  // The trigger: an event (an HTTP endpoint), or polling the case collection.
+  if (poll) {
+    const json& pl = trig["poll"];
+    const std::string psys = pl["system"].get<std::string>();
+    py << "# The trigger (answers: " << trig.value("why", "") << "):\n"
+       << "# poll the " << case_resource << " for new ones; each is claimed by its id (done once), and the cursor moves past it\n"
+       << "# only once it is done, so a failure is retried by the next poll.\n"
+       << "POLL_PATH = " << json(pl["path"].get<std::string>()).dump() << "\n"
+       << "POLL_QUERY = " << py_literal(pl.value("query", json::object())) << "  # {last}: the cursor\n"
+       << "POLL_EVERY = " << pl.value("every_seconds", 3600) << "\n"
+       << "CURSOR_START = os.environ.get(" << json(pl.value("start_after_env", "START_AFTER")).dump() << ", "
+       << json(pl.value("start_after_default", "0")).dump() << ")\n\n\n"
+       << "def cursor():\n"
+       << "    with PLATFORM.transaction(ACTOR) as tx:\n"
+       << "        row = tx.execute(\"select value from generated_cursor where name = 'poll'\").fetchone()\n"
+       << "    return row[0] if row else CURSOR_START\n\n\n"
+       << "def advance(value):\n"
+       << "    with PLATFORM.transaction(ACTOR) as tx:\n"
+       << "        tx.execute(\"insert into generated_cursor (name, value) values ('poll', %s) \"\n"
+       << "                   \"on conflict (name) do update set value = excluded.value\", (str(value),))\n\n\n"
+       << "def poll_once():\n"
+       << "    last = cursor()\n"
+       << "    params = {k: v.replace(\"{last}\", str(last)) if isinstance(v, str) else v for k, v in POLL_QUERY.items()}\n"
+       << "    handled = 0\n"
+       << "    for found_record in records_of(call_" << psys << "(\"GET\", POLL_PATH, None, params=params)):\n"
+       << "        case_id = record_id(found_record)\n"
+       << "        claim = PLATFORM.claim(" << json(singular + " ").dump() << " + str(case_id), ACTOR)\n"
+       << "        if claim.busy:\n            break  # another worker has it: the next poll goes on from here\n"
+       << "        if not claim.done:\n"
+       << "            try:\n                result = run(case_id, {})\n"
+       << "            except Exception as e:  # noqa: BLE001 (released and the cursor kept: the next poll retries it)\n"
+       << "                claim.release(f\"{type(e).__name__}: {e}\")\n                break\n"
+       << "            with PLATFORM.transaction(ACTOR) as tx:\n"
+       << "                tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + str(case_id), before=None, after=result)\n"
+       << "            claim.finish(result)\n            handled += 1\n"
+       << "        advance(case_id)\n"
+       << "    return handled\n\n\n"
+       << "if __name__ == \"__main__\":\n"
+       << "    print(f\"{SERVICE} polling every {POLL_EVERY} s ({'shadow' if SHADOW else 'live'}), generated from plan " << hash << "\", flush=True)\n"
+       << "    while True:\n"
+       << "        try:\n            print(f\"handled {poll_once()}\", flush=True)\n"
+       << "        except Exception as e:  # noqa: BLE001 (the next poll tries again)\n"
+       << "            print(f\"poll failed: {type(e).__name__}: {e}\", flush=True)\n"
+       << "        time.sleep(POLL_EVERY)\n";
+  } else {
+    const json& ev = answers["trigger"]["event"];
+    py << "class Handler(http.server.BaseHTTPRequestHandler):\n"
+       << "    \"\"\"The trigger (answers: " << answers["trigger"].value("why", "") << ").\"\"\"\n\n"
+       << "    def answer(self, status):\n        self.send_response(status)\n        self.end_headers()\n\n"
+       << "    def do_POST(self):\n"
+       << "        if self.path != " << json(ev["path"].get<std::string>()).dump() << ":\n            return self.answer(404)\n"
+       << "        event = json.loads(self.rfile.read(int(self.headers.get(\"content-length\", 0))))\n"
+       << "        if event.get(\"type\") != " << json(ev["type"].get<std::string>()).dump() << ":\n            return self.answer(200)\n"
+       << "        case_id = " << event_access(ev["case_id"].get<std::string>()) << "\n"
+       << "        claim = PLATFORM.claim(\"event \" + str(" << event_access(ev["key"].get<std::string>()) << "), ACTOR)\n"
+       << "        if claim.done:\n            return self.answer(200)\n"
+       << "        if claim.busy:\n            return self.answer(409)\n"
+       << "        try:\n            result = run(case_id, event)\n"
+       << "        except NotReady as e:\n            claim.release(f\"not ready: {e}\")\n            return self.answer(409)\n"
+       << "        except Exception as e:  # noqa: BLE001 (released, so the sender's retry can do it; the audit keeps why)\n"
+       << "            claim.release(f\"{type(e).__name__}: {e}\")\n            return self.answer(500)\n"
+       << "        with PLATFORM.transaction(ACTOR) as tx:\n"
+       << "            tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + str(case_id), before=None, after=result)\n"
+       << "        claim.finish(result)\n"
+       << "        return self.answer(200)\n\n"
+       << "    def log_message(self, *args):\n        pass\n\n\n"
+       << "if __name__ == \"__main__\":\n"
+       << "    port = int(os.environ.get(\"PORT\", \"7100\"))\n"
+       << "    print(f\"{SERVICE} on :{port} ({'shadow' if SHADOW else 'live'}), generated from plan " << hash << "\", flush=True)\n"
+       << "    http.server.ThreadingHTTPServer((\"0.0.0.0\", port), Handler).serve_forever()\n";
+  }
 
   // Files.
   fs::create_directories(in.out / "migrations");
@@ -576,6 +731,12 @@ ojson generate_service(const GenerateInputs& in) {
       << "create table generated_drafts (\n  id bigserial primary key,\n  case_id text not null,\n  step integer not null,\n"
       << "  operation text not null,\n  payload jsonb not null,\n  at timestamptz not null default now()\n);\n";
   std::ofstream(in.out / "migrations" / "0001_generated_drafts.down.sql") << "drop table generated_drafts;\n";
+  if (poll) {
+    std::ofstream(in.out / "migrations" / "0002_generated_cursor.up.sql")
+        << "-- How far polling has got: the last case done, so the next poll asks only for newer ones.\n"
+        << "create table generated_cursor (\n  name text primary key,\n  value text not null\n);\n";
+    std::ofstream(in.out / "migrations" / "0002_generated_cursor.down.sql") << "drop table generated_cursor;\n";
+  }
   std::ofstream(in.out / "plan.json") << plan.dump(1) << "\n";
   std::ofstream(in.out / "answers.json") << ans.dump(1) << "\n";
   ojson report = ojson::object();
@@ -589,6 +750,7 @@ ojson generate_service(const GenerateInputs& in) {
   report["guarded_by_step"] = check_step;
   report["files"] = {"service.py", "migrations/0001_generated_drafts.up.sql", "migrations/0001_generated_drafts.down.sql",
                      "plan.json", "answers.json"};
+  if (poll) report["files"].push_back("migrations/0002_generated_cursor.up.sql"), report["files"].push_back("migrations/0002_generated_cursor.down.sql");
   return report;
 }
 

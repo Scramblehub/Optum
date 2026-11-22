@@ -65,9 +65,13 @@ step that should need a person's approval.
 - **Personal data is pseudonymised when recorded.** Names, emails, addresses and phone numbers
   are replaced with a keyed hash (HMAC) under a key the company holds. The same email always
   becomes the same token, so linking still works: workflows, same-entity matching and identity
-  keys only need equality, not the values. Optum never holds the key. Which fields count as
-  personal data is set by a field policy the company reviews, with a safe default (anything
-  matching email, name, address or phone patterns).
+  keys only need equality, not the values. Optum never holds the key: at a customer, the
+  pseudonymiser runs in a component the company owns and operates, which holds the key, in front of
+  where the recordings are written. (The test company mounts its key into the recording proxy only
+  because it is the test bench.) Which fields count as personal data is set by a field policy the
+  company reviews. The default is moving from "anything matching email, name, address or phone
+  patterns" to default-deny: a value is recorded only once its field is on a reviewed allow-list
+  ([services-for-teams.md](services-for-teams.md)).
 - **Specs and models hold no values**, only operations, field names, types, status names and
   counts. They are the low-risk outputs, and the ones meant to be shared with the people
   building replacements.

@@ -17,6 +17,9 @@ namespace optum {
 // /wp-json/wc/v3/orders/2026 -> /wp-json/wc/v3/orders/{}: numbers, uuids, long hex ids and
 // Stripe-style ids (ch_Rk0oMioJB0GZRVq) fold to {}.
 std::string template_path(std::string_view path);
+// The resource a templated endpoint is about: its last named segment, or the name before a generic
+// collection word (VIPs in /docs/{}/tables/VIPs/records).
+std::string resource_name(const std::string& templated_path);
 
 // A spec for one tool from its recordings (harness records must already be left out): operations
 // (method and endpoint, or a JSON-RPC model and method) with calls, clients, statuses, the

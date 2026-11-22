@@ -4,6 +4,7 @@ phase3.md, "What it costs": the running side, measured). Facts only: the prices 
 money are in testco/costs/inputs.json, labelled with their basis.
 
     python3 testco/measure_costs.py --orders 8 --seed 70 [-o testco/costs/measurements.json]
+    python3 testco/measure_costs.py --stage 2 --signups 30 --seed 71 -o testco/costs/stage2-measurements.json
 
 During a business day of N orders it samples each service's CPU and memory (docker stats, every
 second), then reads each service database's size and row counts and the size of a compressed
@@ -19,8 +20,11 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPOSE = ["docker", "compose", "-f", os.path.join(HERE, "compose.yaml")]
-SERVICES = ["generated-orders", "generated-webhook", "owned", "owned-db"]
-DATABASES = {"gen_orders": "generated-orders", "gen_webhook": "generated-webhook", "owned": "owned"}
+STAGES = {  # what each stage's owned side runs: its services and their databases
+    1: (["generated-orders", "generated-webhook", "owned", "owned-db"],
+        {"gen_orders": "generated-orders", "gen_webhook": "generated-webhook", "owned": "owned"}),
+    2: (["owned-lists", "owned-db"], {"lists": "owned-lists"}),
+}
 
 
 def container(service):
@@ -47,17 +51,27 @@ def psql(db, sql):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--stage", type=int, default=1, choices=sorted(STAGES))
     ap.add_argument("--orders", type=int, default=8)
+    ap.add_argument("--signups", type=int, default=0, help="stage 2: sign-ups through the website form (its cases)")
+    ap.add_argument("--notes", type=int, default=3)
     ap.add_argument("--seed", type=int, default=70)
     ap.add_argument("-o", "--out", default=os.path.join(HERE, "costs", "measurements.json"))
     a = ap.parse_args()
+    SERVICES, DATABASES = STAGES[a.stage]
     ids = {s: container(s) for s in SERVICES if container(s)}
     samples, stop = {}, threading.Event()
     t = threading.Thread(target=sample, args=(ids, samples, stop))
     start = time.time()
     t.start()
-    subprocess.run([*COMPOSE, "exec", "-T", "driver", "python", "/driver/business_day.py", "--orders", str(a.orders),
-                    "--seed", str(a.seed)], check=True, capture_output=True)
+    day = ["--orders", str(a.orders), "--seed", str(a.seed)]
+    if a.stage == 2:
+        day += ["--signups", str(a.signups), "--notes", str(a.notes)]
+    subprocess.run([*COMPOSE, "exec", "-T", "driver", "python", "/driver/business_day.py", *day], check=True, capture_output=True)
+    if a.stage == 2:  # its scheduled job, inside the measured window
+        subprocess.run([*COMPOSE, "exec", "-T", "driver", "python", "-c",
+                        "import requests; requests.post('http://owned-lists.testco.internal:7200/jobs/vips', timeout=600)"],
+                       check=True, capture_output=True)
     time.sleep(3)
     stop.set()
     t.join()
@@ -79,6 +93,8 @@ def main():
     m = {"measured_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
          "basis": "measured on the test company (docker stats every second; database sizes; a compressed backup)",
          "window_seconds": round(window, 1), "orders": a.orders, "containers": containers, "databases": databases}
+    if a.stage == 2:
+        m.update({"stage": 2, "cases": a.signups, "case": "sign-up"})
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump(m, open(a.out, "w"), indent=1)
     print(json.dumps({k: m[k] for k in ("window_seconds", "orders")}), "->", a.out)

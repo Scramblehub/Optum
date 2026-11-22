@@ -1,0 +1,35 @@
+{
+ "measured_at": "2026-11-22T05:30:16Z",
+ "basis": "measured on the test company (docker stats every second; database sizes; a compressed backup)",
+ "window_seconds": 35.4,
+ "orders": 0,
+ "containers": {
+  "owned-lists": {
+   "cpu_avg_vcpu": 0.0289,
+   "cpu_peak_vcpu": 0.0949,
+   "cpu_seconds": 1.02,
+   "mem_avg_mb": 32.0,
+   "mem_peak_mb": 34.3,
+   "samples": 12
+  },
+  "owned-db": {
+   "cpu_avg_vcpu": 0.0281,
+   "cpu_peak_vcpu": 0.0835,
+   "cpu_seconds": 0.99,
+   "mem_avg_mb": 70.7,
+   "mem_peak_mb": 74.2,
+   "samples": 12
+  }
+ },
+ "databases": {
+  "lists": {
+   "service": "owned-lists",
+   "bytes": 8707095,
+   "cases_handled": 86,
+   "backup_bytes": 52641
+  }
+ },
+ "stage": 2,
+ "cases": 30,
+ "case": "sign-up"
+}

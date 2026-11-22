@@ -1,11 +1,13 @@
 #include "optum/plan.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -27,6 +29,9 @@ struct Rec {
   std::string model, rmethod;
   json values;  // what it sends: rpc positional args (after model and method), or the HTTP body
   json resp;    // what came back: the rpc result, or the HTTP body
+  json query;   // HTTP query parameters, nested (where[0][value] -> where[0].value)
+  json raw_query;  // as recorded
+  json headers;    // the request's own x- headers (not credentials, not the recorder's)
   std::string case_id;
 };
 
@@ -70,6 +75,18 @@ Rec parse(const std::string& tool, const json& r) {
   } else {
     e.values = body;
     e.resp = at(at(r, "response"), "body");
+    if (at(r, "query").is_object() && !r["query"].empty()) e.raw_query = r["query"];
+    const json& hs = at(at(r, "request"), "headers");
+    if (hs.is_object()) {
+      for (const auto& [k, v] : hs.items()) {
+        std::string lk = k;
+        for (auto& c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lk.starts_with("x-") && !lk.starts_with("x-optum") && !lk.starts_with("x-forwarded") && lk != "x-request-id" &&
+            v.is_string() && v.get_ref<const std::string&>().find("redacted") == std::string::npos) {
+          e.headers[lk] = v;
+        }
+      }
+    }
     e.op = e.method + " " + e.path_t;
     e.label = e.op;
     if (body.is_object() && body.contains("status") && body["status"].is_string()) {
@@ -149,6 +166,7 @@ struct Source {
   std::string from, prefix, suffix;
   json value;
   bool converted = false;
+  bool normalised = false;  // a copy trimmed and lower-cased
   std::size_t support = 0, of = 0;
   std::vector<std::string> contradicted;
 };
@@ -164,6 +182,158 @@ bool id_like(const std::string& path, const json& value) {
   const auto indices = std::count(tail_key.begin(), tail_key.end(), '[');
   if (key.ends_with("_id")) return true;
   return key.ends_with("_ids") && indices >= 3;
+}
+
+// --------------------------------------------------------------------------------- record shapes
+//
+// Case records come in the shapes common APIs answer with (docs/plans/generator.md, "Case kinds"):
+// a record is an object with its id under "id", "Id" or "ID"; a row of the form
+// {"id": 1, "fields": {...}} is its fields (with the id); a list is a top-level array, or an array
+// wrapped in an object under one of "list", "records", "data", "items" or "results" (with paging
+// beside it).
+
+constexpr std::array<const char*, 3> kIdKeys = {"id", "Id", "ID"};
+constexpr std::array<const char*, 5> kListKeys = {"list", "records", "data", "items", "results"};
+
+// A record's id as text: a whole number, or a token (a CRM's "6b01e6c1...", a "ch_..."): no spaces.
+std::string rec_id_text(const json& v) {
+  if (v.is_number_integer()) return std::to_string(v.get<long long>());
+  if (!v.is_string()) return "";
+  const auto& s = v.get_ref<const std::string&>();
+  if (s.empty() || s.size() > 64 || std::any_of(s.begin(), s.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); })) return "";
+  return s;
+}
+
+// The key a record keeps its id under, or "" if it has none.
+std::string id_key_of(const json& x) {
+  if (!x.is_object()) return "";
+  for (const char* k : kIdKeys) {
+    if (x.contains(k) && !rec_id_text(x[k]).empty()) return k;
+  }
+  return "";
+}
+
+std::string record_id(const json& x) {
+  const std::string k = id_key_of(x);
+  return k.empty() ? "" : rec_id_text(x[k]);
+}
+
+// A row's fields are the record ({"id": 1, "fields": {...}} -> {...fields, "id": 1}).
+json record_body(const json& x) {
+  if (!x.is_object() || !x.contains("fields") || !x["fields"].is_object() || id_key_of(x).empty()) return x;
+  json out = x["fields"];
+  const std::string k = id_key_of(x);
+  if (!out.contains(k)) out[k] = x[k];
+  return out;
+}
+
+// The list a body holds: itself if an array, or the array wrapped under a list key.
+const json* list_in(const json& body) {
+  if (body.is_array()) return &body;
+  if (!body.is_object()) return nullptr;
+  for (const char* k : kListKeys) {
+    if (body.contains(k) && body[k].is_array()) return &body[k];
+  }
+  return nullptr;
+}
+
+// The records a body holds: one record (an object with an id), or a list's objects.
+std::vector<json> records_in(const json& body) {
+  std::vector<json> out;
+  if (body.is_object() && !id_key_of(body).empty()) {
+    out.push_back(record_body(body));
+    return out;
+  }
+  if (const json* l = list_in(body)) {
+    for (const auto& x : *l) {
+      if (x.is_object()) out.push_back(record_body(x));
+    }
+  }
+  return out;
+}
+
+// Whether a read found anything: a count above zero, a non-empty list (bare or wrapped), a
+// "total"/"count" above zero beside it, or any other non-empty value.
+bool found_any(const json& r) {
+  if (r.is_null()) return false;
+  if (r.is_boolean()) return r.get<bool>();
+  if (r.is_number()) return r.get<double>() != 0;
+  if (r.is_string()) return !r.get_ref<const std::string&>().empty();
+  if (r.is_object()) {
+    for (const char* k : {"total", "count"}) {
+      if (r.contains(k) && r[k].is_number()) return r[k].get<double>() > 0;
+    }
+    if (const json* l = list_in(r)) return !l->empty();
+  }
+  return !r.empty();
+}
+
+// Query parameters with bracketed keys (where[0][value]=x, the convention of PHP and many REST
+// APIs) as the structure they spell ({"where": [{"value": "x"}]}); other keys as they are.
+json nest_query(const json& flat) {
+  json out = json::object();
+  if (!flat.is_object()) return out;
+  for (const auto& [key, v] : flat.items()) {
+    const auto open = key.find('[');
+    if (open == std::string::npos || open == 0 || key.back() != ']') {
+      out[key] = v;
+      continue;
+    }
+    std::vector<std::string> parts = {key.substr(0, open)};
+    bool ok = true;
+    for (std::size_t i = open; i < key.size();) {
+      const auto close = key.find(']', i);
+      if (key[i] != '[' || close == std::string::npos) {
+        ok = false;
+        break;
+      }
+      parts.push_back(key.substr(i + 1, close - i - 1));
+      i = close + 1;
+    }
+    json probe = out;  // built on a copy: a key that clashes with another stays as it was
+    json* cur = &probe;
+    for (std::size_t i = 0; ok && i < parts.size(); ++i) {
+      const std::string& p = parts[i];
+      const bool index = i > 0 && !p.empty() && p.size() <= 2 &&
+                         std::all_of(p.begin(), p.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); });
+      if (index) {
+        if (cur->is_null()) *cur = json::array();
+        if (!cur->is_array()) {
+          ok = false;
+          break;
+        }
+        const std::size_t n = std::stoul(p);
+        while (cur->size() <= n) cur->push_back(nullptr);
+        cur = &(*cur)[n];
+      } else {
+        if (cur->is_null()) *cur = json::object();
+        if (!cur->is_object()) {
+          ok = false;
+          break;
+        }
+        cur = &(*cur)[p];
+      }
+    }
+    if (ok && cur->is_null()) {
+      *cur = v;
+      out = std::move(probe);
+    } else {
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
+// Text as trimming and lower-casing gives it (an email normalised before it is used).
+std::string norm_text(const std::string& s) {
+  const auto b = s.find_first_not_of(" \t\r\n"), e = s.find_last_not_of(" \t\r\n");
+  std::string out = b == std::string::npos ? "" : s.substr(b, e - b + 1);
+  for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
+
+bool is_read_rec(const Rec& e) {
+  return e.rpc ? (e.rmethod.starts_with("search") || e.rmethod == "read" || e.rmethod == "search_count") : e.method == "GET";
 }
 
 }  // namespace
@@ -215,18 +385,17 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     const std::string tr = (*c)["trigger"].get<std::string>();
     if (seen_triggers.insert(tr).second) old_trigger += (old_trigger.empty() ? "" : "; ") + tr;
   }
-  if (!m.contains("workflows") || !m["workflows"].contains("case") || !m["workflows"]["case"].is_string()) {
-    throw IrError("plan-service: the model has no workflow (run optum model with --recordings)");
-  }
-  const std::string case_name = m["workflows"]["case"].get<std::string>();
-  const std::string case_system = case_name.substr(0, case_name.find(' '));
-  const std::string case_resource = case_name.substr(case_name.find(' ') + 1);
-  std::string singular = case_resource;
-  if (singular.size() > 1 && singular.back() == 's') singular.pop_back();
   std::set<std::string> target_ops;  // "system|operation"
+  std::map<std::string, std::string> op_resource;  // "system|operation" -> the model's resource for it
   for (const auto* c : comps) {
-    for (const auto& o : (*c)["operations"]) target_ops.insert(o["system"].get<std::string>() + "|" + o["operation"].get<std::string>());
+    for (const auto& o : (*c)["operations"]) {
+      const std::string key = o["system"].get<std::string>() + "|" + o["operation"].get<std::string>();
+      target_ops.insert(key);
+      if (o.contains("resource") && o["resource"].is_string()) op_resource[key] = o["resource"].get<std::string>();
+    }
   }
+  const std::string workflow_case =
+      m.contains("workflows") && m["workflows"].contains("case") && m["workflows"]["case"].is_string() ? m["workflows"]["case"].get<std::string>() : "";
 
   // The clients that run the target (the deployment's runs).
   std::ifstream dep_in(in.deployment);
@@ -249,42 +418,184 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   InferOptions io;
   io.recordings = in.recordings;
   const auto by_tool = load_recordings(io);
-
-  // Case snapshots: every record of the case's kind, assembled from all traffic to its system.
-  std::map<std::string, json> snap;  // every case record's final state (which cases exist, unique values)
-  std::map<std::string, std::vector<std::pair<double, json>>> updates;  // case -> (time, what was seen)
-  std::vector<Rec> target, inbound, all_reads, typed_events;
-  const std::string one = "/" + case_resource + "/{}", many = "/" + case_resource;
+  std::vector<Rec> recorded;
   for (const auto& [tool, recs] : by_tool) {
     for (const auto& r : recs) {
-      Rec e = parse(tool, r);
-      if (tool == case_system && e.path_t.ends_with(one)) {
-        const std::string id = e.raw_path.substr(e.raw_path.rfind('/') + 1);
-        if (e.values.is_object()) merge_into(snap[id], e.values), updates[id].emplace_back(e.t, e.values);
-        if (e.resp.is_object()) merge_into(snap[id], e.resp), updates[id].emplace_back(e.t, e.resp);
-      } else if (tool == case_system && e.path_t.ends_with(many)) {
-        if (e.resp.is_object() && !id_text(at(e.resp, "id")).empty()) {
-          merge_into(snap[id_text(e.resp["id"])], e.resp);
-          updates[id_text(e.resp["id"])].emplace_back(e.t, e.resp);
+      recorded.push_back(parse(tool, r));
+      recorded.back().query = nest_query(recorded.back().raw_query);
+    }
+  }
+  auto is_target = [&](const Rec& e) { return clients.count(e.client) && target_ops.count(e.tool + "|" + e.op); };
+
+  // The kind of case: what one unit of the target's work is about (docs/plans/generator.md, "Case
+  // kinds"). Named with --case, or chosen by evidence: of the record collections the target itself
+  // reads (over HTTP), the one whose records' unique values (an email, a name) turn up in the
+  // target's later calls, for the most records. Without such evidence, the model's workflow case.
+  std::string case_name, case_by, case_why, many_t;
+  std::set<std::string> collections;  // the concrete collections the target read (one table, not every table)
+  ojson case_candidates = ojson::array();
+  {
+    struct Cand {
+      std::string system, op, resource;
+      std::set<std::string> evidenced, records;
+      std::set<std::string> raw_paths;
+    };
+    std::map<std::string, Cand> cands;  // "system|op"
+    for (const auto& e : recorded) {
+      if (e.rpc || e.method != "GET" || !is_target(e)) continue;
+      const auto res = op_resource.find(e.tool + "|" + e.op);
+      if (res == op_resource.end()) continue;
+      auto& c = cands[e.tool + "|" + e.op];
+      c.system = e.tool, c.op = e.op, c.resource = res->second;
+      c.raw_paths.insert(e.path_t.ends_with("/{}") ? e.raw_path.substr(0, e.raw_path.rfind('/')) : e.raw_path);
+    }
+    for (auto& [key, c] : cands) {
+      // Each record's values that no other record of the collection has (the id itself aside: an id
+      // used later is a lookup's result, not evidence of what the work is about).
+      std::map<std::string, std::set<std::string>> owner;  // normalised value -> records
+      std::vector<std::pair<double, std::set<std::string>>> reads;  // when, which records
+      for (const auto& e : recorded) {
+        if (e.tool != c.system || e.op != c.op || !is_target(e)) continue;
+        std::set<std::string> ids;
+        for (const auto& rec : records_in(e.resp)) {
+          const std::string id = record_id(rec);
+          if (id.empty()) continue;
+          ids.insert(id);
+          c.records.insert(id);
+          Flat f;
+          flatten(rec, "", f);
+          for (const auto& [p, v] : f) {
+            if (!v.is_string() || p == id_key_of(rec)) continue;
+            const std::string s = norm_text(v.get<std::string>());
+            if (s.size() >= 5 && id_text(v).empty() && s != id) owner[s].insert(id);
+          }
         }
-        if (e.resp.is_array()) {
-          for (const auto& x : e.resp) {
-            if (!id_text(at(x, "id")).empty()) merge_into(snap[id_text(x["id"])], x), updates[id_text(x["id"])].emplace_back(e.t, x);
+        reads.emplace_back(e.t, std::move(ids));
+      }
+      for (const auto& f : recorded) {
+        if (!is_target(f) || (f.tool == c.system && f.op == c.op)) continue;
+        Flat ff;
+        flatten(f.values, "", ff);
+        flatten(f.query, "", ff);
+        for (const auto& [p, v] : ff) {
+          if (!v.is_string()) continue;
+          const auto o = owner.find(norm_text(v.get<std::string>()));
+          if (o == owner.end() || o->second.size() != 1) continue;
+          const std::string& id = *o->second.begin();
+          for (const auto& [rt, ids] : reads) {
+            if (ids.count(id) && f.t > rt && f.t <= rt + 3600) {
+              c.evidenced.insert(id);
+              break;
+            }
           }
         }
       }
-      if (clients.count(tool) && e.method == "POST" && e.values.is_object()) inbound.push_back(e);  // events it received
-      if (cases_out) {
-        const bool read = e.rpc ? (e.rmethod.starts_with("search") || e.rmethod == "read" || e.rmethod == "search_count")
-                                : e.method == "GET";
-        if (read) all_reads.push_back(e);
-        if (e.method == "POST" && e.values.is_object() && e.values.contains("type") && e.values["type"].is_string()) typed_events.push_back(e);
+    }
+    const Cand* best = nullptr;
+    for (const auto& [key, c] : cands) {
+      const std::string name = c.system + " " + c.resource;
+      case_candidates.push_back({{"case", name}, {"read_by", c.op}, {"records", c.records.size()}, {"tied_by_their_values", c.evidenced.size()}});
+      if (c.evidenced.empty()) continue;
+      if (!best || c.evidenced.size() > best->evidenced.size() ||
+          (c.evidenced.size() == best->evidenced.size() && name == workflow_case && best->system + " " + best->resource != workflow_case)) {
+        best = &c;
       }
-      if (clients.count(e.client) && target_ops.count(tool + "|" + e.op)) target.push_back(std::move(e));
+    }
+    auto use = [&](const Cand& c) {
+      many_t = c.op.substr(c.op.find(' ') + 1);
+      if (many_t.ends_with("/{}")) many_t.resize(many_t.size() - 3);
+      collections = c.raw_paths;
+    };
+    if (!in.case_kind.empty()) {
+      case_name = in.case_kind;
+      case_by = "named";
+      case_why = "named by the person asking (--case)";
+      for (const auto& [key, c] : cands) {
+        if (c.system + " " + c.resource == case_name) use(c);
+      }
+    } else if (best) {
+      case_name = best->system + " " + best->resource;
+      case_by = "evidence";
+      case_why = "the target reads " + case_name + " (" + best->op + ") and the values of " + std::to_string(best->evidenced.size()) +
+                 " of the " + std::to_string(best->records.size()) + " it read turn up in its later calls" +
+                 (case_name == workflow_case ? " (also the model's workflow case)" : "");
+      use(*best);
+    } else if (!workflow_case.empty()) {
+      case_name = workflow_case;
+      case_by = "workflow";
+      case_why = "the model's workflow case: no collection the target reads has records whose values turn up in its later calls";
+    } else {
+      throw IrError("plan-service: no case kind: the model has no workflow (run optum model with --recordings) and the target reads "
+                    "no records whose values its later calls use; name one with --case \"SYSTEM RESOURCE\"");
+    }
+    if (case_name.find(' ') == std::string::npos) throw IrError("plan-service: a case kind is \"SYSTEM RESOURCE\", e.g. \"forms records\"");
+  }
+  const std::string case_system = case_name.substr(0, case_name.find(' '));
+  const std::string case_resource = case_name.substr(case_name.find(' ') + 1);
+  std::string singular = case_resource;
+  if (singular.size() > 1 && singular.back() == 's') singular.pop_back();
+
+  // Case snapshots: every record of the case's kind, assembled from all traffic to its collection.
+  std::map<std::string, json> snap;  // every case record's final state (which cases exist, unique values)
+  std::map<std::string, std::vector<std::pair<double, json>>> updates;  // case -> (time, what was seen)
+  std::map<std::string, long long> id_keys;  // where records keep their ids -> how often
+  std::vector<Rec> target, inbound, all_reads, typed_events;
+  const std::string one = "/" + case_resource + "/{}", many = "/" + case_resource;
+  // 1: a call to one case record (its id last in the path); 2: to the collection; 0: neither.
+  auto case_call = [&](const Rec& e) {
+    if (e.rpc || e.tool != case_system) return 0;
+    if (!many_t.empty()) {
+      if (e.path_t == many_t + "/{}" && (collections.empty() || collections.count(e.raw_path.substr(0, e.raw_path.rfind('/'))))) return 1;
+      if (e.path_t == many_t && (collections.empty() || collections.count(e.raw_path))) return 2;
+      return 0;
+    }
+    return e.path_t.ends_with(one) ? 1 : e.path_t.ends_with(many) ? 2 : 0;
+  };
+  auto saw = [&](const std::string& id, double t, const json& v) {
+    if (!v.is_object()) return;
+    merge_into(snap[id], v);
+    updates[id].emplace_back(t, v);
+  };
+  for (auto& e : recorded) {
+    const int cc = case_call(e);
+    if (cc == 1) {
+      const std::string id = e.raw_path.substr(e.raw_path.rfind('/') + 1);
+      saw(id, e.t, record_body(e.values));
+      saw(id, e.t, record_body(e.resp));
+    } else if (cc == 2) {
+      const auto got = records_in(e.resp);
+      // Records created in bulk: the n-th record sent is the n-th id returned.
+      const json* sent = e.method == "GET" ? nullptr : list_in(e.values);
+      if (sent && sent->size() == got.size()) {
+        for (std::size_t i = 0; i < got.size(); ++i) {
+          if (!record_id(got[i]).empty() && (*sent)[i].is_object() && record_id((*sent)[i]).empty()) saw(record_id(got[i]), e.t, record_body((*sent)[i]));
+        }
+      }
+      for (const auto& x : got) {
+        if (!record_id(x).empty()) saw(record_id(x), e.t, x), id_keys[id_key_of(x)]++;
+      }
+    }
+    if (clients.count(e.tool) && e.method == "POST" && e.values.is_object()) inbound.push_back(e);  // events it received
+    if (cases_out) {
+      if (is_read_rec(e)) all_reads.push_back(e);
+      if (e.method == "POST" && e.values.is_object() && e.values.contains("type") && e.values["type"].is_string()) typed_events.push_back(e);
+    }
+    if (is_target(e)) target.push_back(std::move(e));
+  }
+  recorded.clear();
+  std::stable_sort(target.begin(), target.end(), [](const Rec& a, const Rec& b) { return a.t < b.t; });
+  std::map<std::string, double> first_seen;
+  for (auto& [id, ups] : updates) {
+    std::stable_sort(ups.begin(), ups.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (!ups.empty()) first_seen[id] = ups.front().first;
+  }
+  std::string id_field = "id";  // where the case's records keep their ids
+  {
+    long long most = 0;
+    for (const auto& [k, n] : id_keys) {
+      if (n > most) id_field = k, most = n;
     }
   }
-  std::stable_sort(target.begin(), target.end(), [](const Rec& a, const Rec& b) { return a.t < b.t; });
-  for (auto& [id, ups] : updates) std::stable_sort(ups.begin(), ups.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   // A case record as it was known strictly before time t (a step never sees what it, or a later step, wrote).
   auto snapshot_at = [&](const std::string& id, double t) {
     json out = json::object();
@@ -295,13 +606,17 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     return out;
   };
 
-  // Values unique to one case (a customer's email): evidence that a call is about that case.
-  std::map<std::string, std::set<std::string>> where;
+  // Values unique to one case (a customer's email): evidence that a call is about that case. Exact
+  // first; failing that, the same text trimmed and lower-cased (an email normalised before use).
+  std::map<std::string, std::set<std::string>> where, where_norm;
   for (const auto& [id, obj] : snap) {
     Flat f;
     flatten(obj, "", f);
     for (const auto& [p, v] : f) {
-      if (v.is_string() && v.get_ref<const std::string&>().size() >= 5 && id_text(v).empty()) where[v.get<std::string>()].insert(id);
+      if (v.is_string() && v.get_ref<const std::string&>().size() >= 5 && id_text(v).empty()) {
+        where[v.get<std::string>()].insert(id);
+        where_norm[norm_text(v.get<std::string>())].insert(id);
+      }
     }
   }
 
@@ -309,9 +624,17 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   std::map<std::string, std::string> linked;  // "model|id" -> case
   std::map<std::string, long long> unlinked;
   std::map<std::string, long long> link_basis;
+  std::vector<Rec> poll_calls;  // copies: target grows below
   for (auto& e : target) {
+    if (case_call(e) == 2 && e.method == "GET") {
+      // A read of the whole collection is how the work was found, not work on one case.
+      unlinked[e.label]++;
+      poll_calls.push_back(e);
+      poll_calls.back().resp = nullptr;
+      continue;
+    }
     std::string c, why;
-    if (!e.rpc && e.tool == case_system && e.path_t.ends_with(one)) {
+    if (case_call(e) == 1) {
       c = e.raw_path.substr(e.raw_path.rfind('/') + 1);
       why = "its own id";
     }
@@ -330,21 +653,36 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     if (c.empty()) {
       Flat f;
       flatten(e.values, "", f);
-      std::set<std::string> by_field, by_value, by_text;
+      flatten(e.query, "", f);
+      std::set<std::string> by_field, by_value, by_norm, by_text;
+      // A value ties a call to a case only once the case exists (a later record can't be what an
+      // earlier call was about).
+      auto existed = [&](const std::string& id) {
+        const auto fs = first_seen.find(id);
+        return fs == first_seen.end() || fs->second <= e.t + 1e-6;
+      };
       for (const auto& [p, v] : f) {
         const std::string last = p.substr(p.find_last_of(".]") == std::string::npos ? 0 : p.find_last_of(".]") + 1);
         if ((last == singular + "_id" || last == singular) && snap.count(id_text(v))) by_field.insert(id_text(v));
         if (v.is_string()) {
           const auto w = where.find(v.get<std::string>());
-          if (w != where.end() && w->second.size() == 1) by_value.insert(*w->second.begin());
+          if (w != where.end() && w->second.size() == 1 && existed(*w->second.begin())) by_value.insert(*w->second.begin());
+          const auto wn = where_norm.find(norm_text(v.get<std::string>()));
+          if (wn != where_norm.end() && wn->second.size() == 1 && existed(*wn->second.begin())) by_norm.insert(*wn->second.begin());
           const auto& s = v.get_ref<const std::string&>();
           if (std::any_of(s.begin(), s.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); })) {
+            // A number as a word of the text ("order 41"), not digits inside a token ("pii_2d476e152").
             std::string tok;
+            bool glued = false;
             for (std::size_t k = 0; k <= s.size(); ++k) {
-              if (k < s.size() && std::isdigit(static_cast<unsigned char>(s[k]))) tok += s[k];
-              else {
-                if (!tok.empty() && snap.count(tok)) by_text.insert(tok);
+              if (k < s.size() && std::isdigit(static_cast<unsigned char>(s[k]))) {
+                if (tok.empty()) glued = k > 0 && std::isalpha(static_cast<unsigned char>(s[k - 1]));
+                tok += s[k];
+              } else {
+                glued = glued || (k < s.size() && std::isalpha(static_cast<unsigned char>(s[k])));
+                if (!tok.empty() && !glued && snap.count(tok) && existed(tok)) by_text.insert(tok);
                 tok.clear();
+                glued = false;
               }
             }
           }
@@ -352,6 +690,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       }
       if (by_field.size() == 1) c = *by_field.begin(), why = "a field named " + singular + "_id";
       else if (by_value.size() == 1) c = *by_value.begin(), why = "a value only that " + singular + " has";
+      else if (by_value.empty() && by_norm.size() == 1) c = *by_norm.begin(), why = "a value only that " + singular + " has (trimmed and lower-cased)";
       else if (by_text.size() == 1) c = *by_text.begin(), why = "text mentioning the " + singular + " (weaker)";
     }
     if (c.empty() || !snap.count(c)) {
@@ -443,14 +782,104 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     }
   }
 
+  // Branches: a path that is the main path without some of its writes, where the read before each
+  // skipped write (on the same system) found something in every case that skipped it and nothing in
+  // every case that made it, is the same work with a decision in it ("create the contact only if the
+  // search finds none"). Its cases join the main path; the write is made only when the read finds
+  // nothing. If the main path is itself such a shorter path of a longer one, the longer is the base.
+  std::map<std::string, const Rec*> by_label;
+  for (const auto& [c, v] : per_case) {
+    for (const Rec* e : v) by_label.emplace(e->label, e);
+  }
+  auto is_write_label = [&](const std::string& l) { return !is_read_rec(*by_label.at(l)); };
+  struct Branch {
+    std::vector<std::size_t> removed;   // steps of the long path the short one skips
+    std::map<std::size_t, std::size_t> guard;  // skipped step -> the read before it that decides
+  };
+  // How `s` is `l` without some writes, each decided by an earlier read (by what it found).
+  auto branch_of = [&](const std::vector<std::string>& l, const std::vector<std::string>& s, const std::vector<std::string>& l_cases,
+                       const std::vector<std::string>& s_cases) -> std::optional<Branch> {
+    if (s.empty() || s.size() >= l.size()) return std::nullopt;
+    Branch b;
+    std::size_t j = 0;
+    for (std::size_t i = 0; i < l.size(); ++i) {
+      if (j < s.size() && l[i] == s[j]) ++j;
+      else if (is_write_label(l[i])) b.removed.push_back(i);
+      else return std::nullopt;
+    }
+    if (j != s.size()) return std::nullopt;
+    for (const std::size_t r : b.removed) {
+      std::optional<std::size_t> g;
+      for (std::size_t k = r; k-- > 0;) {
+        if (std::find(b.removed.begin(), b.removed.end(), k) != b.removed.end()) continue;
+        if (!is_write_label(l[k]) && by_label.at(l[k])->tool == by_label.at(l[r])->tool) {
+          g = k;
+          break;
+        }
+      }
+      if (!g) return std::nullopt;
+      b.guard[r] = *g;
+      // The decisive read's result: nothing where the write was made, something where it wasn't.
+      for (const auto& c : l_cases) {
+        if (found_any(per_case[c][*g]->resp)) return std::nullopt;
+      }
+      const std::size_t gs = *g - static_cast<std::size_t>(std::count_if(b.removed.begin(), b.removed.end(), [&](std::size_t x) { return x < *g; }));
+      for (const auto& c : s_cases) {
+        if (!found_any(per_case[c][gs]->resp)) return std::nullopt;
+      }
+    }
+    return b;
+  };
+  for (const auto& [labels, cs] : paths) {
+    if (labels != main_path && branch_of(labels, main_path, cs, main_cases) && cs.size() * 4 >= main_cases.size()) {
+      main_path = labels;  // the longer path is the base (if it is seen often enough to be more than noise)
+      main_cases = cs;
+      break;
+    }
+  }
+  std::map<std::string, std::vector<const Rec*>> aligned;  // case -> per main-path step, the call (null: skipped)
+  for (const auto& c : main_cases) aligned[c] = per_case[c];
+  std::map<std::size_t, std::pair<std::size_t, std::size_t>> only_if;  // step -> (deciding read, cases that skipped it)
+  std::map<std::vector<std::string>, Branch> branches;
+  for (const auto& [labels, cs] : paths) {
+    if (labels == main_path) continue;
+    const auto b = branch_of(main_path, labels, main_cases, cs);
+    if (!b) continue;
+    branches[labels] = *b;
+    for (const auto& c : cs) {
+      std::vector<const Rec*> v(main_path.size(), nullptr);
+      std::size_t j = 0;
+      for (std::size_t i = 0; i < main_path.size(); ++i) {
+        if (std::find(b->removed.begin(), b->removed.end(), i) == b->removed.end()) v[i] = per_case[c][j++];
+      }
+      aligned[c] = v;
+    }
+    for (const auto& [r, g] : b->guard) {
+      only_if[r].first = g;
+      only_if[r].second += cs.size();
+    }
+  }
+  const std::size_t base_cases = main_cases.size();
+  main_cases.clear();
+  for (const auto& [c, v] : aligned) main_cases.push_back(c);
+
   ojson questions = ojson::array();
   for (const auto& [labels, cs] : paths) {
     if (labels == main_path) continue;
     std::string seq;
     for (const auto& l : labels) seq += (seq.empty() ? "" : " → ") + l;
+    std::string q = std::to_string(cs.size()) + " " + case_resource + " took this path instead. Should the replacement do that too, and when?";
+    if (branches.count(labels)) {
+      q.clear();
+      for (const auto& [r, g] : branches[labels].guard) {
+        q += (q.empty() ? "" : " ") + std::string("In all ") + std::to_string(cs.size()) + " " + case_resource + " on this path, step " +
+             std::to_string(g + 1) + " (" + main_path[g] + ") found something and step " + std::to_string(r + 1) + " (" + main_path[r] +
+             ") was not made; in all " + std::to_string(base_cases) + " where it found nothing, it was.";
+      }
+      q += " The plan makes those steps only when the read before them finds nothing: is that the rule?";
+    }
     questions.push_back({{"about", "path: " + seq},  // the path itself: each one answered on its own
-                         {"question", std::to_string(cs.size()) + " " + case_resource + " took this path instead. Should the "
-                                                                                     "replacement do that too, and when?"}});
+                         {"question", q}});
   }
 
   // Where every value of every step comes from.
@@ -464,13 +893,29 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     // First the raw values, then the data lists among them, then the general paths.
     std::vector<std::tuple<std::string, Flat, Flat, bool>> raw;  // case, target values, source values, rpc
     for (const auto& c : main_cases) {
-      const Rec* e = per_case[c][k];
+      const Rec* e = aligned[c][k];
+      if (!e) continue;  // a step this case's branch skipped
       is_rpc = e->rpc;
       system = e->tool;
       op = e->op;
       Flat tf;
       flatten(e->values, e->rpc ? "args" : "body", tf);
-      if (!e->rpc && e->path_t.ends_with("{}")) tf.emplace_back("path.id", json(e->raw_path.substr(e->raw_path.rfind('/') + 1)));
+      if (!e->rpc) {
+        // The path's own values: the last placeholder is "path.id" (the record acted on), others
+        // "path.p1", "path.p2"... in order (a document or table the path names).
+        std::vector<std::string> ts, rs;
+        std::stringstream tss(e->path_t), rss(e->raw_path);
+        for (std::string seg; std::getline(tss, seg, '/');) ts.push_back(seg);
+        for (std::string seg; std::getline(rss, seg, '/');) rs.push_back(seg);
+        int inner = 0;
+        for (std::size_t i = 0; i < ts.size() && ts.size() == rs.size(); ++i) {
+          if (ts[i] != "{}") continue;
+          if (i + 1 == ts.size()) tf.emplace_back("path.id", json(rs[i]));
+          else tf.emplace_back("path.p" + std::to_string(++inner), json(rs[i]));
+        }
+        flatten(e->query, "query", tf);
+        flatten(e->headers, "headers", tf);
+      }
       Flat sf;
       flatten(snapshot_at(c, e->t), singular, sf);
       const Rec* ev = nullptr;
@@ -479,7 +924,8 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       }
       if (ev) flatten(ev->values, "event", sf);
       for (std::size_t j = 0; j < k; ++j) {
-        const Rec* prev = per_case[c][j];
+        const Rec* prev = aligned[c][j];
+        if (!prev) continue;
         if (prev->resp.is_object() || prev->resp.is_array()) flatten(prev->resp, "step" + std::to_string(j + 1) + ".result", sf);
         else if (!prev->resp.is_null()) sf.emplace_back("step" + std::to_string(j + 1) + ".result", prev->resp);
       }
@@ -546,7 +992,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
                            : x.kind == "template" ? 2 : x.kind == "constant" ? 1 : 0;
           // On a tie, the case's own record is the more direct evidence than the event that named it.
           const int own = x.from.starts_with(singular + ".") ? 1 : 0;
-          return std::tuple<int, std::size_t, int, int>(full, x.support, pref, own);
+          return std::tuple<int, std::size_t, int, int, int>(full, x.support, pref, x.normalised ? 0 : 1, own);
         };
         if (rank(s) > rank(best)) best = std::move(s);
       };
@@ -565,6 +1011,13 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
             bool conv = false;
             ok = vit != sit->second.end() && same(v, vit->second, conv);
             s.converted = s.converted || conv;
+            // A copy that trims and lower-cases (an email normalised before use): only where the
+            // case's text differs and that is all that differs.
+            if (!ok && vit != sit->second.end() && v.is_string() && vit->second.is_string() &&
+                v.get<std::string>() == norm_text(vit->second.get<std::string>())) {
+              ok = true;
+              s.normalised = true;
+            }
           }
           if (ok) ++s.support;
           else if (s.contradicted.size() < 5) s.contradicted.push_back(c);
@@ -639,6 +1092,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       if (best.kind == "template") src["text"] = best.prefix + "{" + best.from + "}" + best.suffix;
       if (best.kind == "constant") src["value"] = ojson::parse(best.value.dump());
       if (best.converted) src["conversion"] = "number read from text (or the other way)";
+      if (best.normalised && (best.kind == "copy" || best.kind == "lookup")) src["normalised"] = "trimmed and lower-cased";
       f["source"] = src;
       f["support"] = std::to_string(best.support) + " of " + std::to_string(of) + " " + case_resource;
       if (!best.contradicted.empty() && best.kind != "unknown") f["contradicted_by"] = best.contradicted;
@@ -677,6 +1131,14 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       access = "read";
     }
     s["access"] = access;
+    if (only_if.count(k)) {
+      const auto [g, skipped] = only_if.at(k);
+      std::size_t made = 0;
+      for (const auto& c : main_cases) made += aligned[c][k] ? 1 : 0;
+      s["only_if"] = {{"step", g + 1}, {"found", "nothing"},
+                      {"support", "made in " + std::to_string(made) + " " + case_resource + " where step " + std::to_string(g + 1) +
+                                      " found nothing; skipped in " + std::to_string(skipped) + " where it found something"}};
+    }
     s["fields"] = fields;
     steps.push_back(s);
   }
@@ -697,7 +1159,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
 
   // The trigger: what the old component ran on, and the step its work follows in the workflow.
   std::map<std::string, long long> before;
-  for (const auto& v : m["workflows"]["variants"]) {
+  for (const auto& v : m.contains("workflows") && m["workflows"].contains("variants") ? m["workflows"]["variants"] : ojson::array()) {
     const auto& st = v["steps"];
     for (std::size_t i = 0; i < st.size(); ++i) {
       bool ours = false;
@@ -725,9 +1187,15 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
                                  {"events", static_cast<long long>(events.size())}};
   }
   if (!unlinked.empty()) {
-    ojson polls = ojson::object();
-    for (const auto& [l, n] : unlinked) polls[l] = n;
-    trigger["old_found_work_by"] = polls;
+    // How it found its work: the reads of the case collection (or, with none seen, every call tied
+    // to no case). Other untied calls are listed apart: they may be another component's, run by the
+    // same client.
+    std::set<std::string> poll_labels;
+    for (const auto& e : poll_calls) poll_labels.insert(e.label);
+    ojson polls = ojson::object(), untied = ojson::object();
+    for (const auto& [l, n] : unlinked) (poll_labels.empty() || poll_labels.count(l) ? polls : untied)[l] = n;
+    if (!polls.empty()) trigger["old_found_work_by"] = polls;
+    if (!untied.empty()) trigger["calls_tied_to_no_case"] = untied;
   }
   if (!after.empty()) {
     trigger["work_follows"] = after;
@@ -738,6 +1206,28 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
                          {"question", "start the replacement on the event behind \"" + after + "\" (seen before this "
                                       "component's work in " + std::to_string(after_n) + " " + case_resource +
                                       ") instead of " + old_trigger + "?"}});
+  }
+  if (!poll_calls.empty()) {
+    // How the old component found its work: reading the case collection, how often, how far apart.
+    std::vector<double> gaps;
+    for (std::size_t i = 1; i < poll_calls.size(); ++i) gaps.push_back(poll_calls[i].t - poll_calls[i - 1].t);
+    std::sort(gaps.begin(), gaps.end());
+    ojson poll = {{"system", poll_calls.front().tool}, {"operation", poll_calls.front().op}, {"path", poll_calls.front().raw_path},
+                  {"reads", static_cast<long long>(poll_calls.size())}};
+    if (poll_calls.front().raw_query.is_object()) poll["query_first"] = ojson::parse(poll_calls.front().raw_query.dump());
+    if (!gaps.empty()) poll["median_gap_seconds"] = std::round(gaps[gaps.size() / 2]);
+    trigger["observed_poll"] = poll;
+  }
+  if (events.empty() && after.empty()) {
+    // Nothing shows what the work follows: a person says how the replacement starts.
+    std::string how = poll_calls.empty() ? "no event for a " + singular + " was recorded"
+                                         : "it read " + poll_calls.front().op + " " + std::to_string(poll_calls.size()) +
+                                               (poll_calls.size() == 1 ? " time" : " times") + " and handled the " + case_resource +
+                                               " it found new";
+    questions.push_back({{"about", "trigger"},
+                         {"question", "how should the replacement start? The old one: " + old_trigger + "; " + how +
+                                          ". Poll the same collection (how often, and from which " + singular +
+                                          " on), or start on an event the recordings don't show?"}});
   }
 
   // The platform standards each write needs, and the checks the old component already made.
@@ -755,6 +1245,28 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
         if (!key.empty() && f["source"]["kind"] == "template" && f["source"]["from"] == singular + ".id") {
           checked_by = "step " + std::to_string(r["n"].get<long long>());
         }
+      }
+    }
+    // Otherwise a value of the case the write sends and an earlier read on the same system looked
+    // for (a contact created with the email a search looked up), or the case's own id in the body.
+    for (const auto& f : st["fields"]) {
+      if (!key.empty()) break;
+      const auto& src = f["source"];
+      if ((src["kind"] != "copy" && src["kind"] != "template") || !src["from"].get<std::string>().starts_with(singular + ".")) continue;
+      for (const auto& r : steps) {
+        if (r["n"] >= st["n"] || r["access"] != "read" || r["system"] != st["system"]) continue;
+        for (const auto& rf : r["fields"]) {
+          if (rf["source"] == src) {
+            key = f["path"].get<std::string>();
+            checked_by = "step " + std::to_string(r["n"].get<long long>());
+          }
+        }
+      }
+    }
+    for (const auto& f : st["fields"]) {
+      if (key.empty() && f["source"]["kind"] == "copy" && f["source"]["from"] == singular + "." + id_field &&
+          f["path"].get<std::string>().starts_with("body.")) {
+        key = f["path"].get<std::string>();
       }
     }
     std::string text_s = "step " + std::to_string(st["n"].get<long long>()) + " (" + st["label"].get<std::string>() +
@@ -830,6 +1342,13 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   plan["target"] = target_name;
   if (targets.size() > 1) plan["replaces"] = targets;
   plan["case"] = case_name;
+  {
+    ojson choice = {{"by", case_by}, {"why", case_why}};
+    if (!many_t.empty()) choice["collection"] = many_t;
+    choice["id_field"] = id_field;
+    choice["candidates"] = case_candidates;
+    plan["case_choice"] = choice;
+  }
   plan["cases"] = per_case.size();
   plan["cases_on_main_path"] = main_cases.size();
   plan["calls_tied_to_cases_by"] = basis;
@@ -851,6 +1370,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       j["rpc"] = e.rpc;
       j["values"] = ojson::parse(e.values.dump());
       j["result"] = ojson::parse(e.resp.dump());
+      if (!e.raw_query.is_null()) j["query"] = ojson::parse(e.raw_query.dump());
       return j;
     };
     ojson cases = ojson::array();
@@ -896,9 +1416,18 @@ std::string plan_markdown(const ojson& p) {
   s << "From " << p["cases"].dump() << " " << p["case"].get<std::string>() << " in the recordings; "
     << p["cases_on_main_path"].dump() << " follow the main path. Nothing here is invented: every source below is "
     << "evidence, with how many cases support it, and every gap is a question.\n\n";
+  if (p.contains("case_choice")) {
+    s << "**Case kind.** " << p["case"].get<std::string>() << ": " << p["case_choice"]["why"].get<std::string>() << ".\n\n";
+  }
   const auto& t = p["trigger"];
   s << "**Trigger.** Old: " << t["old"].get<std::string>() << ".";
   if (t.contains("work_follows")) s << " The work follows \"" << t["work_follows"].get<std::string>() << "\".";
+  if (t.contains("observed_poll")) {
+    const auto& o = t["observed_poll"];
+    s << " It found its work by reading `" << o["operation"].get<std::string>() << "` (" << o["system"].get<std::string>() << ", "
+      << o["reads"].dump() << (o["reads"] == 1 ? " time" : " times") << (o.contains("median_gap_seconds") ? ", about " + o["median_gap_seconds"].dump() + " s apart" : "")
+      << ").";
+  }
   for (const auto& pc : p["preconditions"]) {
     s << " It starts only when `" << pc["field"].get<std::string>() << "` is `" << pc["value"].get<std::string>() << "` ("
       << pc["support"].get<std::string>() << ").";
@@ -906,12 +1435,17 @@ std::string plan_markdown(const ojson& p) {
   s << "\n\n## Steps\n";
   for (const auto& st : p["steps"]) {
     s << "\n### " << st["n"].dump() << ". " << st["label"].get<std::string>() << " (" << st["system"].get<std::string>() << ", "
-      << st["access"].get<std::string>() << ")\n\n| Field | Comes from | Seen in |\n|---|---|---|\n";
+      << st["access"].get<std::string>() << ")\n\n";
+    if (st.contains("only_if")) {
+      s << "Only if step " << st["only_if"]["step"].dump() << " found nothing (" << st["only_if"]["support"].get<std::string>() << ").\n\n";
+    }
+    s << "| Field | Comes from | Seen in |\n|---|---|---|\n";
     for (const auto& f : st["fields"]) {
       const auto& src = f["source"];
       std::string from = src["kind"].get<std::string>();
       if (src.contains("text")) from = "pattern `" + src["text"].get<std::string>() + "`";
       else if (src.contains("from")) from += " of `" + src["from"].get<std::string>() + "`";
+      if (src.contains("normalised")) from += " (" + src["normalised"].get<std::string>() + ")";
       else if (src.contains("value")) from += " `" + src["value"].dump() + "`";
       s << "| `" << f["path"].get<std::string>() << "` | " << from << " | " << f["support"].get<std::string>() << " |\n";
     }

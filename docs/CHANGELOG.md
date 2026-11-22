@@ -1,5 +1,64 @@
 # Changelog
 
+## v0.3: Unify, first stages (2026-11-22)
+
+Phase 3 of the [roadmap](ROADMAP.md), to its gate: the test company's tools learned from outside and
+replaced in stages, gently, with every step reversible. Details in [testco/README.md](../testco/README.md).
+
+### What's in it
+
+- **The test company** (`testco/`): open-source stand-ins behind a recording proxy (payments,
+  accounting, the automation glue, the shop, the CRM, and now a shared spreadsheet, Grist, and a forms
+  tool, NocoDB), the company's own glue, generated data with a ground truth, and a business-day driver.
+- **Learning a tool from outside:** `optum infer` (behaviour specs from recordings), `optum model`
+  (what each component does, what could go, workflows and capabilities), `optum plan-service`,
+  `optum generate` and `optum replay`, now for any kind of case (form responses as well as orders),
+  chosen by evidence.
+- **Two stages, all five steps each:**
+  - **Stage 1:** the automation glue, replaced by an owned service and then by generated ones.
+  - **Stage 2:** the spreadsheet and the forms tool with their glue, replaced by the owned lists
+    service.
+  - Both ran shadow, reconcile, switch, a rehearsed fallback, switch again and retire, with two-person
+    approvals (or the test bench's, marked as such) and hash-chained audit logs.
+- **`optum link`** ([link.md](link.md)): records linked across tools by identity only (email, phone
+  with its country code, declared ids; never names), with evidence for every link, conflicts held
+  rather than merged, and the places each person is kept.
+- **Simplicity, before and after** ([simplicity.md](simplicity.md)): `optum model` reports services
+  paid for, places a customer is kept, lines of glue and integrations; `optum model --compare` sets two
+  periods side by side and warns when they aren't comparable.
+- **The platform standards**, each with a drill: transactions, idempotency, hash-chained audit,
+  reversible migrations, backup and restore, reverting one change, retention per record type.
+- **`optum cost`:** a stage's business case, every line with its basis, now for any unit of work.
+- **The builder's suite and `optum serve`:** the suite's workspaces (Scene, Flows, Develop, Data), a
+  web app with sign-in and hot reload, and `./suite` to bring it up in one command.
+- **The recorder** now redacts vendor credential headers (NocoDB's `xc-token`) and key-issuing
+  responses; the stage 2 lines recorded before the fix were scrubbed, with an audit entry.
+
+### Gate results
+
+| Gate | Result |
+|---|---|
+| Stages 1 and 2 through all five steps, every check green, one rehearsed rollback | stage 1: 155 live orders, each one posted invoice; stage 2: 62 sign-ups by 59 people, each one CRM contact, 251 VIPs, every staff note kept; a rehearsed fallback in each, with a day on the old tools |
+| Specs learned without reading the stand-ins' source | from recordings only (`optum infer`); stage 2 found and fixed two learning gaps (generated ids in paths; table names before "records") |
+| The replay agreeing | stage 1: 25 of 25 orders (n8n flow), 33 of 33 (webhook), 26 of 26 (lifecycle); stage 2: 38 of 38 sign-ups (`py:leads_sync`); all at 100% coverage |
+| The platform drills passing | kill mid-write, idempotency, backup and restore, migrations, audit, revert, retention: all pass |
+| Each stage's measured cost against the SaaS it replaces, with the decision | stage 1: replace, 44% less, break-even 5.6 months; stage 2: replace, 49% less, break-even 5 months; both rest on assumptions and illustrative bills, as the reports say |
+| Later stages planned with order and checks | [plans/stages-3-7.md](plans/stages-3-7.md) |
+| Before and after numbers | services paid for 8 → 5; glue components 7 → 2; lines of glue 191 → 66; automation flow nodes 10 → 0; stage 2: systems holding customers 5 → 4, nobody kept in 5 places any more (71 → 0) |
+| Records moved by identity | stage 2's import: link precision 1.0, recall 0.979, no false link |
+
+### Limits, said plainly
+
+- Stage 2's live service is hand-written from the spec; its generated replacement (`testco/generated/leads`)
+  is proved by replay, not yet run live.
+- The traffic-based figures (customers seen, integrations) depend on how long each window was watched;
+  the windows here are minutes against a day, and `optum model --compare` warns. Places a customer is
+  kept are measured from what systems hold instead.
+- The cost cases rest on illustrative bills and assumed staff hours; a real company's figures replace
+  them.
+- Email normalisation (trim, lower-case) can't be seen in pseudonymised recordings, so the generated
+  leads service copies emails as they come; the hand-written one normalises.
+
 ## v0.2: Optimize (2026-11-19)
 
 Phase 2 of the [roadmap](ROADMAP.md): from the graph to a diagnosis of waste, and a first fix

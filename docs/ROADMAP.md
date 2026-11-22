@@ -139,7 +139,15 @@ This is the "test company" from section 11 of the concept doc, kept small, and m
 | `feat/generate-one-flow` | Generate a small owned service that replaces the glue for that one flow | 1–2 weeks |
 | `feat/parallel-run` | Run old and new side by side on generated data and reconcile the results record by record | 1 week |
 
-**Gate v0.3:** one flow in the test company runs on the generated service, the parallel run
+**Progress (2026-11-22):** the detailed plan and its branches are in [plans/phase3.md](plans/phase3.md).
+Stage 1 (the automation glue) and stage 2 (the spreadsheet and the forms tool, with their glue) have
+run all five steps with a rehearsed fallback ([testco/README.md](../testco/README.md)). Records move by
+identity with `optum link` ([link.md](link.md)); before and after numbers come from `optum model
+--compare` ([simplicity.md](simplicity.md)); stages 3 to 7 are planned ([plans/stages-3-7.md](plans/stages-3-7.md)).
+Next plans: [services for teams](plans/services-for-teams.md) and [the workbench](plans/workbench.md).
+
+**Gate v0.3: met (2026-11-22)**, see the [changelog](CHANGELOG.md#v03-unify-first-stages-2026-11-22).
+The gate as set in [plans/phase3.md](plans/phase3.md); the original line, kept for the record: one flow in the test company runs on the generated service, the parallel run
 reconciles exactly, and the before/after simplicity numbers from section 3.4 of the concept doc
 are reported.
 

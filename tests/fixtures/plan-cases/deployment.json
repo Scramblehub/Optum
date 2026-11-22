@@ -1,0 +1,5 @@
+{
+ "about": "What runs where, for the plan-cases fixture: the company's scripts run as the client \"company\".",
+ "systems": {"forms": {}, "crm": {}, "sheets": {}, "marketing": {}},
+ "runs": {"company": ["py:*"]}
+}

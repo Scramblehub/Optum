@@ -1,12 +1,14 @@
 {
- "about": "What runs where in the test company: declared, as a company (or its deployment config) would tell Optum. optum model uses it to attribute recorded traffic to code, and marks every conclusion that relies on it as resting on declared evidence.",
+ "about": "What runs where in the test company: declared, as a company (or its deployment config) would tell Optum. optum model uses it to attribute recorded traffic to code, and marks every conclusion that relies on it as resting on declared evidence. \"subscription\": true marks a service the company pays for (the stand-ins for paid SaaS); the company's own containers (hooks) have none. A cancelled service stays listed with \"retired\": \"<date>\", so models before and after a stage count the same systems (docs/simplicity.md). Stage 1 retired the automation tool and the old webhook (2026-11-21, UTC); stage 2 the spreadsheet and the forms tool (2026-11-22).",
  "systems": {
   "shop": {
+   "subscription": true,
    "hosts": [
     "shop.testco.internal:8080"
    ]
   },
   "accounting": {
+   "subscription": true,
    "hosts": [
     "accounting.testco.internal:8069"
    ],
@@ -15,29 +17,49 @@
    ]
   },
   "payments": {
+   "subscription": true,
    "hosts": [
     "payments.testco.internal:12111"
    ]
   },
   "marketing": {
+   "subscription": true,
    "hosts": [
     "marketing.testco.internal:9000"
    ]
   },
   "automation": {
+   "subscription": true,
    "hosts": [
     "automation.testco.internal:5678"
-   ]
+   ],
+   "retired": "2026-11-21"
   },
   "hooks": {
    "hosts": [
     "hooks.testco.internal:3000"
-   ]
+   ],
+   "retired": "2026-11-21"
   },
   "crm": {
+   "subscription": true,
    "hosts": [
     "crm.testco.internal:8090"
    ]
+  },
+  "sheets": {
+   "subscription": true,
+   "hosts": [
+    "sheets.testco.internal:8484"
+   ],
+   "retired": "2026-11-22"
+  },
+  "forms": {
+   "subscription": true,
+   "hosts": [
+    "forms.testco.internal:8086"
+   ],
+   "retired": "2026-11-22"
   }
  },
  "runs": {
@@ -56,6 +78,7 @@
   "owned": "the owned orders service (stage 1), not part of the code analysed here",
   "generated-orders": "the generated replacement for the n8n flow (testco/generated/orders)",
   "generated-webhook": "the generated replacement for the payments webhook (testco/generated/webhook)",
-  "generated-lifecycle": "the generated replacement for the orders-lifecycle capability (testco/generated/lifecycle)"
+  "generated-lifecycle": "the generated replacement for the orders-lifecycle capability (testco/generated/lifecycle)",
+  "owned-lists": "the owned lists service (stage 2), not part of the code analysed here"
  }
 }

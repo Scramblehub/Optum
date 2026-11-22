@@ -1,0 +1,82 @@
+{
+ "about": "Stage 2's case for optum cost: what it needs besides what it measures, each with its basis: estimate (a price someone would quote), illustrative (the test company's made-up bill), assumption (set by the company). Measured facts are in stage2-measurements.json.",
+ "currency": "GBP",
+ "stage": {
+  "name": "stage 2: the spreadsheet and the forms tool",
+  "replaces": [
+   "shared spreadsheet (Grist, Google Sheets' role)",
+   "forms tool (NocoDB, Typeform's role)",
+   "leads_sync.py and vip_sheet.py"
+  ],
+  "services": [
+   "owned-lists"
+  ],
+  "shared": [
+   "owned-db"
+  ],
+  "shared_by": 3,
+  "why_shared": "one platform database serves every owned service; this stage's share is 1/3 (stage 1's two services and this one)"
+ },
+ "volume": {
+  "case": "sign-up",
+  "cases_per_month": 300,
+  "basis": "assumption",
+  "note": "sign-ups through the website form a month"
+ },
+ "prices": {
+  "basis": "estimate",
+  "source": "illustrative small-host rates; replace with the host's price list",
+  "vcpu_hour": 0.02,
+  "gb_ram_hour": 0.003,
+  "storage_gb_month": 0.08,
+  "backup_gb_month": 0.03,
+  "min_host_month": 4.0,
+  "backup_copies": 30
+ },
+ "saas": [
+  {
+   "item": "forms tool subscription",
+   "monthly": 25.0,
+   "basis": "illustrative",
+   "note": "the test company's made-up bill (Typeform's role)"
+  },
+  {
+   "item": "spreadsheet subscription",
+   "monthly": 0.0,
+   "basis": "assumption",
+   "note": "the spreadsheet comes with the office suite the company keeps for email: retiring the sheet cancels nothing; counted as 0"
+  },
+  {
+   "item": "staff time: keeping the VIP sheet and the leads tab tidy",
+   "hours_per_month": 1.0,
+   "basis": "assumption",
+   "note": "duplicates, sorting, re-pasting the VIP list; the company's figure"
+  }
+ ],
+ "people": {
+  "hourly_rate": 40.0,
+  "basis": "assumption",
+  "upkeep_hours_per_month": 0.5,
+  "note": "the owned service is small; regenerated from a new plan rather than hand-maintained"
+ },
+ "securing": {
+  "hours_per_month": 0.25,
+  "tooling_monthly": 0.0,
+  "basis": "assumption"
+ },
+ "one_time": {
+  "hours": 4,
+  "basis": "assumption",
+  "note": "plan review and approval, the import by identity, the stage's steps, the fallback rehearsal"
+ },
+ "risk": {
+  "downtime_cost_per_hour": 50.0,
+  "expected_downtime_hours_per_year": 0.5,
+  "basis": "assumption",
+  "note": "sign-ups and VIP notes: a lost sign-up is a lost lead; idempotent sign-ups, a rehearsed fallback"
+ },
+ "decision": {
+  "margin": 0.2,
+  "note": "replace only if owning costs at least 20% less than the SaaS, everything counted"
+ }
+}

@@ -8,5 +8,17 @@
   "py:common": "not_a_component",
   "py:vip_report": "unknown"
  },
- "systems": {"accounting": "essential", "shop": "unknown"}
+ "systems": {"accounting": "essential", "shop": "unknown"},
+ "simplicity": {
+  "paid": {"shop": true, "accounting": true, "automation": true, "crm": false, "marketing": false, "payments": false},
+  "glue_lines": {"py:crm_catchup": 34, "py:crm_sync": 32, "py:nightly_sync": 59},
+  "glue_nodes": {"n8n:orders-to-accounting": 8, "n8n:abandoned-cart-reminder": 2},
+  "evidence": {
+   "services paid for": ["declared"],
+   "services paid for but unused": ["declared", "observed"],
+   "places a customer is kept (median)": ["observed"],
+   "lines of glue": ["static"],
+   "integrations": ["declared", "observed", "static"]
+  }
+ }
 }
