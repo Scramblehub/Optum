@@ -27,6 +27,7 @@
 #include "optum/cost.hpp"
 #include "optum/proposal.hpp"
 #include "optum/next.hpp"
+#include "optum/person.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/link.hpp"
 #include "optum/suite.hpp"
@@ -666,6 +667,28 @@ int main(int argc, char** argv) {
   proposal_cmd->add_option("-f,--format", prop_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   proposal_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string person_email, person_phone, person_rules, person_export, person_ids, person_verify, person_format = "markdown", person_country;
+  std::vector<std::string> person_sources, person_keys, person_theirs, person_not_theirs;
+  auto* person_cmd = app.add_subcommand("person", "A personal data request: one person's records across every tool, the export, and the erasure plan");
+  person_cmd->footer(
+      "Example: optum person --email a@example.org --source shop.json --source crm.json --rules person-rules.json \\\n"
+      "           -f json -o plan.json --export export.json\n"
+      "After the erasure: optum person --verify plan.json --email a@example.org --source ... (see docs/person-requests.md)");
+  person_cmd->add_option("--email", person_email, "The request's email address");
+  person_cmd->add_option("--phone", person_phone, "The request's phone number (with its country code, or --phone-country)");
+  person_cmd->add_option("--source", person_sources, "A tool's export: {\"tool\", \"records\"} (repeatable)")->required();
+  person_cmd->add_option("--key", person_keys, "TOOL.FIELD=NAMESPACE: a declared id, as optum link (repeatable)");
+  person_cmd->add_option("--phone-country", person_country, "Digits of the country code for phones written without one");
+  person_cmd->add_option("--rules", person_rules, "The customer's rules per source: delete, anonymise (fields) or keep");
+  person_cmd->add_option("--theirs", person_theirs, "TOOL:ID: a record found as 'ask' that a person decided is theirs (repeatable)");
+  person_cmd->add_option("--not-theirs", person_not_theirs, "TOOL:ID: a record found as 'ask' that a person decided isn't theirs (repeatable)");
+  person_cmd->add_option("--export", person_export, "Write the person's records, whole, here (for the person)");
+  person_cmd->add_option("--ids", person_ids, "The plan's tokens for personal ids: written with the plan, read by --verify; "
+                         "delete it once the check passes");
+  person_cmd->add_option("--verify", person_verify, "Check a plan against the systems' exports after the erasure");
+  person_cmd->add_option("-f,--format", person_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  person_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string next_label = "after the last stage", next_model, next_previous, next_format = "markdown";
   std::vector<std::string> next_plans;
   auto* next_cmd = app.add_subcommand("next", "The loop back: after a stage, the next round of waste, in what it built and what's left");
@@ -1075,6 +1098,46 @@ int main(int argc, char** argv) {
       const auto r = optum::build_proposal(pin);
       if (prop_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::proposal_markdown(r), out_path);
+    }
+    if (*person_cmd) {
+      auto load = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::json::parse(in);
+        } catch (const nlohmann::json::exception& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      optum::PersonInputs pi;
+      pi.email = person_email;
+      pi.phone = person_phone;
+      for (const auto& f : person_sources) pi.sources.push_back({f, load(f)});
+      for (const auto& k : person_keys) pi.link.keys.push_back(optum::parse_link_key(k));
+      pi.link.phone_country = person_country;
+      for (const auto& r : person_theirs) pi.decided[r] = true;
+      for (const auto& r : person_not_theirs) pi.decided[r] = false;
+      if (!person_rules.empty()) pi.rules = load(person_rules);
+      if (!person_verify.empty()) {
+        const auto check = optum::verify_person_request(nlohmann::ordered_json(load(person_verify)), pi,
+                                                        person_ids.empty() ? nlohmann::ordered_json::object()
+                                                                           : nlohmann::ordered_json(load(person_ids)));
+        const int rc = check["ok"].get<bool>() ? 0 : 1;
+        if (person_format == "json") write_text(check.dump(indent) + "\n", out_path);
+        else write_text(optum::person_verify_markdown(check), out_path);
+        return rc;
+      }
+      if (person_rules.empty()) throw optum::IrError("person: give --rules (or --verify PLAN)");
+      const auto res = optum::build_person_request(pi);
+      if (!person_export.empty()) write_text(res.exported.dump(indent) + "\n", person_export);
+      if (!res.ids["ids"].empty()) {
+        if (person_ids.empty())
+          throw optum::IrError("person: some of the person's records have personal ids (an email as a key): give --ids FILE "
+                               "for the plan's tokens (kept until the check passes, then deleted)");
+        write_text(res.ids.dump(indent) + "\n", person_ids);
+      }
+      if (person_format == "json") return write_text(res.plan.dump(indent) + "\n", out_path);
+      return write_text(optum::person_plan_markdown(res.plan), out_path);
     }
     if (*next_cmd) {
       auto load = [](const std::string& file) {

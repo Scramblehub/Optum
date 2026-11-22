@@ -67,6 +67,11 @@ def is_personal_key(key):
     words = key_words(key)
     if any(w in PERSONAL_WORDS for w in words) or any(p in zip(words, words[1:]) for p in PERSONAL_PAIRS):
         return True
+    # A login is often made from the person's name (erin.drill): the field alone, or a pair; a
+    # last_login is a date, not a login.
+    if words in (["username"], ["login"], ["nickname"], ["user", "name"], ["user", "login"], ["login", "name"],
+                 ["display", "name"], ["screen", "name"], ["user", "nicename"]):
+        return True
     return words == ["address"]  # address_1/address_line are pairs above; address_type isn't personal
 
 

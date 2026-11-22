@@ -407,6 +407,26 @@ service). Each built service is copied into the code under its own name, and the
 
 Still there: the unused marketing subscription and four services used for under 20% of what they offer.
 
+## A personal data request (`testco/person_drill.py`)
+
+Export and erase one throwaway person across every system, keeping the tax invoice by law
+([docs/person-requests.md](../docs/person-requests.md)):
+
+```sh
+python3 testco/person_drill.py              # testco/data/person/<run>/: plan, export, check
+python3 testco/person_drill.py --person RUN # finish an erasure that stopped, from its approved plan
+```
+
+The drill:
+1. Makes the person through the company's own paths: a shop order the generated services invoice, and
+   a form sign-up. It also makes a throwaway family member sharing their phone.
+2. Plans with [person_rules.json](person_rules.json). The family member is asked and decided not theirs.
+3. Approves with two people, then each adapter carries out its records. The lists service erases its own
+   in one audited transaction (`POST /person/erase`).
+4. Verifies, then has every platform service forget the person. It then checks that nothing still
+   names them: the audits, the lists service's log, the recordings, and its own files. All were 0 on
+   the last run.
+
 ## What could go: `optum model`
 
 ```sh

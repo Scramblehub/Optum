@@ -200,3 +200,12 @@ TEST_CASE("link: places a person is kept, as far as identity shows") {
   CHECK(p["max"] == 3);
   CHECK(p["in_more_than_one"] == 1);
 }
+
+TEST_CASE("link: a declared id on a source whose name has dots") {
+  LinkOptions opt;
+  opt.keys = {parse_link_key("acc.invoices.partner_id=acc.partners")};
+  const auto r = run({src("acc.partners", json::parse(R"([{"id": 7, "email": "a@example.org"}])")),
+                      src("acc.invoices", json::parse(R"([{"id": 70, "partner_id": 7}])"))},
+                     opt);
+  CHECK(together(r, "acc.partners", 7, "acc.invoices", 70));
+}

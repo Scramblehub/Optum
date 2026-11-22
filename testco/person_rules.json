@@ -1,0 +1,18 @@
+{
+  "_comment": "The test company's rules for a personal data request (optum person; docs/person-requests.md). Written by the company, not by Optum: what to do with each source's records about the person. The tax invoice is kept six years by law, its partner anonymised so it no longer names a person who asked to be erased; the order stays for the sales record with the person's details emptied (the shop won't take an order without a billing email: it gets an address at the reserved .invalid domain, which reaches no one).",
+  "sources": {
+    "shop.customers": {"action": "delete", "why": "their account"},
+    "shop.orders": {"action": "anonymise", "why": "the sale stays on record; who bought it goes",
+                    "set": {"billing.email": "erased@erased.invalid"},
+                    "fields": ["billing.first_name", "billing.last_name", "billing.phone", "billing.address_1",
+                               "billing.city", "billing.postcode", "shipping.first_name", "shipping.last_name",
+                               "shipping.address_1", "shipping.city", "shipping.postcode", "shipping.phone"]},
+    "crm.contacts": {"action": "delete", "why": "their contact"},
+    "accounting.partners": {"action": "anonymise", "why": "invoices point at it; it stops naming them",
+                            "fields": ["email", "phone", "street", "city", "zip"], "set": {"name": "Erased person"}},
+    "accounting.invoices": {"action": "keep", "regulated": true, "keep_for": "6 years", "why": "a tax document: kept by law"},
+    "lists.responses": {"action": "delete", "why": "their form answers"},
+    "lists.leads": {"action": "delete", "why": "the lead their sign-up made"},
+    "lists.vips": {"action": "delete", "why": "their place on the VIP list, with staff notes"}
+  }
+}

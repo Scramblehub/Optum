@@ -82,9 +82,9 @@ print("observe: secrets redacted, the rest readable; HAR import in the same form
 from record import WITHHELD, Pseudonymiser, is_personal_key  # noqa: E402
 P = Pseudonymiser(b"k" * 32)
 for k in ["email", "receipt_email", "billing_email", "phone", "first_name", "lastName", "address_1", "postcode",
-          "postal_code", "street"]:
+          "postal_code", "street", "username", "login", "user_login", "displayName"]:
     assert is_personal_key(k), k
-for k in ["status", "total", "sku", "address_type", "company", "ref", "currency", "name"]:
+for k in ["status", "total", "sku", "address_type", "company", "ref", "currency", "name", "last_login", "login_count"]:
     assert not is_personal_key(k), k
 t1, t2 = P.token("Jane@Example.com", email=True), P.token(" jane@example.com", email=True)
 assert t1 == t2 and t1.startswith("pii_") and t1.endswith("@pseudonym.invalid"), (t1, t2)
