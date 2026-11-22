@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# The builder's suite in one command, from a fresh clone:
+#
+#   ./suite                 build what's needed, then serve the demo at http://127.0.0.1:8400/
+#   ./suite --open          the same, and open it in the browser
+#   ./suite --static        no build, no server: open the demo's page as a file (the mock preview
+#                           and the terminal need the server, everything else works)
+#   ./suite --model M --recordings R [--port N] ...
+#                           your own company instead of the demo (any optum serve option passes through)
+#
+# The first run asks for an admin's name and password (kept in ~/.config/optum/users.json, hashed).
+# It only listens on 127.0.0.1.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+say() { printf '\033[1m%s\033[0m\n' "$*" >&2; }
+die() { printf 'suite: %s\n' "$*" >&2; exit 1; }
+open_url() { if command -v xdg-open >/dev/null; then xdg-open "$1" >/dev/null 2>&1 &
+             elif command -v open >/dev/null; then open "$1"; else say "open $1 in your browser"; fi; }
+
+open_after=0 args=()
+for a in "$@"; do
+  case "$a" in
+    --static) open_url "file://$PWD/demo/suite/index.html"; say "opened demo/suite/index.html"; exit 0 ;;
+    --open) open_after=1 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) args+=("$a") ;;
+  esac
+done
+
+# What the build needs, said plainly when it's missing.
+missing=()
+command -v cmake >/dev/null || missing+=(cmake)
+command -v g++ >/dev/null || command -v c++ >/dev/null || missing+=(g++)
+command -v git >/dev/null || missing+=(git)
+if ! { [ -f /usr/include/openssl/evp.h ] || pkg-config --exists libcrypto 2>/dev/null; }; then missing+=(libssl-dev); fi
+if [ ${#missing[@]} -gt 0 ]; then
+  die "needs: ${missing[*]}  (Debian/Ubuntu: sudo apt install build-essential cmake git libssl-dev)"
+fi
+
+# The libraries it builds with (not the test corpus), fetched once; a no-op after that.
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  libs=$(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}' | grep -v /corpus/)
+  if git submodule status -- $libs | grep -q '^-'; then say "fetching libraries (once)"; fi
+  git submodule update --init --depth 1 -q -- $libs
+fi
+
+# Built once, then only what changed (seconds).
+bin=build/release/Core/optum
+if [ ! -f build/release/CMakeCache.txt ]; then say "configuring (once)"; mkdir -p build; cmake --preset release >build/suite-configure.log 2>&1 || { tail -20 build/suite-configure.log >&2; die "configuring failed"; }; fi
+say "building"
+log=build/suite-build.log
+cmake --build --preset release --target optum -j"$(nproc 2>/dev/null || echo 4)" >"$log" 2>&1 || { tail -20 "$log" >&2; die "the build failed (all of it: $log)"; }
+
+# The demo unless a model and recordings were given.
+has() { local k; for k in "${args[@]+"${args[@]}"}"; do [ "$k" = "$1" ] && return 0; done; return 1; }
+has --model || args+=(--model demo/model.json)
+has --recordings || args+=(--recordings demo/recordings)
+has --dev-template || args+=(--dev-template Core/console/suite.html)
+port=8400; prev=""
+for k in "${args[@]}"; do [ "$prev" = "--port" ] && port="$k"; prev="$k"; done
+
+[ "$open_after" = 1 ] && (sleep 1.5; open_url "http://127.0.0.1:$port/") &
+say "the suite: http://127.0.0.1:$port/   (Ctrl+C stops it)"
+exec "$bin" serve "${args[@]}"

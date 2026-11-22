@@ -88,6 +88,13 @@ with tempfile.TemporaryDirectory() as d:
     listed = subprocess.run([OPTUM, "users", "list", "--users", users], capture_output=True, text=True).stdout
     assert listed.split() == ["admin", "admin", "vee", "viewer"], listed
 
+    # With no --users: the file under $XDG_CONFIG_HOME (or ~/.config).
+    xdg = os.path.join(d, "xdg")
+    env = dict(os.environ, XDG_CONFIG_HOME=xdg)
+    assert subprocess.run([OPTUM, "users", "add", "dee", "--role", "admin"], input="default-password-1\n", capture_output=True, text=True, env=env).returncode == 0
+    assert os.path.exists(os.path.join(xdg, "optum", "users.json")), "the default users file"
+    assert subprocess.run([OPTUM, "users", "list"], capture_output=True, text=True, env=env).stdout.split() == ["dee", "admin"]
+
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]

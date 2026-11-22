@@ -18,6 +18,23 @@ the first one reads n8n workflows:
     --adapter "python3 Core/adapters/n8n/optum_n8n.py" --level module -f svg -o overlap.svg
 ```
 
+## The builder's suite, quickly
+
+```sh
+git clone https://github.com/Scramblehub/Optum.git && cd Optum
+./suite --open
+```
+
+The first run fetches the libraries and builds the suite, which takes about a minute. Later runs only rebuild what changed. On the first run it also asks you to choose an admin name and password. Then it serves the demo company at http://127.0.0.1:8400/, and you sign in with that name and password.
+
+| Option | What it does |
+| --- | --- |
+| `--model M --recordings R` | Serves your own company instead of the demo |
+| `--port N` | Uses another port |
+| `--static` | Opens the demo's page as a file: no build, no server, no sign-in. The mock preview and the terminal need the server; the rest of the page works without it. |
+
+It needs `build-essential cmake git libssl-dev`. The script says what is missing, if anything. To add another person: `build/release/Core/optum users add NAME` (they're a viewer by default; add `--role admin` for an admin). The users live in `~/.config/optum/users.json`. Exposing the suite through a tunnel is covered in [docs/serve.md](docs/serve.md).
+
 ## Build
 
 Needs GCC 13+ (C++20) and CMake 3.25+.
