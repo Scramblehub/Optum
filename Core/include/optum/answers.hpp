@@ -1,0 +1,48 @@
+#pragma once
+// The company answers file: what the company tells Optum, kept as declared evidence beside what
+// Optum observes (docs/answers.md). Interviews, facts (seasonal work, volumes, policies), and
+// offline steps: the parts of a process that leave the software, such as fabrication between a
+// CAD release and a quality inspection, which the recordings show as two separate workflows.
+//
+//   {"answers_version": "0.1",
+//    "interviews": [{"id", "who" (a role, not a name), "when", "answers": [{"q", "a", "topics": [...]}]}],
+//    "facts": [{"id", "kind", "fact", "source"}],
+//    "offline_steps": [{"id", "name",
+//                       "from": {"system", "resource"}, "to": {"system", "resource"},
+//                       "key": {"from": FIELD, "to": FIELD}, "typical", "source"}]}
+//
+// Every fact and offline step names its source: an interview's id, or "document: <what>".
+//
+// Bridges: Optum also looks for offline steps itself. When records of one resource (CAD releases)
+// and records later created in another system (QC inspections) carry the same value in a field
+// (a part number), one to one, and the second always comes after the first by more than a minute,
+// that's a candidate: one process with a step off the software between them. A candidate is only a
+// proposal: a person confirms it by declaring it in the answers file. A declared step is checked
+// against the recordings (seen, or not seen in this window).
+
+#include <filesystem>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace optum {
+
+// Validates an answers file. Throws IrError with every problem found (ids, sources, offline steps).
+// Returns the warnings that don't make it invalid (a "who" that looks like a person's email).
+std::vector<std::string> check_answers(const nlohmann::json& answers);
+
+struct BridgeOptions {
+  std::filesystem::path recordings;
+  std::optional<nlohmann::json> answers;  // declared offline steps, checked against the recordings
+  long long min_pairs = 3;                // pairs needed before a candidate is proposed
+  double min_gap_seconds = 60.0;          // closer than this: software already joins them
+};
+
+// {"candidates": [...], "declared": [...], "rules"}. Each with the pairs found, the share of the
+// later records joined, and the gap's median and range.
+nlohmann::ordered_json find_bridges(const BridgeOptions& opt);
+std::string bridges_markdown(const nlohmann::ordered_json& report);
+
+}  // namespace optum

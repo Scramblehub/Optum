@@ -234,6 +234,8 @@ if(Python3_FOUND)
   # optum model on the test company against its answer key (docs/plans/capabilities.md).
   add_test(NAME testco_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # The loop back: a built service learnt as code, its reads on a schedule found, the round compared (docs/loop-back.md).
+  # The company answers file, and offline steps found between workflows (docs/answers.md).
+  add_test(NAME company_answers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_answers.py $<TARGET_FILE:optum>)
   add_test(NAME loop_back COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_loop_back.py $<TARGET_FILE:optum>)
   add_test(NAME console_page COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_console.py $<TARGET_FILE:optum>)
   add_test(NAME builders_suite COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_suite.py $<TARGET_FILE:optum>)

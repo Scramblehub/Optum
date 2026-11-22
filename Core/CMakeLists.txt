@@ -38,6 +38,7 @@ add_library(optum_core
   src/cost.cpp
   src/proposal.cpp
   src/usage.cpp
+  src/answers.cpp
   src/next.cpp
   src/person.cpp
   src/scorecard.cpp
