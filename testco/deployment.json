@@ -1,12 +1,14 @@
 {
- "about": "What runs where in the test company: declared, as a company (or its deployment config) would tell Optum. optum model uses it to attribute recorded traffic to code, and marks every conclusion that relies on it as resting on declared evidence.",
+ "about": "What runs where in the test company: declared, as a company (or its deployment config) would tell Optum. optum model uses it to attribute recorded traffic to code, and marks every conclusion that relies on it as resting on declared evidence. \"subscription\": true marks a service the company pays for (the stand-ins for paid SaaS); the company's own containers (hooks) have none. A cancelled service stays listed with \"retired\": \"<date>\", so models before and after a stage count the same systems (docs/simplicity.md).",
  "systems": {
   "shop": {
+   "subscription": true,
    "hosts": [
     "shop.testco.internal:8080"
    ]
   },
   "accounting": {
+   "subscription": true,
    "hosts": [
     "accounting.testco.internal:8069"
    ],
@@ -15,16 +17,19 @@
    ]
   },
   "payments": {
+   "subscription": true,
    "hosts": [
     "payments.testco.internal:12111"
    ]
   },
   "marketing": {
+   "subscription": true,
    "hosts": [
     "marketing.testco.internal:9000"
    ]
   },
   "automation": {
+   "subscription": true,
    "hosts": [
     "automation.testco.internal:5678"
    ]
@@ -35,6 +40,7 @@
    ]
   },
   "crm": {
+   "subscription": true,
    "hosts": [
     "crm.testco.internal:8090"
    ]

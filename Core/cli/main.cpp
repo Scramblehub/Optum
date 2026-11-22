@@ -19,6 +19,7 @@
 #include "optum/console.hpp"
 #include "optum/infer.hpp"
 #include "optum/model.hpp"
+#include "optum/simplicity.hpp"
 #include "optum/plan.hpp"
 #include "optum/store.hpp"
 #include "optum/generate.hpp"
@@ -428,13 +429,20 @@ int main(int argc, char** argv) {
       "Example: optum model testco/company --adapter \"python3 Core/adapters/n8n/optum_n8n.py\" \\\n"
       "           --recordings testco/recordings --n8n testco/company/n8n --deployment testco/deployment.json\n"
       "         optum model --check model.json       which conclusions rest on inputs that changed since\n"
-      "Plan: docs/plans/capabilities.md. Every conclusion lists its evidence and the inputs it rests on.");
+      "         optum model --compare before.json after.json    the simplicity figures, before and after\n"
+      "Plan: docs/plans/capabilities.md; the simplicity figures: docs/simplicity.md. Every conclusion lists\n"
+      "its evidence and the inputs it rests on.");
   model_cmd->add_option("path", model_path, "The company's code (directory)");
   model_cmd->add_option("--recordings", model_recordings, "Folder of recorded traffic (<tool>.jsonl)");
   model_cmd->add_option("--n8n", model_n8n, "Folder of the automation tool's exported flows");
   model_cmd->add_option("--deployment", model_deployment, "What runs where: systems, hosts, clients (JSON)");
   model_cmd->add_option("--check", model_check, "A saved model (JSON): list conclusions whose inputs changed");
-  model_cmd->add_option("-f,--format", model_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  std::vector<std::string> model_compare;
+  bool model_force = false;
+  model_cmd->add_option("--compare", model_compare, "Two saved models (JSON), BEFORE AFTER: each simplicity figure before and after")
+      ->expected(2);
+  model_cmd->add_flag("--force", model_force, "With --compare: print the figures even when the models aren't comparable");
+  model_cmd->add_option("-f,--format", model_format, "markdown (md) or json")->check(CLI::IsMember({"markdown", "md", "json"}))->capture_default_str();
   model_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
   model_cmd->add_option("-j,--threads", threads, "Worker threads; 0 = all cores");
   model_cmd->add_flag("-q,--quiet", quiet, "Don't print progress to stderr");
@@ -706,6 +714,26 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (*model_cmd) {
+      if (!model_compare.empty()) {
+        auto load = [](const std::string& file) {
+          std::ifstream in(file);
+          if (!in) throw optum::IrError(file + ": cannot open");
+          try {
+            return nlohmann::ordered_json::parse(in);
+          } catch (const nlohmann::json::exception& e) {
+            throw optum::IrError(file + ": invalid JSON: " + e.what());
+          }
+        };
+        const auto c = optum::compare_models(load(model_compare[0]), load(model_compare[1]));
+        for (const auto& p : c["problems"]) std::cerr << "optum: NOT COMPARABLE: " << p.get<std::string>() << "\n";
+        for (const auto& w : c["warnings"]) std::cerr << "optum: WARNING: " << w.get<std::string>() << "\n";
+        if (!c["comparable"].get<bool>() && !model_force) {
+          std::cerr << "optum: the two models can't be compared as they are (--force prints the figures anyway)\n";
+          return 1;
+        }
+        if (model_format == "json") return write_text(c.dump(indent) + "\n", out_path);
+        return write_text(optum::comparison_markdown(c), out_path);
+      }
       if (!model_check.empty()) {
         std::ifstream in(model_check);
         if (!in) throw optum::IrError(model_check + ": cannot open");

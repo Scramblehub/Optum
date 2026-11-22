@@ -99,6 +99,48 @@ with tempfile.TemporaryDirectory() as d:
     check(comps["py:common"]["capabilities"] == [] and comps["n8n:abandoned-cart-reminder"]["capabilities"] == [],
           "shared code and the never-run flow match no capability")
 
+    # Simplicity, measured (docs/simplicity.md): the figures a stage is reported by, each with its
+    # evidence and inputs. Checked per known part, so new company code adds to them without breaking this.
+    simp = m["simplicity"]
+    fig = {f["name"]: f for f in simp["figures"]}
+    for name, want in expected["simplicity"]["evidence"].items():
+        check(fig.get(name, {}).get("evidence") == want, f"{name}: evidence {want}, got {fig.get(name, {}).get('evidence')}")
+    check(all(f["inputs"] for f in simp["figures"]), "every figure lists the inputs it rests on")
+    sp = simp["services_paid_for"]
+    used = {p["system"]: p["used"] for p in sp["paid"]}
+    for name, was_used in expected["simplicity"]["paid"].items():
+        check(used.get(name) == was_used, f"paid for: {name} used={was_used}, got {used.get(name)}")
+    check({"crm", "marketing", "payments"} <= {u["system"] for u in sp["paid_but_unused"]},
+          f"paid for but unused in the fixture's window: crm, marketing, payments; got {sp['paid_but_unused']}")
+    check(fig["services paid for but unused"]["value"] == len(sp["paid_but_unused"]), "the unused figure counts the list")
+    check("hooks" not in used, "the company's own webhook container is not a subscription")
+    glue = simp["lines_of_glue"]
+    lines = {c["component"]: c["lines"] for c in glue["components"]}
+    nodes = {c["component"]: c["nodes"] for c in glue["flows"]}
+    for cid, n in expected["simplicity"]["glue_lines"].items():
+        check(lines.get(cid) == n, f"glue: {cid} {n} lines, got {lines.get(cid)}")
+    for cid, n in expected["simplicity"]["glue_nodes"].items():
+        check(nodes.get(cid) == n, f"glue: {cid} {n} nodes, got {nodes.get(cid)}")
+    check("py:vip_report" not in lines and "py:common" not in lines,
+          "the report (one system) isn't glue, and common, which it shares, isn't counted")
+    check([c["component"] for c in glue["shared_code_not_counted"]] == ["py:common"], "common: shared with the report")
+    check("js:payments_webhook.js" not in lines,
+          "the webhook calls only the shop, and the fixture has no traffic sent to it: not glue here")
+    check(glue["value"] == sum(lines.values()) and fig["lines of glue"]["value"] == glue["value"]
+          and glue["flow_nodes"] == sum(nodes.values()), "the totals are the sums of their parts")
+    integ = simp["integrations"]
+    pairs = {(p["component"], p["system"]) for p in integ["pairs"]}
+    check({("n8n:orders-to-accounting", "shop"), ("n8n:orders-to-accounting", "accounting"), ("py:nightly_sync", "shop"),
+           ("py:nightly_sync", "accounting"), ("js:payments_webhook.js", "shop"), ("py:vip_report", "shop")} <= pairs,
+          f"integrations observed in the fixture; got {sorted(pairs)}")
+    check(("n8n:abandoned-cart-reminder", "marketing") in {(p["component"], p["system"]) for p in integ["static_only"]},
+          "the cart flow's marketing call is in the code only")
+    observed_paths = {(p["from"], p["to"]) for p in integ["data_paths"]["paths"] if p["observed"]}
+    check({("shop", "accounting"), ("accounting", "shop")} <= observed_paths, f"data paths: got {observed_paths}")
+    kept = simp["places_a_customer_is_kept"]
+    check(kept["by_system"] == {"shop": 1} and kept["people"] == 1 and kept["max"] == 1 and kept["withheld"]["values"] == 0,
+          f"one customer (a@b.c), kept in the shop only; got {kept}")
+
     # Pseudonymised recordings (personal data as keyed tokens, as the recorder writes them at a real
     # company) give the same answers: classes, operations, the workflow and its links.
     sys.path.insert(0, os.path.join(ROOT, "testco", "observe"))
@@ -122,11 +164,14 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([a if a != os.path.join(FIX, "recordings") else pseudo_dir for a in cmd[:-1]] + [out2],
                    check=True, capture_output=True)
     m2 = json.load(open(out2))
-    strip = lambda mm: json.dumps({k: v for k, v in mm.items() if k not in ("components", "systems")}, sort_keys=True)  # noqa: E731
+    strip = lambda mm: json.dumps({k: v for k, v in mm.items() if k not in ("components", "systems", "simplicity")}, sort_keys=True)  # noqa: E731
     same = lambda cs: [(c["id"], c["replaceability"]["class"], c["replaceability"].get("properties"),  # noqa: E731
                         [(o["system"], o["operation"], o.get("sets_status")) for o in c["operations"]]) for c in cs]
     check(same(m["components"]) == same(m2["components"]), "same classes, properties and operations when pseudonymised")
     check(strip(m) == strip(m2), "same workflows and the rest when pseudonymised")
+    figures = lambda mm: {f["name"]: f["value"] for f in mm["simplicity"]["figures"]}  # noqa: E731
+    check(figures(m) == figures(m2), f"the same simplicity figures when pseudonymised: {figures(m)} vs {figures(m2)}")
+    check(m2["simplicity"]["places_a_customer_is_kept"]["people"] == 1, "the customer is followed by its token")
 
     # Staleness: change one source file; exactly the conclusions resting on it go stale.
     fresh = subprocess.run([OPTUM, "model", "--check", out], capture_output=True, text=True)
@@ -135,8 +180,14 @@ with tempfile.TemporaryDirectory() as d:
         f.write("# changed\n")
     stale = subprocess.run([OPTUM, "model", "--check", out], capture_output=True, text=True)
     subjects = sorted(s["subject"] for s in json.loads(stale.stdout)["stale"])
-    check(stale.returncode == 1 and subjects == ["py:common", "py:vip_report"],
-          f"vip_report changed: its conclusion and common's (used by it) go stale, nothing else; got {subjects}")
+    # The glue figures and integrations rest on every component's code (each component is classed
+    # as glue or not, and its traffic attributed through its endpoints); services paid for and the
+    # customer figures don't read code at all.
+    check(stale.returncode == 1 and subjects == ["py:common", "py:vip_report", "simplicity: glue automation flow nodes",
+                                                 "simplicity: glue components", "simplicity: integrations",
+                                                 "simplicity: lines of glue", "simplicity: system-to-system data paths"],
+          f"vip_report changed: its conclusion, common's (used by it) and the figures resting on code go stale, "
+          f"nothing else; got {subjects}")
 
 if fails:
     sys.exit("FAIL:\n  " + "\n  ".join(fails))
