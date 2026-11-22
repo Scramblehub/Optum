@@ -16,6 +16,14 @@
 //     from optum link reports.
 // Checks it makes: a retired system still used by a component the stage doesn't replace; a plan
 // whose target isn't in the model; a plan question still open.
+//
+// Data (the "data" section): every record a plan step creates, classed by where its fields come
+// from in the plan: a pure copy of the case record (copies and constants only), derived from it
+// (templates or lookups too), or holding data of its own (a value the plan can't explain). A pure
+// copy kept in the service's own store is proposed as a reference instead; a copy a kept system
+// needs stays, linked by identity, the kept system owning its fields; a regulated record (declared
+// in the deployment) is never merged or rewritten. With optum link reports, the pairs of systems
+// that hold the same people, before and after.
 
 #include <map>
 #include <nlohmann/json.hpp>
@@ -41,6 +49,7 @@ struct ProposalInputs {
   std::optional<nlohmann::ordered_json> link_after;   // and after
   std::vector<std::string> retire;                    // systems the stage retires
   std::vector<HandBuilt> hand_built;                  // services built by hand, not from a plan
+  std::optional<nlohmann::json> deployment;           // what runs where: its regulated records are never merged
 };
 
 // Throws IrError on inputs that aren't what they claim to be (a model without systems, a plan

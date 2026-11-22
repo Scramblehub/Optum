@@ -643,6 +643,7 @@ int main(int argc, char** argv) {
   std::string cost_measurements, cost_inputs, cost_format = "markdown";
   std::string prop_stage, prop_before, prop_after, prop_cost, prop_link_before, prop_link_after, prop_format = "markdown";
   std::vector<std::string> prop_plans, prop_replays, prop_retire, prop_hand_built;
+  std::string prop_deployment;
   auto* proposal_cmd = app.add_subcommand("proposal", "A stage's proposed layout of systems, flows and back end, against today's");
   proposal_cmd->footer(
       "Example: optum proposal --stage \"stage 2\" --before before.json --plan leads.plan.json --replay leads.replay.json \\\n"
@@ -657,6 +658,7 @@ int main(int argc, char** argv) {
   proposal_cmd->add_option("--cost", prop_cost, "optum cost -f json");
   proposal_cmd->add_option("--link-before", prop_link_before, "optum link over the systems' people, before");
   proposal_cmd->add_option("--link-after", prop_link_after, "optum link over the systems' people, after");
+  proposal_cmd->add_option("--deployment", prop_deployment, "What runs where: its regulated records are never proposed for merging");
   proposal_cmd->add_option("--retire", prop_retire, "A system the stage retires (repeatable)");
   proposal_cmd->add_option("--hand-built", prop_hand_built, "NAME=COMPONENT[,COMPONENT]: a service built by hand and what it replaces (repeatable)");
   proposal_cmd->add_option("-f,--format", prop_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
@@ -1021,6 +1023,7 @@ int main(int argc, char** argv) {
       if (!prop_link_before.empty()) pin.link_before = load(prop_link_before);
       if (!prop_link_after.empty()) pin.link_after = load(prop_link_after);
       pin.retire = prop_retire;
+      if (!prop_deployment.empty()) pin.deployment = load(prop_deployment);
       for (const auto& h : prop_hand_built) {
         const auto eq = h.find('=');
         if (eq == std::string::npos || eq == 0) throw optum::IrError("--hand-built: NAME=COMPONENT[,COMPONENT], got " + h);
