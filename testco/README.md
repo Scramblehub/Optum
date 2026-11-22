@@ -387,6 +387,26 @@ retirements, and they matched what stage 2 later measured. A component the stage
 still uses a retired system is flagged. Without `--hand-built "lists service=py:vip_sheet"`, stage 2's
 proposal says `py:vip_sheet` still writes to the spreadsheet it retires.
 
+## The loop back (`testco/loop_back.py`)
+
+After a stage, learn the company again, including the services the stages built, and find the next
+round of waste ([docs/loop-back.md](../docs/loop-back.md)):
+
+```sh
+python3 testco/loop_back.py     # testco/data/loop_back/next-before.md, next-after.md, and the models
+```
+
+Two rounds: before stage 2 (stage 1's built services, with the leads plan) and after it (every built
+service). Each built service is copied into the code under its own name, and the deployment gains its
+`runs` and `built` entries. After stage 2, the new findings are all in what the stages built:
+- **The lists service's sweep:** it re-reads every completed order every ~10 minutes, about 2,200
+  reads against 14 shop writes.
+- **Three stage-1 services left running that write nothing:** before stage 2 they did the same billing
+  work as the lifecycle service. That duplicate is gone, but the services weren't stopped.
+- **The lists service's write-through to the retired forms tool.**
+
+Still there: the unused marketing subscription and four services used for under 20% of what they offer.
+
 ## What could go: `optum model`
 
 ```sh

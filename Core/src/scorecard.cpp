@@ -90,8 +90,10 @@ ojson build_scorecard(const ScorecardInputs& in) {
         std::sort(cover.begin(), cover.end());
         if (!cover.empty()) ++by_cover[cover];
       }
-      for (const auto& [cover, n] : by_cover)
-        if (n > 1) ++dup_caps;
+      for (const auto& [cover, n] : by_cover) {
+        const bool only_reads = std::all_of(cover.begin(), cover.end(), [](const std::string& x) { return x.rfind("reads ", 0) == 0; });
+        if (n > 1 && !only_reads) ++dup_caps;  // the same rule as the proposal's: reading the same system isn't the same work
+      }
     }
     c.add("what could go", "capabilities done more than once", dup_caps, "capabilities", "lower", "measured (observed, static)", "optum model");
     const ojson& wf = member(m, "workflows");

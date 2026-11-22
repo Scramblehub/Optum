@@ -54,6 +54,7 @@ struct Deployment {
   std::map<std::string, std::set<std::string>> regulated;    // system -> resources
   std::map<std::string, std::vector<std::string>> runs;      // client -> unit patterns
   std::map<std::string, std::string> actors;                 // client -> who (outside the company's code)
+  std::vector<std::pair<std::string, std::string>> built;     // unit pattern -> which stage built it (the loop back)
 };
 
 std::vector<std::string> strings(const json& v, const std::string& where) {
@@ -90,12 +91,111 @@ Deployment load_deployment(const fs::path& p) {
   if (j.contains("actors")) {
     for (const auto& [client, who] : j["actors"].items()) d.actors[client] = who.is_string() ? who.get<std::string>() : "";
   }
+  if (j.contains("built")) {
+    if (!j["built"].is_object()) throw IrError("deployment: built must be an object (unit pattern -> what built it)");
+    for (const auto& [unit, what] : j["built"].items()) d.built.emplace_back(unit, what.is_string() ? what.get<std::string>() : "");
+  }
   return d;
 }
 
 bool matches(const std::string& pattern, const std::string& unit) {
   if (!pattern.empty() && pattern.back() == '*') return unit.starts_with(pattern.substr(0, pattern.size() - 1));
   return pattern == unit;
+}
+
+// ------------------------------------------------------------------------- reads on a schedule
+//
+// A client that reads the same thing again and again at a steady interval: a poll, or a sweep
+// that pages through a whole list each time. Calls less than a minute apart are one sweep; three or
+// more sweeps whose starts are mostly (3 in 4) within a quarter of the median interval are a
+// schedule. Set against how many writes reached that system in the window (the changes there were
+// to notice), it shows reading that far outruns the work. HTTP GETs only.
+double epoch_seconds(const std::string& t);  // below, with the workflows
+
+ojson find_scheduled_reads(const std::map<std::string, std::vector<json>>& by_tool, const Deployment& dep,
+                           const std::vector<std::string>& unit_ids, const std::map<std::string, std::string>& actor_of) {
+  constexpr double kSweepGap = 60.0, kSpread = 0.25, kRegular = 0.75;
+  struct Read {
+    double at;
+    std::string query;
+  };
+  ojson out = ojson::array();
+  for (const auto& [tool, recs] : by_tool) {
+    std::map<std::pair<std::string, std::string>, std::vector<Read>> reads;  // (client, path) -> reads
+    long long writes = 0;
+    for (const auto& r : recs) {
+      const std::string method = r.value("method", "");
+      const std::string client = r.contains("client") && r["client"].is_string() ? r["client"].get<std::string>() : "unknown";
+      if (method != "GET") {
+        if (!method.empty() && method != "HEAD" && method != "OPTIONS") ++writes;
+        continue;
+      }
+      std::string path = r.value("path", "");
+      path = path.substr(0, path.find('?'));
+      const json& q = r.contains("query") ? r["query"] : json();
+      reads[{client, path}].push_back({epoch_seconds(r.value("started", "")), q.is_object() ? q.dump() : ""});
+    }
+    for (auto& [key, rs] : reads) {
+      const auto& [client, path] = key;
+      std::sort(rs.begin(), rs.end(), [](const Read& a, const Read& b) { return a.at < b.at; });
+      std::vector<std::size_t> sizes;
+      std::vector<double> starts;
+      for (std::size_t i = 0; i < rs.size(); ++i) {
+        if (i == 0 || rs[i].at - rs[i - 1].at > kSweepGap) {
+          starts.push_back(rs[i].at);
+          sizes.push_back(0);
+        }
+        ++sizes.back();
+      }
+      if (starts.size() < 3) continue;
+      std::vector<double> gaps;
+      for (std::size_t i = 1; i < starts.size(); ++i) gaps.push_back(starts[i] - starts[i - 1]);
+      std::vector<double> sorted_gaps = gaps;
+      std::sort(sorted_gaps.begin(), sorted_gaps.end());
+      const double every = sorted_gaps[sorted_gaps.size() / 2];
+      std::size_t steady = 0;
+      for (double g : gaps)
+        if (std::abs(g - every) <= kSpread * every) ++steady;
+      const double share = static_cast<double>(steady) / static_cast<double>(gaps.size());
+      if (share < kRegular) continue;
+      std::sort(sizes.begin(), sizes.end());
+      std::set<std::string> queries;
+      for (const auto& r : rs) queries.insert(r.query);
+      // Who: the component the client runs, if one; else what the traffic was attributed to.
+      std::string who = client;
+      if (const auto rit = dep.runs.find(client); rit != dep.runs.end()) {
+        std::vector<std::string> units;
+        for (const auto& u : unit_ids)
+          for (const auto& p : rit->second)
+            if (matches(p, u)) {
+              units.push_back(u);
+              break;
+            }
+        if (units.size() == 1) who = units.front();
+        else
+          for (const auto& [k, a] : actor_of)
+            if (k.starts_with(client + "|" + tool + "|GET ")) {
+              who = a;
+              break;
+            }
+      }
+      out.push_back({{"client", client},
+                     {"component", who},
+                     {"system", tool},
+                     {"reads", "GET " + path},
+                     {"sweeps", static_cast<long long>(starts.size())},
+                     {"calls", static_cast<long long>(rs.size())},
+                     {"calls_per_sweep", static_cast<long long>(sizes[sizes.size() / 2])},
+                     {"every_seconds", std::round(every)},
+                     {"steady", std::round(share * 100.0) / 100.0},
+                     {"pages", queries.size() > 1 && sizes[sizes.size() / 2] > 1},
+                     {"writes_to_system", writes},
+                     {"rule", "GETs less than a minute apart are one sweep; three or more sweeps, 3 in 4 starting within a quarter "
+                              "of the median interval; writes_to_system counts every write any client made to the system in the "
+                              "window (the changes there were to notice)"}});
+    }
+  }
+  return out;
 }
 
 // --------------------------------------------------------------------------------- operations
@@ -108,6 +208,7 @@ struct OpUse {
   std::set<std::string> functions, clients, request_fields;
   bool static_exact = true;
   bool shared_client = false;  // its traffic came from a client that runs several components
+  bool not_in_code = false;    // attributed by the deployment alone: its client runs only this component
 
   std::string key() const {
     std::string k = system + " | " + op;
@@ -685,6 +786,7 @@ ojson build_model(const ModelInputs& in) {
   ojson workflows = ojson::object();
   ojson window = ojson::array({nullptr, nullptr});
   ojson usage = nullptr;
+  ojson scheduled_reads = ojson::array();
   std::set<std::string> never_ran_flows;
   if (!in.recordings.empty()) {
     InferOptions io;
@@ -745,6 +847,13 @@ ojson build_model(const ModelInputs& in) {
             const auto& se = comps[u].static_endpoints;
             if (se.count(ep_key(tool, method, path)) || se.count(ep_key(tool, "", path))) reach.push_back(u);
           }
+          // A client the deployment says runs one component only: its traffic is that component's,
+          // even where the code reader didn't find the call (a call through helpers it can't follow).
+          if (reach.empty() && candidates.size() == 1) {
+            reach = candidates;
+            op.not_in_code = true;
+            op.evidence.insert("declared");
+          }
           actor_of[client + "|" + tool + "|" + endpoint] = reach.empty() ? client : join(reach, " or ");
           if (reach.empty()) {
             const auto ait = dep.actors.find(client);
@@ -769,6 +878,7 @@ ojson build_model(const ModelInputs& in) {
               known.request_fields.insert(op.request_fields.begin(), op.request_fields.end());
               if (known.resource.empty()) known.resource = op.resource;
               known.shared_client = known.shared_client || op.shared_client;
+              known.not_in_code = known.not_in_code && op.not_in_code;
             }
           }
         }
@@ -778,7 +888,9 @@ ojson build_model(const ModelInputs& in) {
   if (!in.recordings.empty()) {
     InferOptions io;
     io.recordings = in.recordings;
-    workflows = derive_workflows(load_recordings(io), actor_of);
+    const auto recs = load_recordings(io);
+    workflows = derive_workflows(recs, actor_of);
+    scheduled_reads = find_scheduled_reads(recs, dep, unit_ids, actor_of);
   }
   // An endpoint seen in traffic is described by what was observed on it; the static placeholder
   // (POST /jsonrpc) hands its functions to the observed operations and goes.
@@ -948,6 +1060,10 @@ ojson build_model(const ModelInputs& in) {
       }
     }
     for (const auto& [k, o] : c.ops) {
+      if (o.not_in_code) {
+        evidence.push_back("traffic for " + describe(o) + " is this component's because the deployment says its client runs "
+                           "nothing else; the code reader didn't find the call (through helpers it can't follow)");
+      }
       if (o.shared_client) {
         evidence.push_back("traffic for " + describe(o) + " comes from a client that runs several components: "
                            "attributed to each whose code reaches the endpoint");
@@ -991,6 +1107,11 @@ ojson build_model(const ModelInputs& in) {
     comp["dependents"] = sorted(c.dependents);
     comp["operations"] = ops;
     comp["replaceability"] = repl;
+    for (const auto& [pattern, what] : dep.built)
+      if (matches(pattern, id)) {
+        comp["built"] = what;  // a service an earlier stage built: the loop back learns it like any other
+        break;
+      }
     comp["inputs"] = inputs_json(inputs);
     components.push_back(comp);
   }
@@ -1297,6 +1418,7 @@ ojson build_model(const ModelInputs& in) {
   m["components"] = components;
   m["systems"] = systems;
   m["outside_the_code"] = unattributed;
+  m["scheduled_reads"] = scheduled_reads;
   m["workflows"] = workflows;
   m["capabilities"] = capabilities;
   m["simplicity"] = build_simplicity(si);

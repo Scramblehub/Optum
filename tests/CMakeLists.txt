@@ -232,6 +232,8 @@ if(Python3_FOUND)
   add_test(NAME infer_spec COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_infer_spec.py $<TARGET_FILE:optum>)
   # optum model on the test company against its answer key (docs/plans/capabilities.md).
   add_test(NAME testco_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # The loop back: a built service learnt as code, its reads on a schedule found, the round compared (docs/loop-back.md).
+  add_test(NAME loop_back COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_loop_back.py $<TARGET_FILE:optum>)
   add_test(NAME console_page COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_console.py $<TARGET_FILE:optum>)
   add_test(NAME builders_suite COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_suite.py $<TARGET_FILE:optum>)
   add_test(NAME demo_current COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_demo.py $<TARGET_FILE:optum>)

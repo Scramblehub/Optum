@@ -26,6 +26,7 @@
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
 #include "optum/proposal.hpp"
+#include "optum/next.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/link.hpp"
 #include "optum/suite.hpp"
@@ -665,6 +666,20 @@ int main(int argc, char** argv) {
   proposal_cmd->add_option("-f,--format", prop_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   proposal_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string next_label = "after the last stage", next_model, next_previous, next_format = "markdown";
+  std::vector<std::string> next_plans;
+  auto* next_cmd = app.add_subcommand("next", "The loop back: after a stage, the next round of waste, in what it built and what's left");
+  next_cmd->footer(
+      "Example: optum next --label \"after stage 2\" --model now.json --previous stage2-proposal.json\n"
+      "Model the window after the stage with the services the stages built as code (deployment \"runs\" and \"built\"):\n"
+      "see docs/loop-back.md.");
+  next_cmd->add_option("--label", next_label, "The round, e.g. \"after stage 2\"")->capture_default_str();
+  next_cmd->add_option("--model", next_model, "optum model -f json of the window after the stage")->required();
+  next_cmd->add_option("--plan", next_plans, "optum plan-service -f json made on the same window (repeatable)");
+  next_cmd->add_option("--previous", next_previous, "The last round: an earlier optum next -f json, or the stage's proposal");
+  next_cmd->add_option("-f,--format", next_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  next_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string sc_label = "now", sc_model, sc_link, sc_cost, sc_proposal, sc_history, sc_format = "markdown";
   std::vector<std::string> sc_replays, sc_scores;
   bool sc_no_record = false;
@@ -1060,6 +1075,25 @@ int main(int argc, char** argv) {
       const auto r = optum::build_proposal(pin);
       if (prop_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::proposal_markdown(r), out_path);
+    }
+    if (*next_cmd) {
+      auto load = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::ordered_json::parse(in);
+        } catch (const nlohmann::json::exception& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      optum::NextInputs ni;
+      ni.label = next_label;
+      ni.model = load(next_model);
+      for (const auto& f : next_plans) ni.plans.push_back(load(f));
+      if (!next_previous.empty()) ni.previous = load(next_previous);
+      const auto r = optum::build_next_round(ni);
+      if (next_format == "json") return write_text(r.dump(indent) + "\n", out_path);
+      return write_text(optum::next_round_markdown(r), out_path);
     }
     if (*scorecard_cmd) {
       auto load = [](const std::string& file) {

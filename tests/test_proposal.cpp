@@ -273,3 +273,15 @@ TEST_CASE("proposal optimizations: a read with the same key as a later write is 
   const auto p = build_proposal(in);
   for (const auto& o : p["optimizations"]) CHECK(o["kind"] != "a read nothing uses");
 }
+
+TEST_CASE("optimizations: reading the same system isn't the same work; each finding has a subject", "[proposal]") {
+  const auto model = nlohmann::ordered_json::parse(R"({"capabilities": [
+      {"name": "reporting", "implementations": [{"component": "py:a", "covers": ["reads shop"]},
+                                                {"component": "py:b", "covers": ["reads shop"]}]},
+      {"name": "billing", "implementations": [{"component": "py:d", "covers": ["creates invoice"]},
+                                              {"component": "py:c", "covers": ["creates invoice"]}]}]})");
+  const auto found = optum::find_optimizations({}, model);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0]["kind"] == "the same work, done more than once");
+  CHECK(found[0]["subject"] == "py:c and py:d");
+}
