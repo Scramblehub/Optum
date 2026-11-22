@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 #include "optum/ir.hpp"
 #include "optum/usage.hpp"
@@ -13,9 +14,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// Its own folder per test: ctest runs each test case in its own process, in parallel, so the name
+// can't come from an unseeded rand() (every process would get the same one).
 struct TempDir {
-  fs::path path = fs::temp_directory_path() / ("optum_usage_" + std::to_string(std::rand()));
-  TempDir() { fs::create_directories(path); }
+  fs::path path;
+  explicit TempDir(const std::string& name) {
+    std::random_device rd;
+    path = fs::temp_directory_path() / ("optum_usage_" + name + "_" + std::to_string(rd()) + std::to_string(rd()));
+    fs::create_directories(path);
+  }
   ~TempDir() { fs::remove_all(path); }
 };
 
@@ -42,7 +49,7 @@ ojson crm_spec() {
 }  // namespace
 
 TEST_CASE("usage: kinds of record, operations and fields used, against what the service offers", "[usage]") {
-  TempDir d;
+  TempDir d("used");
   write(d.path / "crm.json", crm_description());
   UsageInputs in;
   in.specs = {{"crm", crm_spec()}};
@@ -65,7 +72,7 @@ TEST_CASE("usage: kinds of record, operations and fields used, against what the 
 }
 
 TEST_CASE("usage: an RPC model's methods, and the least-used service first", "[usage]") {
-  TempDir d;
+  TempDir d("rpc");
   write(d.path / "crm.json", crm_description());
   write(d.path / "accounting.json", json::parse(R"({"operations": [
       {"method": "rpc", "path": "rpc res.partner.search"}, {"method": "rpc", "path": "rpc res.partner.create"},
@@ -84,7 +91,7 @@ TEST_CASE("usage: an RPC model's methods, and the least-used service first", "[u
 }
 
 TEST_CASE("usage: only paid services are missing a description; the price comes with its basis", "[usage]") {
-  TempDir d;
+  TempDir d("paid");
   write(d.path / "crm.json", crm_description());
   UsageInputs in;
   in.specs = {{"crm", crm_spec()}, {"sheets", ojson::parse(R"({"operations": {}})")}, {"owned", ojson::parse(R"({"operations": {}})")}};
@@ -98,7 +105,7 @@ TEST_CASE("usage: only paid services are missing a description; the price comes 
 }
 
 TEST_CASE("usage: a malformed description is refused", "[usage]") {
-  TempDir d;
+  TempDir d("malformed");
   write(d.path / "crm.json", json::parse(R"({"operations": "all of them"})"));
   UsageInputs in;
   in.specs = {{"crm", crm_spec()}};
