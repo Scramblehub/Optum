@@ -1,0 +1,400 @@
+#include "optum/proposal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <sstream>
+
+#include "optum/ir.hpp"
+#include "optum/simplicity.hpp"
+
+namespace optum {
+namespace {
+
+using ojson = nlohmann::ordered_json;
+
+const ojson& member(const ojson& j, const char* k) {
+  static const ojson null_value;
+  return j.is_object() && j.contains(k) ? j[k] : null_value;
+}
+
+std::string str(const ojson& j, const char* k) {
+  const ojson& v = member(j, k);
+  return v.is_string() ? v.get<std::string>() : std::string();
+}
+
+std::string join(const std::vector<std::string>& xs, const char* sep = ", ") {
+  std::string out;
+  for (const auto& x : xs) out += (out.empty() ? "" : sep) + x;
+  return out;
+}
+
+// A plan's targets: one component id, or several ("a+b"), or a capability's implementations.
+std::vector<std::string> plan_targets(const ojson& plan) {
+  std::vector<std::string> out;
+  const ojson& t = member(plan, "targets");
+  if (t.is_array()) {
+    for (const auto& x : t)
+      if (x.is_string()) out.push_back(x.get<std::string>());
+  }
+  if (out.empty()) {
+    std::string s = str(plan, "target");
+    std::size_t start = 0;
+    while (start <= s.size() && !s.empty()) {
+      const auto end = std::min(s.find('+', start), s.size());
+      if (end > start) out.push_back(s.substr(start, end - start));
+      start = end + 1;
+    }
+  }
+  return out;
+}
+
+// A number side by side, with its basis and where it came from.
+ojson number(const std::string& figure, const std::string& unit, const ojson& today, const ojson& proposed,
+             const std::string& basis, const std::string& source) {
+  ojson n = {{"figure", figure}, {"unit", unit}, {"today", today}, {"proposed", proposed}};
+  if (today.is_number_integer() && proposed.is_number_integer()) {
+    n["change"] = proposed.get<long long>() - today.get<long long>();
+  } else if (today.is_number() && proposed.is_number()) {
+    const double c = proposed.get<double>() - today.get<double>();
+    n["change"] = std::round(c * 100.0) / 100.0;
+  } else {
+    n["change"] = nullptr;
+  }
+  n["basis"] = basis;
+  n["source"] = source;
+  return n;
+}
+
+// The firmness word of a cost case: "measured", "estimate", "assumption" or "illustrative".
+std::string cost_basis(const ojson& cost) {
+  const std::string f = str(cost, "firmness");
+  const auto colon = f.find(':');
+  return colon == std::string::npos ? (f.empty() ? "assumption" : f) : f.substr(0, colon);
+}
+
+}  // namespace
+
+ojson build_proposal(const ProposalInputs& in) {
+  const ojson& before = in.before;
+  if (!member(before, "systems").is_array()) throw IrError("proposal: the before model has no systems (optum model -f json)");
+  for (const auto& p : in.plans)
+    if (!member(p, "steps").is_array()) throw IrError("proposal: a plan without steps (optum plan-service -f json)");
+
+  const std::set<std::string> retire(in.retire.begin(), in.retire.end());
+  const ojson& simp = member(before, "simplicity");
+
+  // Which component each service replaces.
+  std::map<std::string, std::string> replaced_by;  // component -> service
+  std::vector<std::string> services;
+  auto service_name = [](const ojson& plan) {
+    return "service for " + str(plan, "target");
+  };
+  for (const auto& p : in.plans) {
+    services.push_back(service_name(p));
+    for (const auto& t : plan_targets(p)) replaced_by[t] = service_name(p);
+  }
+  for (const auto& h : in.hand_built) {
+    services.push_back(h.name);
+    for (const auto& c : h.replaces) replaced_by[c] = h.name;
+  }
+
+  ojson warnings = ojson::array();
+  std::set<std::string> component_ids;
+  for (const auto& c : member(before, "components")) component_ids.insert(str(c, "id"));
+  for (const auto& [comp, svc] : replaced_by)
+    if (!component_ids.count(comp))
+      warnings.push_back(svc + " replaces " + comp + ", which the before model doesn't have");
+
+  // ----------------------------------------------------------------------------------- today
+  std::set<std::string> paid, used;
+  for (const auto& p : member(member(simp, "services_paid_for"), "paid")) {
+    paid.insert(str(p, "system"));
+    if (member(p, "used").is_boolean() && p["used"].get<bool>()) used.insert(str(p, "system"));
+  }
+  std::map<std::string, std::string> retired_earlier;  // system -> since
+  for (const auto& r : member(member(simp, "services_paid_for"), "retired")) retired_earlier[str(r, "system")] = str(r, "since");
+  std::map<std::string, long long> glue_lines;
+  for (const auto& g : member(member(simp, "lines_of_glue"), "components"))
+    if (member(g, "lines").is_number_integer()) glue_lines[str(g, "component")] = g["lines"].get<long long>();
+
+  ojson today_systems = ojson::array();
+  std::set<std::string> system_names;
+  for (const auto& s : before["systems"]) {
+    const std::string name = str(s, "name");
+    system_names.insert(name);
+    today_systems.push_back({{"name", name},
+                             {"paid_for", paid.count(name) > 0},
+                             {"class", str(member(s, "replaceability"), "class")},
+                             {"fate", retire.count(name)            ? "retired by this stage"
+                                      : retired_earlier.count(name) ? "retired earlier (" + retired_earlier[name] + ")"
+                                                                    : "kept"}});
+  }
+  for (const auto& r : retire)
+    if (!system_names.count(r)) warnings.push_back("the stage retires " + r + ", which the before model doesn't name");
+
+  ojson today_components = ojson::array();
+  long long replaced_lines = 0, replaced_glue = 0;
+  for (const auto& c : member(before, "components")) {
+    const std::string id = str(c, "id");
+    if (str(member(c, "replaceability"), "class") == "not_a_component") continue;
+    std::set<std::string> touches;
+    for (const auto& o : member(c, "operations")) touches.insert(str(o, "system"));
+    std::vector<std::string> on_retired;
+    for (const auto& t : touches)
+      if (retire.count(t)) on_retired.push_back(t);
+    const auto rb = replaced_by.find(id);
+    ojson comp = {{"id", id},
+                  {"class", str(member(c, "replaceability"), "class")},
+                  {"systems", std::vector<std::string>(touches.begin(), touches.end())},
+                  {"glue_lines", glue_lines.count(id) ? ojson(glue_lines[id]) : ojson(nullptr)},
+                  {"fate", rb != replaced_by.end() ? "replaced by " + rb->second : "stays"}};
+    today_components.push_back(comp);
+    if (rb != replaced_by.end() && glue_lines.count(id)) {
+      replaced_lines += glue_lines[id];
+      ++replaced_glue;
+    }
+    // A component the stage leaves in place that still needs a system the stage retires.
+    if (rb == replaced_by.end() && !on_retired.empty())
+      warnings.push_back(id + " still uses " + join(on_retired) + ", which this stage retires: it must be replaced or moved too");
+  }
+
+  // Today's flows: what each replaced component does now, step by step (the plan's steps are its
+  // observed behaviour, with their evidence).
+  ojson today_flows = ojson::array();
+  ojson proposed_flows = ojson::array();
+  ojson proposed_services = ojson::array();
+  ojson deltas = ojson::array();
+  for (const auto& p : in.plans) {
+    const std::string svc = service_name(p);
+    ojson old_steps = ojson::array(), new_steps = ojson::array(), questions = ojson::array();
+    for (const auto& s : p["steps"]) {
+      ojson step = {{"n", member(s, "n")}, {"system", str(s, "system")}, {"operation", str(s, "operation")},
+                    {"access", str(s, "access")}};
+      if (member(s, "only_if").is_object()) step["only_if"] = s["only_if"];
+      old_steps.push_back(step);
+      ojson ns = step;
+      if (retire.count(str(s, "system"))) {
+        ns["system"] = svc;
+        ns["was"] = str(s, "system");
+        ns["moves_into"] = "the service's own store";
+        deltas.push_back({{"kind", "step moves in"},
+                          {"subject", svc},
+                          {"detail", "step " + member(s, "n").dump() + " (" + str(s, "operation") + ") wrote to " + str(s, "system") +
+                                         ", which this stage retires: the service keeps it in its own store"},
+                          {"evidence", "the plan's step, and the stage's retirements"}});
+      }
+      new_steps.push_back(ns);
+    }
+    for (const auto& q : member(p, "questions")) questions.push_back(str(q, "question"));
+    const ojson flow_head = {{"service", svc}, {"case", str(p, "case")}, {"cases", member(p, "cases")},
+                             {"cases_on_main_path", member(p, "cases_on_main_path")}};
+    ojson tf = flow_head;
+    tf["by"] = join(plan_targets(p));
+    tf["trigger"] = str(member(p, "trigger"), "old");
+    tf["steps"] = old_steps;
+    today_flows.push_back(tf);
+    ojson pf = flow_head;
+    pf["by"] = svc;
+    pf["steps"] = new_steps;
+    proposed_flows.push_back(pf);
+    std::set<std::string> uses;
+    for (const auto& s : new_steps)
+      if (s["system"] != svc) uses.insert(s["system"].get<std::string>());
+    proposed_services.push_back({{"name", svc},
+                                 {"built", "generated from its plan"},
+                                 {"replaces", plan_targets(p)},
+                                 {"uses", std::vector<std::string>(uses.begin(), uses.end())},
+                                 {"steps", new_steps.size()},
+                                 {"standards", member(p, "standards")},
+                                 {"questions", questions}});
+    deltas.push_back({{"kind", "service added"},
+                      {"subject", svc},
+                      {"detail", "replaces " + join(plan_targets(p)) + "; " + std::to_string(new_steps.size()) + " steps"},
+                      {"evidence", "its plan: " + std::to_string(member(p, "cases").is_number() ? p["cases"].get<long long>() : 0) +
+                                       " recorded " + str(p, "case")}});
+  }
+  for (const auto& h : in.hand_built) {
+    proposed_services.push_back({{"name", h.name}, {"built", "by hand, from the spec"}, {"replaces", h.replaces},
+                                 {"uses", ojson::array()}, {"steps", nullptr}, {"standards", ojson::array()},
+                                 {"questions", ojson::array()}});
+    deltas.push_back({{"kind", "service added"}, {"subject", h.name}, {"detail", "replaces " + join(h.replaces) + "; built by hand"},
+                      {"evidence", "declared"}});
+  }
+
+  // ---------------------------------------------------------------------------------- proposed
+  ojson proposed_systems = ojson::array();
+  for (const auto& s : today_systems) {
+    const std::string fate = s["fate"].get<std::string>();
+    ojson ps = {{"name", s["name"]}, {"paid_for", s["paid_for"]},
+                {"status", fate == "retired by this stage" ? "retired" : fate == "kept" ? "kept" : fate}};
+    proposed_systems.push_back(ps);
+  }
+  for (const auto& svc : services) proposed_systems.push_back({{"name", svc}, {"paid_for", false}, {"status", "new: owned"}});
+  for (const auto& r : in.retire)
+    deltas.push_back({{"kind", "system retired"},
+                      {"subject", r},
+                      {"detail", paid.count(r) ? (used.count(r) ? "a paid subscription, in use" : "a paid subscription, unused in the window")
+                                               : "not a declared subscription"},
+                      {"evidence", "the stage's retirements; the deployment"}});
+  for (const auto& c : today_components)
+    if (c["fate"].get<std::string>().rfind("replaced by ", 0) == 0)
+      deltas.push_back({{"kind", "glue replaced"},
+                        {"subject", c["id"]},
+                        {"detail", (c["glue_lines"].is_number() ? c["glue_lines"].dump() + " lines of glue; " : std::string()) +
+                                       c["fate"].get<std::string>()},
+                        {"evidence", "the model's components and lines of glue"}});
+
+  // ----------------------------------------------------------------------------------- numbers
+  ojson numbers = ojson::array();
+  if (in.after) {
+    const ojson cmp = compare_models(before, *in.after);
+    const bool holdings = in.link_before && in.link_after;
+    for (const auto& f : member(cmp, "figures")) {
+      // Where people are kept: measured from what the systems hold when that's given, not from the
+      // traffic each window happened to see (it depends on how long each was watched).
+      const std::string name = str(f, "name");
+      if (holdings && (name.rfind("places a customer", 0) == 0 || name == "systems keeping customers" ||
+                       name == "customers kept in more than one system"))
+        continue;
+      numbers.push_back(number(str(f, "name"), str(f, "unit"), member(f, "before"), member(f, "after"),
+                               "measured (" + join([&] {
+                                 std::vector<std::string> e;
+                                 for (const auto& x : member(f, "evidence")) e.push_back(x.get<std::string>());
+                                 return e;
+                               }()) + ")",
+                               "optum model --compare"));
+    }
+    for (const auto& p : member(cmp, "problems")) warnings.push_back("before and after: " + p.get<std::string>());
+    for (const auto& w : member(cmp, "warnings")) warnings.push_back("before and after: " + w.get<std::string>());
+  } else {
+    long long paid_after = 0;
+    for (const auto& p : paid)
+      if (!retire.count(p)) ++paid_after;
+    const ojson& lg = member(simp, "lines_of_glue");
+    const long long lines = member(lg, "value").is_number() ? lg["value"].get<long long>() : 0;
+    numbers.push_back(number("services paid for", "systems", static_cast<long long>(paid.size()), paid_after,
+                             "projected (the stage's retirements)", "the before model; the stage"));
+    numbers.push_back(number("lines of glue", "lines", lines, lines - replaced_lines, "projected (the glue the services replace)",
+                             "the before model's lines of glue"));
+    numbers.push_back(number("glue components", "components", static_cast<long long>(glue_lines.size()),
+                             static_cast<long long>(glue_lines.size()) - replaced_glue, "projected", "the before model"));
+  }
+  if (in.link_before && in.link_after) {
+    const ojson& pb = member(*in.link_before, "places");
+    const ojson& pa = member(*in.link_after, "places");
+    const std::string src = "optum link over every system's people";
+    numbers.push_back(number("systems holding people", "systems", ojson(member(*in.link_before, "by_tool").size()),
+                             ojson(member(*in.link_after, "by_tool").size()), "measured (holdings)", src));
+    numbers.push_back(number("most places one person is kept", "systems", member(pb, "max"), member(pa, "max"), "measured (holdings)", src));
+    numbers.push_back(number("people kept in more than one place", "people", member(pb, "in_more_than_one"),
+                             member(pa, "in_more_than_one"), "measured (holdings)", src));
+  }
+  if (in.cost) {
+    const ojson& m = member(*in.cost, "monthly");
+    const std::string basis = cost_basis(*in.cost);
+    numbers.push_back(number("cost a month", str(*in.cost, "currency"), member(m, "saas"), member(m, "owning"), basis, "optum cost"));
+  }
+
+  ojson agreement = ojson::array();
+  for (const auto& r : in.replays) {
+    const ojson& s = member(r, "summary");
+    agreement.push_back({{"service", "service for " + str(r, "target")},
+                         {"case", str(r, "case")},
+                         {"cases", member(s, "cases")},
+                         {"equivalent", member(s, "equivalent")},
+                         {"differ", member(s, "differs")},
+                         {"not_covered", member(s, "not_covered")},
+                         {"coverage", member(s, "coverage")},
+                         {"basis", "replayed"}});
+  }
+  for (const auto& svc : proposed_services)
+    if (svc["built"] == "generated from its plan" &&
+        std::none_of(agreement.begin(), agreement.end(), [&](const ojson& a) { return a["service"] == svc["name"]; }))
+      warnings.push_back(svc["name"].get<std::string>() + " has no replay: its agreement with today is unknown");
+
+  ojson cost = nullptr;
+  if (in.cost)
+    cost = {{"decision", member(*in.cost, "decision")},
+            {"break_even_months", member(*in.cost, "break_even_months")},
+            {"firmness", member(*in.cost, "firmness")}};
+
+  return {{"proposal_version", "0.1"},
+          {"stage", in.stage},
+          {"rules", "Assembled from Optum's own outputs, nothing invented: today from the before model and the plans "
+                    "(a plan's steps are what the old component does); proposed from the plans, the services built by "
+                    "hand and the stage's retirements; every number with its basis. Optum proposes the layout of systems, "
+                    "flows and back end; the frontend is the developers'."},
+          {"today", {{"window", member(before, "window")}, {"systems", today_systems}, {"components", today_components},
+                     {"flows", today_flows}}},
+          {"proposed", {{"systems", proposed_systems}, {"services", proposed_services}, {"flows", proposed_flows}}},
+          {"deltas", deltas},
+          {"numbers", numbers},
+          {"agreement", agreement},
+          {"cost", cost},
+          {"warnings", warnings}};
+}
+
+std::string proposal_markdown(const ojson& p) {
+  std::ostringstream md;
+  md << "# Proposal: " << p["stage"].get<std::string>() << "\n\n" << p["rules"].get<std::string>() << "\n\n";
+  if (!p["warnings"].empty()) {
+    md << "## Warnings\n\n";
+    for (const auto& w : p["warnings"]) md << "- " << w.get<std::string>() << "\n";
+    md << "\n";
+  }
+  md << "## Systems\n\n| System | Today | Proposed |\n|---|---|---|\n";
+  for (const auto& s : p["proposed"]["systems"]) {
+    std::string today = "not there";
+    for (const auto& t : p["today"]["systems"])
+      if (t["name"] == s["name"])
+        today = t["fate"].get<std::string>().rfind("retired earlier", 0) == 0 ? "retired" : t["paid_for"].get<bool>() ? "paid for" : "own";
+    md << "| " << s["name"].get<std::string>() << " | " << today << " | " << s["status"].get<std::string>() << " |\n";
+  }
+  md << "\n## Flows\n\n";
+  for (std::size_t i = 0; i < p["today"]["flows"].size(); ++i) {
+    const auto& t = p["today"]["flows"][i];
+    const auto& n = p["proposed"]["flows"][i];
+    md << "**" << n["service"].get<std::string>() << "** (" << t["cases"].dump() << " recorded " << t["case"].get<std::string>()
+       << ")\n\n| Step | Today (" << t["by"].get<std::string>() << ") | Proposed |\n|---|---|---|\n";
+    for (std::size_t k = 0; k < t["steps"].size(); ++k) {
+      const auto& a = t["steps"][k];
+      const auto& b = n["steps"][k];
+      auto show = [](const ojson& s) {
+        std::string out = s["system"].get<std::string>() + ": `" + s["operation"].get<std::string>() + "`";
+        if (s.contains("only_if")) out += " (only if step " + s["only_if"]["step"].dump() + " found nothing)";
+        return out;
+      };
+      md << "| " << a["n"].dump() << " | " << show(a) << " | " << (b.contains("was") ? "kept in the service (was " + b["was"].get<std::string>() + ")" : show(b))
+         << " |\n";
+    }
+    md << "\n";
+  }
+  md << "## Numbers\n\n| Figure | Today | Proposed | Change | Basis |\n|---|---|---|---|---|\n";
+  for (const auto& n : p["numbers"])
+    md << "| " << n["figure"].get<std::string>() << " (" << n["unit"].get<std::string>() << ") | " << n["today"].dump() << " | "
+       << n["proposed"].dump() << " | " << n["change"].dump() << " | " << n["basis"].get<std::string>() << " |\n";
+  if (!p["agreement"].empty()) {
+    md << "\n## Agreement with today (replayed)\n\n";
+    for (const auto& a : p["agreement"])
+      md << "- " << a["service"].get<std::string>() << ": " << a["equivalent"].dump() << " of " << a["cases"].dump() << " "
+         << a["case"].get<std::string>() << " equivalent, " << a["differ"].dump() << " differ, " << a["not_covered"].dump()
+         << " not covered (coverage " << a["coverage"].dump() << "%)\n";
+  }
+  md << "\n## What changes\n\n";
+  for (const auto& d : p["deltas"])
+    md << "- **" << d["kind"].get<std::string>() << ":** " << d["subject"].get<std::string>() << ": " << d["detail"].get<std::string>() << "\n";
+  if (p["cost"].is_object())
+    md << "\n**Cost case:** " << p["cost"]["decision"].dump() << ", break-even " << p["cost"]["break_even_months"].dump()
+       << " months. " << p["cost"]["firmness"].get<std::string>() << ".\n";
+  bool any_q = false;
+  for (const auto& s : p["proposed"]["services"])
+    for (const auto& q : s["questions"]) {
+      if (!any_q) md << "\n## Questions the plans ask\n\n";
+      any_q = true;
+      md << "- " << s["name"].get<std::string>() << ": " << q.get<std::string>() << "\n";
+    }
+  return md.str();
+}
+
+}  // namespace optum
