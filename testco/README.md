@@ -423,7 +423,9 @@ The drill:
 2. Plans with [person_rules.json](person_rules.json). The family member is asked and decided not theirs.
 3. Approves with two people, then each adapter carries out its records. The lists service erases its own
    in one audited transaction (`POST /person/erase`).
-4. Verifies, then reports what erasure can't reach: the email in the lists service's audit logs.
+4. Verifies, then has every platform service forget the person. It then checks that nothing still
+   names them: the audits, the lists service's log, the recordings, and its own files. All were 0 on
+   the last run.
 
 ## What could go: `optum model`
 

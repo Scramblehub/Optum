@@ -55,7 +55,7 @@ The company writes what happens to each source's records. Optum doesn't decide i
 ## Two outputs, kept apart
 
 - **The plan:** each record by tool and id, with its action, why, and how it was found. It holds no
-  values. The identity appears only as a short hash. The plan has an id that two people approve
+  values, and not the identity either: even a hash of an email names it to anyone who knows the email. The plan has an id that two people approve
   (`optum audit approve`, stage "person request", step "erase PLAN_ID") before anything runs.
 - **The export:** each of the person's records, whole. This is what an access request returns. A
   record still to decide isn't included until a person decides it's theirs.
@@ -94,7 +94,8 @@ The drill runs one request on the running test company:
    - each adapter carries out its records;
    - the lists service erases its own in one audited transaction (`POST /person/erase`).
 4. **Verify.**
-5. **Report what erasure can't reach.**
+5. **Forget and check:** every platform service forgets the person, then the drill checks that
+   nothing still names them (see below).
 
 | Step | Result |
 |---|---|
@@ -115,14 +116,39 @@ What the drill found along the way:
 - **An erasure that stops half way must be finished from its approved plan.** This is how the drill
   resumes now (`--person RUN`).
 
-## What erasure doesn't reach yet
+## The places erasure couldn't reach, closed
 
-The drill measures these and reports them. It doesn't hide them:
+The first drill found the person's email in places an erasure can't edit. Each is now closed, and the
+drill checks it on every run:
 
-- **Audit logs.** The lists service's file audit holds the email in 1 entry, and its hash-chained
-  platform audit in 2 entries (`response_received`, `lead_created`). A hash-chained log can't be
-  rewritten without breaking the chain. The fix belongs in the platform: audit entries keep a keyed
-  reference to the person, never the email itself, so erasing the key erases the link.
-- **Recordings.** The recorder pseudonymises emails, so none are in clear. A username made from the
-  person's name (`erin.drill.<run>`) is recorded in clear in the harness's own calls. The recorder
-  should treat logins as personal too.
+- **Audit logs.** A hash-chained log can't be rewritten without breaking the chain, so the email must
+  never enter it.
+  - **The people table:** the platform keeps `platform_people`, a random reference per person
+    (`person:<16 hex>`).
+  - **Automatic:** any email in an audit entry's subject or detail becomes that reference before the
+    entry is chained. That covers services generated with emails in their payloads; no caller changes
+    anything.
+  - **Forgetting:** an erasure *forgets* the person (`tx.forget`, or `python -m optum_platform forget
+    --plan ID` with identities on stdin, never in a command line). Their row goes, so every entry about
+    them stays in the chain but no longer says who it was.
+  - **Revert:** it resolves a reference back to the person while they're known, and refuses once
+    they're forgotten.
+  - **The lists service's own log file** uses the same references.
+  - Entries written before this change keep what they hold.
+- **The plan.** It carries no identity at all. Even a hash of an email names the person to anyone who
+  knows the email, so that's out too. An id that is itself personal data (a table keyed by email)
+  appears in the plan as a random token. The token-to-id map is written to `--ids FILE`, read by
+  `--verify`, and deleted once the check passes. After that the plan, the approval and the check name
+  no one.
+- **The drill's own files.** Every system's exports and the person's export go to a temporary folder
+  that's removed at the end. The run's folder keeps only the plan, the check and the leftovers report.
+- **Recordings.** The recorder now treats logins as personal (`username`, `login`, `user_login`,
+  `display_name`; not `last_login`, which is a date).
+
+The drill's last step checks all of them:
+- the email in each platform service's audit;
+- whether each service can still resolve the person;
+- the email in the lists service's log, in the recordings, and in its own run folder;
+- a username in the recordings.
+
+On the last run every count was 0.

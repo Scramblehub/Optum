@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 
@@ -190,6 +191,25 @@ std::string without_positions(const std::string& f) {
   return out;
 }
 
+// An id that is itself personal data (a table keyed by email, a phone): the plan, which outlives
+// the erasure, carries a random token for it instead. Anything derived from it (a hash) would still
+// name the person to whoever knows the email.
+bool personal_id(const json& id) {
+  if (!id.is_string()) return false;
+  const std::string s = id.get<std::string>();
+  if (s.find('@') != std::string::npos) return true;
+  std::size_t digits = 0;
+  for (char c : s) digits += std::isdigit(static_cast<unsigned char>(c)) ? 1 : 0;
+  return digits >= 7 && s.find_first_not_of("+0123456789 -().") == std::string::npos;
+}
+
+std::string token() {
+  static std::random_device rd;
+  std::ostringstream t;
+  t << "personal-id-" << std::hex << rd() << rd();
+  return t.str();
+}
+
 const json& rule_for(const json& rules, const std::string& tool) {
   static const json none;
   if (!rules.is_object() || !rules.contains("sources") || !rules["sources"].is_object()) return none;
@@ -232,23 +252,29 @@ PersonResult build_person_request(const PersonInputs& in) {
   const auto by_ref = records_by_ref(in.sources);
 
   ojson records = ojson::array(), warnings = ojson::array(), exported = ojson::array(), asked = ojson::array();
-  ojson not_theirs = ojson::array();
+  ojson not_theirs = ojson::array(), ids = ojson::object();
   std::map<std::string, long long> by_action;
+  auto plan_id_of = [&](const json& id) -> ojson {
+    if (!personal_id(id)) return ojson(id);
+    const std::string t = token();
+    ids[t] = ojson(id);
+    return t;
+  };
   for (auto f : found) {
     if (const auto d = in.decided.find(f.tool + ":" + id_text(f.id)); d != in.decided.end() && f.ask) {
       if (!d->second) {
-        not_theirs.push_back({{"tool", f.tool}, {"id", f.id}, {"found", f.how}});
+        not_theirs.push_back({{"tool", f.tool}, {"id", plan_id_of(f.id)}, {"found", f.how}});
         continue;
       }
       f.ask = false;
       f.how += "; a person decided it's theirs";
     }
-    ojson r = {{"tool", f.tool}, {"id", f.id}, {"found", f.how}};
+    ojson r = {{"tool", f.tool}, {"id", plan_id_of(f.id)}, {"found", f.how}};
     const json& rule = rule_for(in.rules, f.tool);
     if (f.ask) {
       r["action"] = "ask";
       r["why"] = "a person decides whether it's theirs before anything is done to it";
-      asked.push_back({{"tool", f.tool}, {"id", f.id}});
+      asked.push_back({{"tool", f.tool}, {"id", r["id"]}});
     } else if (rule.is_null()) {
       r["action"] = "ask";
       r["why"] = "no rule for " + f.tool + ": add one (delete, anonymise or keep) to the rules";
@@ -266,7 +292,7 @@ PersonResult build_person_request(const PersonInputs& in) {
         }
         for (const auto& idf : f.identity_fields)
           if (!emptied.count(without_positions(idf)))
-            warnings.push_back(f.tool + " " + id_text(f.id) + ": anonymising leaves " + idf +
+            warnings.push_back(f.tool + " " + id_text(r["id"]) + ": anonymising leaves " + idf +
                                ", which holds the requested identity: add it to the rule's fields");
       }
       if (a == "keep" && rule.contains("keep_for")) r["keep_for"] = rule["keep_for"];
@@ -276,11 +302,9 @@ PersonResult build_person_request(const PersonInputs& in) {
     records.push_back(r);
     if (!f.ask) {
       const auto it = by_ref.find(ref(f.tool, f.id));
-      exported.push_back({{"tool", f.tool}, {"id", f.id}, {"record", it == by_ref.end() ? ojson(nullptr) : ojson(*it->second)}});
+      exported.push_back({{"tool", f.tool}, {"id", f.id}, {"plan_id", r["id"]}, {"record", it == by_ref.end() ? ojson(nullptr) : ojson(*it->second)}});
     }
   }
-  ojson identity = ojson::array();
-  for (const auto& [kind, value] : wanted) identity.push_back({{"kind", kind}, {"hash", sha256_hex(value).substr(0, 16)}});
   ojson sources = ojson::array();
   for (const auto& s : in.sources) sources.push_back(s.data["tool"].get<std::string>());
   ojson plan = {{"person_version", "0.1"},
@@ -288,23 +312,39 @@ PersonResult build_person_request(const PersonInputs& in) {
                  "the person's records: every record holding the requested identity (duplicates in one tool included), and "
                  "every record pointing at one of theirs through a declared id. A record sharing only another key with theirs "
                  "is 'ask'. Each record's action is the customer's rule for its source; a source without one is 'ask'; a "
-                 "regulated source is never deleted. No values here: the export holds them, for the person."},
-                {"identity", identity},
+                 "regulated source is never deleted. No values here, and not the identity either (even a hash of an "
+                 "email names it to anyone who knows the email): the export holds them, for the person."},
                 {"sources", sources},
                 {"records", records},
                 {"summary", {{"records", records.size()}, {"by_action", by_action}}},
                 {"decided_not_theirs", not_theirs},
                 {"warnings", warnings}};
-  plan["plan_id"] = sha256_hex(ojson({{"identity", identity}, {"records", records}, {"decided_not_theirs", not_theirs}}).dump()).substr(0, 16);
+  plan["plan_id"] = sha256_hex(ojson({{"records", records}, {"decided_not_theirs", not_theirs}}).dump()).substr(0, 16);
+  ojson ids_out = {{"person_ids_version", "0.1"}, {"plan_id", plan["plan_id"]}, {"ids", ids},
+                   {"why", "the plan's tokens for ids that are personal data: needed to carry the plan out and check it; "
+                           "delete this file once the check passes, and the plan names no one"}};
   ojson ex = {{"person_export_version", "0.1"},
               {"identity", {{"email", in.email.empty() ? ojson(nullptr) : ojson(in.email)}, {"phone", in.phone.empty() ? ojson(nullptr) : ojson(in.phone)}}},
               {"plan_id", plan["plan_id"]},
               {"records", exported},
               {"not_included", {{"records", asked}, {"why", "records that may be someone else's: included once a person decides they're theirs"}}}};
-  return {plan, ex};
+  return {plan, ex, ids_out};
 }
 
-ojson verify_person_request(const ojson& plan, const PersonInputs& in) {
+ojson verify_person_request(const ojson& plan_in, const PersonInputs& in, const ojson& ids) {
+  // The plan's tokens back to the ids they stand for.
+  ojson plan = plan_in;
+  const ojson& map = ids.contains("ids") ? ids["ids"] : ids;
+  auto untoken = [&](ojson& rec) {
+    if (rec["id"].is_string() && rec["id"].get<std::string>().rfind("personal-id-", 0) == 0) {
+      if (!map.contains(rec["id"].get<std::string>()))
+        throw IrError("person: the plan's " + rec["id"].get<std::string>() + " isn't in the ids file (give --ids)");
+      rec["id"] = map[rec["id"].get<std::string>()];
+    }
+  };
+  for (auto& r : plan["records"]) untoken(r);
+  if (plan.contains("decided_not_theirs"))
+    for (auto& r : plan["decided_not_theirs"]) untoken(r);
   const auto wanted = request_keys(in);
   const auto by_ref = records_by_ref(in.sources);
   std::set<std::string> tools;
@@ -312,11 +352,12 @@ ojson verify_person_request(const ojson& plan, const PersonInputs& in) {
   ojson checks = ojson::array();
   long long failed = 0, undecided = 0;
   std::set<std::string> planned, kept, failed_refs;
-  for (const auto& r : plan["records"]) {
+  for (std::size_t i = 0; i < plan["records"].size(); ++i) {
+    const auto& r = plan["records"][i];
     const std::string tool = r["tool"].get<std::string>(), action = r["action"].get<std::string>();
     const std::string rr = ref(tool, r["id"]);
     planned.insert(rr);
-    ojson c = {{"tool", tool}, {"id", r["id"]}, {"action", action}};
+    ojson c = {{"tool", tool}, {"id", plan_in["records"][i]["id"]}, {"action", action}};  // the plan's own id: its token, if personal
     const auto it = by_ref.find(rr);
     const bool present = it != by_ref.end();
     std::string result, detail;
@@ -378,7 +419,7 @@ ojson verify_person_request(const ojson& plan, const PersonInputs& in) {
     for (const auto& d : plan.contains("decided_not_theirs") ? plan["decided_not_theirs"] : ojson::array())
       if (ref(d["tool"].get<std::string>(), d["id"]) == rr) not_theirs = true;
     if (kept_as_is || not_theirs || failed_refs.count(rr)) continue;  // kept by law, someone else's, or already failed
-    still.push_back({{"tool", r["tool"]}, {"id", r["id"]},
+    still.push_back({{"tool", r["tool"]}, {"id", personal_id(r["id"]) ? ojson("(an id that is personal data)") : ojson(r["id"])},
                      {"why", planned.count(rr) ? "still holds the requested identity after its action" : "holds the requested identity, and isn't in the plan (new since, or missed)"}});
     ++failed;
   }

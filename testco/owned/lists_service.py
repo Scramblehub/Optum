@@ -26,6 +26,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -44,7 +45,8 @@ PORT = int(os.environ.get("PORT", "7200"))
 PLATFORM = Platform(os.environ["SERVICE_DSN"], service="lists", migrations="/owned/lists_migrations")
 PLATFORM.migrate()
 os.makedirs(os.path.join(STATE, "shadow"), exist_ok=True)
-VIP_MIN_ORDERS = 5  # the VIP rule the company uses (vip_report.py)
+VIP_MIN_ORDERS = 5
+EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")  # the VIP rule the company uses (vip_report.py)
 
 
 def mode():
@@ -63,6 +65,10 @@ def followers():
 
 
 def audit(event, **fields):
+    """The service's own log: as the platform's audit, never an email: the person's reference, which
+    an erasure makes meaningless."""
+    fields = {k: (EMAIL_IN_TEXT.sub(lambda m: PLATFORM.person(m.group(0)), v) if isinstance(v, str) else v)
+              for k, v in fields.items()}
     line = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"),
             "event": event, "mode": mode(), **fields}
     with open(os.path.join(STATE, "audit.jsonl"), "a") as f:
@@ -302,11 +308,17 @@ def erase(body):
         by_kind[r["kind"]].append(str(r["id"]))
     counts = {}
     with PLATFORM.transaction(ACTOR) as tx:
+        # Who they are, before their rows go: each is forgotten too, so the audit's references to
+        # them stop resolving (the hash-chained audit itself is never rewritten).
+        people = set(by_kind.get("leads", []) + by_kind.get("vips", []))
+        if by_kind.get("responses"):
+            people |= {r[0] for r in tx.execute("select email from responses where submission_id = any(%s)", (by_kind["responses"],))}
         for kind, key in ERASE_ORDER:
             ids = by_kind.get(kind, [])
             if kind == "responses" and ids:  # a lead made from one of them goes with it
                 tx.execute("delete from leads where submission = any(%s)", (ids,))
             counts[kind] = tx.execute(f"delete from {kind} where {key} = any(%s) returning {key}", (ids,)).rowcount if ids else 0
+        counts["people_forgotten"] = sum(tx.forget(p) for p in people)
         tx.audit("person_erased", f"plan {plan_id}", after=counts)
     audit("person_erased", plan_id=plan_id, **counts)
     return 200, {"plan_id": plan_id, "erased": counts}

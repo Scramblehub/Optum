@@ -17,7 +17,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.modules.setdefault("psycopg", types.ModuleType("psycopg"))  # the module imports it; these checks don't connect
 sys.modules.setdefault("psycopg.sql", types.ModuleType("psycopg.sql"))
 sys.path.insert(0, os.path.join(ROOT, "Core", "platform", "python"))
-from optum_platform import Refused, entry_hash, migration_files, retention_plan, revert_plan  # noqa: E402
+from optum_platform import Refused, Tx, entry_hash, migration_files, retention_plan, revert_plan  # noqa: E402
 
 OPTUM = sys.argv[1]
 with tempfile.TemporaryDirectory() as d:
@@ -78,5 +78,57 @@ for bad in ({"platform_audit": {"keep_days": 1, "date_column": "at"}}, {"t": {"d
         raise AssertionError(f"retention policy {bad} was accepted")
     except Refused:
         pass
-print("platform: its audit chain verifies with optum audit; migrations need a way back; reverts are planned only for rows "
+
+
+# People: no email ever enters the audit chain; forgetting a person makes their reference meaningless.
+class Rows:
+    def __init__(self, row=None):
+        self.row = row
+
+    def fetchone(self):
+        return self.row
+
+
+class FakeConn:
+    """The few statements Tx sends, over two dicts: platform_people and platform_audit."""
+    def __init__(self):
+        self.people, self.audit = {}, []
+
+    def execute(self, sql, params=None):
+        if sql.startswith("insert into platform_people"):
+            ref, ident = params
+            if ident not in self.people.values():
+                self.people[ref] = ident
+        elif sql.startswith("select ref from platform_people"):
+            return Rows(next(((r,) for r, i in self.people.items() if i == params[0]), None))
+        elif sql.startswith("delete from platform_people"):
+            ref = next((r for r, i in self.people.items() if i == params[0]), None)
+            return Rows((self.people.pop(ref),) and (ref,) if ref else None)
+        elif sql.startswith("select identity from platform_people"):
+            return Rows((self.people[params[0]],) if params[0] in self.people else None)
+        elif sql.startswith("select seq, hash from platform_audit"):
+            return Rows((self.audit[-1]["seq"], self.audit[-1]["hash"]) if self.audit else None)
+        elif sql.startswith("insert into platform_audit"):
+            self.audit.append({"seq": params[0], "subject": params[4], "detail": json.loads(params[5]), "hash": params[7]})
+        return Rows()
+
+
+conn = FakeConn()
+tx = Tx(conn, "lists-service")
+tx.audit("lead_created", "Ann@Example.org", after={"email": "ann@example.org", "note": "ask ann@example.org"},
+         table="leads", key={"email": "ann@example.org"})
+entry = json.dumps(conn.audit[-1])
+assert "example.org" not in entry, entry
+ref = conn.audit[-1]["subject"]
+assert ref.startswith("person:") and conn.audit[-1]["detail"]["key"]["email"] == ref, entry  # one person, one reference
+assert tx.resolve(conn.audit[-1]["detail"])["key"] == {"email": "ann@example.org"}  # revert can still find the row
+assert tx.forget("ANN@example.org ") and not tx.forget("ann@example.org")
+assert "example.org" not in json.dumps(conn.audit[-1])  # the forgetting is audited by the reference too
+try:
+    tx.resolve(ref)
+    raise AssertionError("a forgotten person's reference resolved")
+except Refused:
+    pass
+
+print("platform: no email in the audit chain, forgotten people's references don't resolve; its audit chain verifies with optum audit; migrations need a way back; reverts are planned only for rows "
       "still as the audit left them; retention never plans regulated or platform tables")

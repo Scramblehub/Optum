@@ -32,6 +32,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -48,6 +49,8 @@ LISTS = "http://127.0.0.1:7200"
 RULES = os.path.join(HERE, "person_rules.json")
 STATE = os.path.join(HERE, "data", "person")
 AUDIT, BENCH = os.path.join(STATE, "audit.jsonl"), os.path.join(STATE, "bench-audit.jsonl")
+COMPOSE = ["docker", "compose", "-f", os.path.join(HERE, "compose.yaml")]
+PLATFORM_DBS = ["owned", "lists", "gen_orders", "gen_webhook", "gen_lifecycle"]  # every service on the platform
 KEYS = ["shop.orders.customer_id=shop.customers", "accounting.invoices.partner_id=accounting.partners",
         "lists.leads.crm_contact=crm.contacts", "lists.leads.submission=lists.responses"]
 
@@ -111,7 +114,7 @@ def make_person(run):
         if inv:
             break
         time.sleep(2)
-    return {"email": email, "phone": phone, "customer": customer["id"], "order": order["id"], "invoice": inv[0]["id"] if inv else None,
+    return {"run": run, "email": email, "phone": phone, "customer": customer["id"], "order": order["id"], "invoice": inv[0]["id"] if inv else None,
             "signup": signup, "family_contact": fam["id"]}
 
 
@@ -173,13 +176,13 @@ def gone_ok(call):
         raise
 
 
-def carry_out(plan):
+def carry_out(plan, ids):
     """Each system's adapter: the plan's records for that system, by their action. Every action is
     safe to repeat, so an erasure that stopped half way is finished by running the plan again."""
     odoo, done = Odoo(), []
     erase_lists = []
     for r in plan["records"]:
-        tool, rid, action = r["tool"], r["id"], r["action"]
+        tool, rid, action = r["tool"], ids.get(r["id"], r["id"]), r["action"]  # the plan's tokens, back to ids
         if action in ("keep", "ask"):
             continue
         if tool.startswith("lists."):
@@ -207,18 +210,40 @@ def carry_out(plan):
     return done
 
 
+def forget_everywhere(person, plan):
+    """Every platform service forgets the person: their audit entries carry a reference, never the
+    email, and the reference stops resolving. Identities go on stdin, never in a command line."""
+    out = {}
+    for db in PLATFORM_DBS:
+        r = subprocess.run([*COMPOSE, "exec", "-T", "owned", "python", "-m", "optum_platform", "forget",
+                            "--dsn", f"postgresql://owned:ownedTestPassword00@owned-db:5432/{db}", "--plan", plan["plan_id"],
+                            "--actor", f"person-drill ({getpass.getuser()})"],
+                           input=person["email"] + "\n", capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit(f"forget in {db}: {r.stderr.strip()[-300:]}")
+        out[db] = json.loads(r.stdout.strip().splitlines()[-1])["forgotten"]
+    return out
+
+
+def psql(db, sql):
+    r = subprocess.run([*COMPOSE, "exec", "-T", "owned-db", "psql", "-U", "owned", "-d", db, "-At", "-c", sql],
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
 # ------------------------------------------------------------------------------- 5. what's left
 
 def left_behind(person):
     """Places erasure doesn't reach: audit logs (hash-chained, so never rewritten) and recordings."""
     email = person["email"]
     found = {}
-    for name, path in (("lists service's audit file", os.path.join(HERE, "data", "stage2", "audit.jsonl")),):
-        found[name] = sum(email in line for line in open(path)) if os.path.exists(path) else 0
-    q = f"select count(*) from platform_audit where (detail::text || subject) like '%{email}%'"
-    out = subprocess.run(["docker", "compose", "-f", os.path.join(HERE, "compose.yaml"), "exec", "-T", "owned-db", "psql", "-U", "owned",
-                          "-d", "lists", "-At", "-c", q], capture_output=True, text=True)
-    found["lists service's platform audit (hash-chained)"] = int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    path = os.path.join(HERE, "data", "stage2", "audit.jsonl")
+    found["lists service's audit file: the email"] = sum(email in line for line in open(path)) if os.path.exists(path) else 0
+    for db in PLATFORM_DBS:
+        n = psql(db, f"select count(*) from platform_audit where (detail::text || subject) like '%{email}%'")
+        known = psql(db, f"select count(*) from platform_people where identity = '{email}'")
+        found[f"{db}: audit entries with the email"] = int(n) if n else n
+        found[f"{db}: still resolvable"] = int(known) if known else known
     # The recorder pseudonymises emails; a username made from their name isn't recognised as personal.
     username = email.split("@")[0]
     rec, user = 0, 0
@@ -228,6 +253,9 @@ def left_behind(person):
                 rec += email in line
                 user += f'"username": "{username}"' in line
     found["recordings: the email in clear"] = rec
+    run_dir = os.path.join(STATE, str(person.get("run", "")))
+    found["this run's own files: the email"] = sum(
+        email in open(os.path.join(dp, f), errors="replace").read() for dp, _, fs in os.walk(run_dir) for f in fs)
     found["recordings: a username made from their name, in clear"] = user
     return found
 
@@ -248,7 +276,9 @@ def main():
         print(f"   order {person['order']}, invoice {person['invoice']}, sign-up {person['signup'].get('submission')}, "
               f"family contact {person['family_contact']}")
 
-    plan_path, export_path = os.path.join(folder, "plan.json"), os.path.join(folder, "export.json")
+    plan_path, ids_path = os.path.join(folder, "plan.json"), os.path.join(folder, "ids.json")
+    work = tempfile.TemporaryDirectory()  # the systems' exports and the person's: never kept after the run
+    export_path = os.path.join(work.name, "export.json")
     if resume and os.path.exists(plan_path):
         # Finish the plan that was approved, never a new one: after a partial erasure a new plan can miss
         # records whose identity is already gone but whose other details aren't. Every action is safe
@@ -256,12 +286,13 @@ def main():
         plan = json.load(open(plan_path))
         print(f"2. the approved plan {plan['plan_id']}, finished")
         audit("resumed", plan_id=plan["plan_id"])
-        done = carry_out(plan)
-        audit("erased", plan_id=plan["plan_id"], done=done)
-        return check_and_report(person, folder, plan, plan_path)
+        done = carry_out(plan, json.load(open(ids_path))["ids"] if os.path.exists(ids_path) else {})
+        forgotten = forget_everywhere(person, plan)
+        audit("erased", plan_id=plan["plan_id"], done=done, forgotten=forgotten)
+        return check_and_report(person, folder, plan, plan_path, work)
     print("2. export and plan")
-    paths = export_all(os.path.join(folder, "before"))
-    first = optum(*person_args(person, paths), "--rules", RULES, "-f", "json")
+    paths = export_all(os.path.join(work.name, "before"))
+    first = optum(*person_args(person, paths), "--rules", RULES, "-f", "json", "--ids", os.path.join(work.name, "ids-first.json"))
     if first.returncode:
         sys.exit(f"optum person: {first.stderr.strip()}")
     asked = [r for r in json.loads(first.stdout)["records"] if r["action"] == "ask"]
@@ -270,12 +301,16 @@ def main():
     for r in asked:  # the drill knows which is the family member: it made it
         if r["tool"] == "crm.contacts" and r["id"] == person["family_contact"]:
             decide += ["--not-theirs", f"crm.contacts:{r['id']}"]
-    out = optum(*person_args(person, paths), "--rules", RULES, *decide, "-f", "json", "-o", plan_path, "--export", export_path)
+    out = optum(*person_args(person, paths), "--rules", RULES, *decide, "-f", "json", "-o", plan_path, "--export", export_path,
+                "--ids", ids_path)
     if out.returncode:
         sys.exit(f"optum person: {out.stderr.strip()}")
-    optum(*person_args(person, paths), "--rules", RULES, *decide, "-o", os.path.join(folder, "plan.md"))
+    optum(*person_args(person, paths), "--rules", RULES, *decide, "-o", os.path.join(folder, "plan.md"),
+          "--ids", os.path.join(work.name, "ids-md.json"))
     plan = json.load(open(plan_path))
-    print(f"   plan {plan['plan_id']}: {plan['summary']['by_action']}; export: {len(json.load(open(export_path))['records'])} records")
+    exported = json.load(open(export_path))
+    audit("export_delivered", plan_id=plan["plan_id"], records=len(exported["records"]))  # to the person; not kept here
+    print(f"   plan {plan['plan_id']}: {plan['summary']['by_action']}; export: {len(exported['records'])} records (delivered, not kept)")
     if plan["warnings"]:
         sys.exit("   the plan has warnings, stopping: " + "; ".join(plan["warnings"]))
     if plan["summary"]["by_action"].get("ask"):
@@ -292,21 +327,30 @@ def main():
     audit("test_bench_approval", step=step, ok=use.returncode == 0)
     if use.returncode:
         sys.exit(f"   not approved: {(use.stderr or use.stdout).strip()}")
-    done = carry_out(plan)
-    audit("erased", plan_id=plan["plan_id"], done=done)
-    print(f"   done: {len(done)} actions")
+    done = carry_out(plan, json.load(open(ids_path))["ids"] if os.path.exists(ids_path) else {})
+    forgotten = forget_everywhere(person, plan)
+    audit("erased", plan_id=plan["plan_id"], done=done, forgotten=forgotten)
+    by_erase = sum(d.get("erased", {}).get("people_forgotten", 0) for d in done)
+    print(f"   done: {len(done)} actions; the person forgotten by {by_erase + sum(forgotten.values())} platform service(s) "
+          f"that knew them (the others never held their email)")
+    return check_and_report(person, folder, plan, plan_path, work)
 
-    return check_and_report(person, folder, plan, plan_path)
 
-
-def check_and_report(person, folder, plan, plan_path):
+def check_and_report(person, folder, plan, plan_path, work):
     print("4. check")
-    after = export_all(os.path.join(folder, "after"))
-    check = optum(*person_args(person, after), "--rules", RULES, "--verify", plan_path, "-f", "json", "-o", os.path.join(folder, "check.json"))
-    optum(*person_args(person, after), "--rules", RULES, "--verify", plan_path, "-o", os.path.join(folder, "check.md"))
+    after = export_all(os.path.join(work.name, "after"))
+    ids_path = os.path.join(folder, "ids.json")
+    ids = ["--ids", ids_path] if os.path.exists(ids_path) else []
+    check = optum(*person_args(person, after), "--rules", RULES, "--verify", plan_path, *ids, "-f", "json", "-o", os.path.join(folder, "check.json"))
+    optum(*person_args(person, after), "--rules", RULES, "--verify", plan_path, *ids, "-o", os.path.join(folder, "check.md"))
     result = json.load(open(os.path.join(folder, "check.json")))
     audit("verified", plan_id=plan["plan_id"], ok=result["ok"], failed=result["failed"])
     print(f"   {'ok' if result['ok'] else 'NOT OK'}: {result['failed']} failed, {result['undecided']} undecided")
+
+    if result["ok"]:  # done and checked: nothing here names the person any more
+        if os.path.exists(ids_path):
+            os.remove(ids_path)
+        json.dump({"run": person.get("run", os.path.basename(folder)), "erased": True}, open(os.path.join(folder, "person.json"), "w"))
 
     print("5. what erasure doesn't reach")
     left = left_behind(person)
@@ -315,7 +359,9 @@ def check_and_report(person, folder, plan, plan_path):
         print(f"   {where}: {n}")
     gone_ok(lambda: crm_api("DELETE", f"/Contact/{person['family_contact']}"))  # the drill's own throwaway
     audit("drill_cleanup", family_contact=person["family_contact"])
-    print(f"results: {folder}")
+    work.cleanup()
+
+    print(f"results: {folder} (the plan, the check, what's left; no one's data)")
     sys.exit(0 if result["ok"] and check.returncode == 0 else 1)
 
 

@@ -40,6 +40,7 @@ struct PersonInputs {
 struct PersonResult {
   nlohmann::ordered_json plan;       // no values: for the approvers
   nlohmann::ordered_json exported;   // the person's records, whole: for the person
+  nlohmann::ordered_json ids;        // the plan's tokens for personal ids: kept only until the check passes
 };
 
 // Throws IrError when the rules contradict themselves (a regulated source to delete, an anonymise
@@ -49,7 +50,8 @@ PersonResult build_person_request(const PersonInputs& in);
 // After the erasure: the systems' exports again, checked against the plan. Every record to delete
 // is gone, every anonymised one has its fields empty and no longer holds the identity, every kept
 // one is still there, and nothing else holds the identity.
-nlohmann::ordered_json verify_person_request(const nlohmann::ordered_json& plan, const PersonInputs& in);
+nlohmann::ordered_json verify_person_request(const nlohmann::ordered_json& plan, const PersonInputs& in,
+                                             const nlohmann::ordered_json& ids = nlohmann::ordered_json::object());
 
 std::string person_plan_markdown(const nlohmann::ordered_json& plan);
 std::string person_verify_markdown(const nlohmann::ordered_json& check);

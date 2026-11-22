@@ -140,3 +140,21 @@ TEST_CASE("person: a shared phone with another email is asked; dotted source nam
   REQUIRE(rec(plan, "acc.invoices", 70));
   CHECK((*rec(plan, "acc.invoices", 70))["action"] == "keep");
 }
+
+TEST_CASE("person: an id that is personal data is a token in the plan, mapped only in the ids file", "[person]") {
+  PersonInputs in;
+  in.email = "ann@example.org";
+  in.sources = {{"leads", json::parse(R"({"tool": "leads", "records": [{"id": "ann@example.org", "email": "ann@example.org"},
+                                                                       {"id": "bob@example.org", "email": "bob@example.org"}]})")}};
+  in.rules = json::parse(R"({"sources": {"leads": {"action": "delete"}}})");
+  const auto res = build_person_request(in);
+  CHECK(res.plan.dump().find("ann@") == std::string::npos);  // nothing in the plan names her
+  const std::string tok = res.plan["records"][0]["id"].get<std::string>();
+  CHECK(tok.rfind("personal-id-", 0) == 0);
+  CHECK(res.ids["ids"][tok] == "ann@example.org");
+  CHECK(res.exported["records"][0]["plan_id"] == tok);
+  auto after = in;
+  after.sources[0].data["records"] = json::parse(R"([{"id": "bob@example.org", "email": "bob@example.org"}])");
+  CHECK(verify_person_request(res.plan, after, res.ids)["ok"] == true);
+  CHECK_THROWS_AS(verify_person_request(res.plan, after), IrError);  // without the ids, it can't check
+}

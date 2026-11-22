@@ -667,7 +667,7 @@ int main(int argc, char** argv) {
   proposal_cmd->add_option("-f,--format", prop_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   proposal_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
-  std::string person_email, person_phone, person_rules, person_export, person_verify, person_format = "markdown", person_country;
+  std::string person_email, person_phone, person_rules, person_export, person_ids, person_verify, person_format = "markdown", person_country;
   std::vector<std::string> person_sources, person_keys, person_theirs, person_not_theirs;
   auto* person_cmd = app.add_subcommand("person", "A personal data request: one person's records across every tool, the export, and the erasure plan");
   person_cmd->footer(
@@ -683,6 +683,8 @@ int main(int argc, char** argv) {
   person_cmd->add_option("--theirs", person_theirs, "TOOL:ID: a record found as 'ask' that a person decided is theirs (repeatable)");
   person_cmd->add_option("--not-theirs", person_not_theirs, "TOOL:ID: a record found as 'ask' that a person decided isn't theirs (repeatable)");
   person_cmd->add_option("--export", person_export, "Write the person's records, whole, here (for the person)");
+  person_cmd->add_option("--ids", person_ids, "The plan's tokens for personal ids: written with the plan, read by --verify; "
+                         "delete it once the check passes");
   person_cmd->add_option("--verify", person_verify, "Check a plan against the systems' exports after the erasure");
   person_cmd->add_option("-f,--format", person_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   person_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
@@ -1117,7 +1119,9 @@ int main(int argc, char** argv) {
       for (const auto& r : person_not_theirs) pi.decided[r] = false;
       if (!person_rules.empty()) pi.rules = load(person_rules);
       if (!person_verify.empty()) {
-        const auto check = optum::verify_person_request(nlohmann::ordered_json(load(person_verify)), pi);
+        const auto check = optum::verify_person_request(nlohmann::ordered_json(load(person_verify)), pi,
+                                                        person_ids.empty() ? nlohmann::ordered_json::object()
+                                                                           : nlohmann::ordered_json(load(person_ids)));
         const int rc = check["ok"].get<bool>() ? 0 : 1;
         if (person_format == "json") write_text(check.dump(indent) + "\n", out_path);
         else write_text(optum::person_verify_markdown(check), out_path);
@@ -1126,6 +1130,12 @@ int main(int argc, char** argv) {
       if (person_rules.empty()) throw optum::IrError("person: give --rules (or --verify PLAN)");
       const auto res = optum::build_person_request(pi);
       if (!person_export.empty()) write_text(res.exported.dump(indent) + "\n", person_export);
+      if (!res.ids["ids"].empty()) {
+        if (person_ids.empty())
+          throw optum::IrError("person: some of the person's records have personal ids (an email as a key): give --ids FILE "
+                               "for the plan's tokens (kept until the check passes, then deleted)");
+        write_text(res.ids.dump(indent) + "\n", person_ids);
+      }
       if (person_format == "json") return write_text(res.plan.dump(indent) + "\n", out_path);
       return write_text(optum::person_plan_markdown(res.plan), out_path);
     }

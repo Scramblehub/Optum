@@ -41,10 +41,17 @@ create table if not exists platform_migrations (version integer primary key, nam
 create table if not exists platform_audit (
   seq bigint primary key, at text not null, actor text not null, action text not null,
   subject text not null, detail jsonb not null, prev text not null, hash text not null);
+create table if not exists platform_people (
+  ref text primary key, identity text unique not null, created_at timestamptz not null default now());
 create table if not exists platform_idempotency (
   key text primary key, state text not null check (state in ('started', 'done')),
   started_at timestamptz not null default now(), finished_at timestamptz, result jsonb);
 """
+# An email anywhere in an audit entry becomes the person's reference (person:<16 hex>), kept in
+# platform_people; forgetting the person deletes that row, so the hash-chained audit, which can't be
+# rewritten, no longer says who it was about.
+EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+REF = re.compile(r"person:[0-9a-f]{16}")
 LEASE_SECONDS = 120  # a claim left 'started' this long (its holder died) may be taken over
 
 
@@ -135,6 +142,47 @@ class Tx:
     def execute(self, sql, params=None):
         return self.conn.execute(sql, params)
 
+    # ------------------------------------------------------------------ people
+    def person(self, identity):
+        """The person's reference (person:<16 hex>): stable while they're known, meaningless once
+        they're forgotten. Audit entries carry it instead of their email."""
+        identity = identity.strip().lower()
+        self.conn.execute("insert into platform_people (ref, identity) values (%s, %s) on conflict (identity) do nothing",
+                          (os.urandom(8).hex(), identity))
+        return "person:" + self.conn.execute("select ref from platform_people where identity = %s", (identity,)).fetchone()[0]
+
+    def forget(self, identity):
+        """An erasure: the person's reference stops resolving. True if they were known."""
+        row = self.conn.execute("delete from platform_people where identity = %s returning ref",
+                                (identity.strip().lower(),)).fetchone()
+        if row:
+            self.audit("person_forgotten", "person:" + row[0])
+        return row is not None
+
+    def resolve(self, value):
+        """References back to identities (for revert): Refused if the person was forgotten."""
+        if isinstance(value, str):
+            def back(m):
+                row = self.conn.execute("select identity from platform_people where ref = %s", (m.group(0)[7:],)).fetchone()
+                if not row:
+                    raise Refused(f"{m.group(0)} was erased: the change can't be put back")
+                return row[0]
+            return REF.sub(back, value)
+        if isinstance(value, dict):
+            return {k: self.resolve(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.resolve(v) for v in value]
+        return value
+
+    def _pseudonymise(self, value):
+        if isinstance(value, str):
+            return EMAIL.sub(lambda m: self.person(m.group(0)), value)
+        if isinstance(value, dict):
+            return {k: self._pseudonymise(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._pseudonymise(v) for v in value]
+        return value
+
     def audit(self, action, subject, before=None, after=None, table=None, key=None, **extra):
         """An append-only, hash-chained audit entry, written in this transaction: it exists if and
         only if the change does. For a change to one row of a service table pass `table` and `key`
@@ -142,6 +190,8 @@ class Tx:
         (None for a row that didn't exist / no longer does): Platform.revert can then undo it."""
         if table:
             extra = {"table": table, "key": key, **extra}
+        # Never an email in the chain: each becomes the person's reference.
+        subject, before, after, extra = (self._pseudonymise(x) for x in (subject, before, after, extra))
         self.conn.execute("lock table platform_audit in share row exclusive mode")  # one writer at a time
         last = self.conn.execute("select seq, hash from platform_audit order by seq desc limit 1").fetchone()
         entry = {"seq": (last[0] + 1) if last else 1, "at": _now(), "actor": self.actor, "action": action,
@@ -186,6 +236,11 @@ class Platform:
 
     def connect(self):
         return psycopg.connect(self.dsn)
+
+    def person(self, identity):
+        """The person's reference, outside a transaction of the caller's (for a log file's lines)."""
+        with self.transaction("platform") as tx:
+            return tx.person(identity)
 
     @contextlib.contextmanager
     def transaction(self, actor):
@@ -254,7 +309,7 @@ class Platform:
             row = tx.execute("select seq, action, subject, detail from platform_audit where seq = %s", (seq,)).fetchone()
             if not row:
                 raise Refused(f"no audit entry {seq}")
-            entry = {"seq": row[0], "action": row[1], "subject": row[2], "detail": row[3]}
+            entry = {"seq": row[0], "action": row[1], "subject": row[2], "detail": tx.resolve(row[3])}
             d = entry["detail"]
             if not d.get("table") or not d.get("key"):
                 revert_plan(entry, None)  # raises with the reason
@@ -324,21 +379,33 @@ class Platform:
 
 
 def main():
-    """python -m optum_platform migrate --dsn DSN --migrations DIR [--to N] | export-audit --dsn DSN -o FILE"""
+    """python -m optum_platform migrate --dsn DSN --migrations DIR [--to N] | export-audit --dsn DSN -o FILE
+    | forget --dsn DSN --plan PLAN_ID --actor WHO   (identities on stdin, one per line: never in argv)"""
     import argparse
     ap = argparse.ArgumentParser(prog="optum_platform")
-    ap.add_argument("command", choices=["migrate", "version", "export-audit"])
+    ap.add_argument("command", choices=["migrate", "version", "export-audit", "forget"])
     ap.add_argument("--dsn", required=True)
     ap.add_argument("--service", default="service")
     ap.add_argument("--migrations")
     ap.add_argument("--to", type=int)
     ap.add_argument("-o", "--out")
+    ap.add_argument("--plan", help="forget: the approved erasure plan's id, for the audit")
+    ap.add_argument("--actor", default="platform")
     a = ap.parse_args()
     p = Platform(a.dsn, a.service, a.migrations)
     if a.command == "migrate":
         print(p.migrate(a.to))
     elif a.command == "version":
         print(p.schema_version())
+    elif a.command == "forget":
+        import sys
+        if not a.plan:
+            ap.error("forget needs --plan: an erasure runs only from an approved plan")
+        people = [line.strip() for line in sys.stdin if line.strip()]
+        with p.transaction(a.actor) as tx:
+            n = sum(tx.forget(x) for x in people)
+            tx.audit("people_forgotten", f"plan {a.plan}", after={"forgotten": n, "asked": len(people)})
+        print(json.dumps({"forgotten": n, "asked": len(people)}))
     else:
         p.export_audit(a.out)
         print(a.out)
