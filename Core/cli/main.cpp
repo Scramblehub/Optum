@@ -25,6 +25,7 @@
 #include "optum/generate.hpp"
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
+#include "optum/proposal.hpp"
 #include "optum/link.hpp"
 #include "optum/suite.hpp"
 #include "optum/serve.hpp"
@@ -636,6 +637,27 @@ int main(int argc, char** argv) {
   rp_run->add_option("-o,--out", out_path, "The report (default: stdout)");
 
   std::string cost_measurements, cost_inputs, cost_format = "markdown";
+  std::string prop_stage, prop_before, prop_after, prop_cost, prop_link_before, prop_link_after, prop_format = "markdown";
+  std::vector<std::string> prop_plans, prop_replays, prop_retire, prop_hand_built;
+  auto* proposal_cmd = app.add_subcommand("proposal", "A stage's proposed layout of systems, flows and back end, against today's");
+  proposal_cmd->footer(
+      "Example: optum proposal --stage \"stage 2\" --before before.json --plan leads.plan.json --replay leads.replay.json \\\n"
+      "           --retire sheets --retire forms --hand-built \"lists service=py:vip_sheet,py:leads_sync\" -f json -o proposal.json\n"
+      "Every number says its basis: measured (an after model), projected (from the plans), replayed, or the cost case's.\n"
+      "Optum proposes the layout of systems, flows and back end; the frontend is the developers' (docs/plans/workbench.md).");
+  proposal_cmd->add_option("--stage", prop_stage, "The stage, as people call it")->required();
+  proposal_cmd->add_option("--before", prop_before, "optum model -f json for the period before the stage")->required();
+  proposal_cmd->add_option("--after", prop_after, "optum model -f json for the period after it, once it has run");
+  proposal_cmd->add_option("--plan", prop_plans, "optum plan-service -f json, one per generated service (repeatable)");
+  proposal_cmd->add_option("--replay", prop_replays, "optum replay run -f json (repeatable)");
+  proposal_cmd->add_option("--cost", prop_cost, "optum cost -f json");
+  proposal_cmd->add_option("--link-before", prop_link_before, "optum link over the systems' people, before");
+  proposal_cmd->add_option("--link-after", prop_link_after, "optum link over the systems' people, after");
+  proposal_cmd->add_option("--retire", prop_retire, "A system the stage retires (repeatable)");
+  proposal_cmd->add_option("--hand-built", prop_hand_built, "NAME=COMPONENT[,COMPONENT]: a service built by hand and what it replaces (repeatable)");
+  proposal_cmd->add_option("-f,--format", prop_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  proposal_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   auto* cost_cmd = app.add_subcommand("cost", "A stage's business case: owning against the SaaS, every line with its basis");
   cost_cmd->footer(
       "Example: python3 testco/measure_costs.py --orders 8     (measured, on the test company)\n"
@@ -973,6 +995,42 @@ int main(int argc, char** argv) {
         else write_text(optum::replay_markdown(report), out_path);
         return report["summary"]["differs"].get<long long>() == 0 ? 0 : 1;
       }
+    }
+    if (*proposal_cmd) {
+      auto load = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::ordered_json::parse(in);
+        } catch (const nlohmann::json::exception& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      optum::ProposalInputs pin;
+      pin.stage = prop_stage;
+      pin.before = load(prop_before);
+      if (!prop_after.empty()) pin.after = load(prop_after);
+      for (const auto& f : prop_plans) pin.plans.push_back(load(f));
+      for (const auto& f : prop_replays) pin.replays.push_back(load(f));
+      if (!prop_cost.empty()) pin.cost = load(prop_cost);
+      if (!prop_link_before.empty()) pin.link_before = load(prop_link_before);
+      if (!prop_link_after.empty()) pin.link_after = load(prop_link_after);
+      pin.retire = prop_retire;
+      for (const auto& h : prop_hand_built) {
+        const auto eq = h.find('=');
+        if (eq == std::string::npos || eq == 0) throw optum::IrError("--hand-built: NAME=COMPONENT[,COMPONENT], got " + h);
+        optum::HandBuilt hb{h.substr(0, eq), {}};
+        std::string rest = h.substr(eq + 1);
+        for (std::size_t start = 0; start <= rest.size();) {
+          const auto end = std::min(rest.find(',', start), rest.size());
+          if (end > start) hb.replaces.push_back(rest.substr(start, end - start));
+          start = end + 1;
+        }
+        pin.hand_built.push_back(hb);
+      }
+      const auto r = optum::build_proposal(pin);
+      if (prop_format == "json") return write_text(r.dump(indent) + "\n", out_path);
+      return write_text(optum::proposal_markdown(r), out_path);
     }
     if (*cost_cmd) {
       std::ifstream mi(cost_measurements), ii(cost_inputs);

@@ -326,6 +326,33 @@ The traffic-based figures (systems seen keeping customers, integrations) depend 
 window was watched, and the windows here are minutes against a day: `optum model --compare` warns,
 and they are left out of this table.
 
+## A stage's proposal (`optum proposal`)
+
+The proposed layout of a stage, set against today's, for the suite to draw: the systems (kept, retired
+by this stage, retired earlier, new), each service's flow next to what the old glue does now, and the
+numbers with their basis. Assembled from Optum's own outputs; Optum proposes no frontend. Stage 2's:
+
+```sh
+B=testco/data/before_after     # from testco/before_after.py: the models and the link reports
+optum proposal --stage "stage 2: the spreadsheet and the forms tool" --before $B/model-between.json \
+  --after $B/model-now.json --plan testco/generated/leads.plan.json --replay leads.replay.json \
+  --cost stage2.cost.json --link-before $B/link-before.json --link-after $B/link-after.json \
+  --retire sheets --retire forms --hand-built "lists service=py:vip_sheet" -f json -o proposal.json
+```
+
+What it shows for stage 2:
+- the leads service's flow: today the CRM search, the contact made only when the search found nothing,
+  and a row on the spreadsheet; proposed, the same two CRM steps, with the row kept in the service's own
+  store because the spreadsheet is retired;
+- 38 of 38 sign-ups agreeing on replay;
+- services paid for 7 → 5 and lines of glue 100 → 66 (measured); the most places one person is kept
+  5 → 4 (holdings); the cost case's figures, marked illustrative.
+
+Without `--after` (before a stage has run), the numbers are projected from the plans and the
+retirements, and they matched what stage 2 later measured. A component the stage leaves in place that
+still uses a retired system is flagged. Without `--hand-built "lists service=py:vip_sheet"`, stage 2's
+proposal says `py:vip_sheet` still writes to the spreadsheet it retires.
+
 ## What could go: `optum model`
 
 ```sh

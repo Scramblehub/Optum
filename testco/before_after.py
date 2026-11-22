@@ -167,6 +167,7 @@ def holdings_report(out_dir):
             if r.returncode:
                 sys.exit(f"optum link: {r.stderr.strip()}")
             rep = json.loads(r.stdout)
+            open(os.path.join(out_dir, f"link-{side}.json"), "w").write(r.stdout)  # for optum proposal
             result[side] = {"tools": [s["tool"] for s in sources], "places": rep["places"],
                             "records": {t: v["records"] for t, v in rep["by_tool"].items()}}
     json.dump(result, open(os.path.join(out_dir, "places.json"), "w"), indent=1)
