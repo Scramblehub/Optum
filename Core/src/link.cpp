@@ -289,6 +289,7 @@ class Linker {
                         {"held_in_conflicts", held},
                         {"conflicts", conflicts_.size()}};
     report["by_tool"] = by_tool();
+    report["places"] = places(clusters, unlinked);
     report["clusters"] = clusters;
     report["conflicts"] = conflicts_;
     report["unlinked"] = unlinked;
@@ -298,6 +299,38 @@ class Linker {
   }
 
  private:
+  // Places a person is kept: for each person as far as identity shows (a cluster, or a record linked
+  // to nothing), the number of tools holding them. A record linked to nothing counts as one person in
+  // one tool, so this is a lower bound where keys are missing; records held in conflicts are left out
+  // and counted.
+  ojson places(const ojson& clusters, const ojson& unlinked) const {
+    std::map<std::size_t, std::size_t> by;
+    std::vector<std::size_t> per;
+    for (const auto& cl : clusters) {
+      std::set<std::string> tools;
+      for (const auto& r : cl["records"]) tools.insert(r["tool"].get<std::string>());
+      per.push_back(tools.size());
+    }
+    for (std::size_t i = 0; i < unlinked.size(); ++i) per.push_back(1);
+    std::size_t held = 0;
+    for (std::size_t r = 0; r < recs_.size(); ++r) held += held_in_[r] >= 0;
+    for (auto n : per) ++by[n];
+    std::sort(per.begin(), per.end());
+    ojson dist = ojson::object();
+    std::size_t more = 0;
+    for (const auto& [n, k] : by) {
+      dist[std::to_string(n)] = k;
+      if (n > 1) more += k;
+    }
+    return {{"people", per.size()},
+            {"by_systems", dist},
+            {"median", per.empty() ? 0 : per[per.size() / 2]},
+            {"max", per.empty() ? 0 : per.back()},
+            {"in_more_than_one", more},
+            {"records_held_in_conflicts", held},
+            {"rule", "a person is a cluster, or a record linked to nothing (one tool): a lower bound where identity keys "
+                     "are missing; records held in conflicts are left out"}};
+  }
   void read_source(const LinkSource& src, std::size_t s) {
     const std::string where = src.file.empty() ? "source " + std::to_string(s + 1) : src.file;
     if (!src.data.is_object() || !src.data.contains("tool") || !src.data["tool"].is_string())
@@ -711,6 +744,14 @@ std::string link_markdown(const ojson& r) {
      << " conflicts.\n\n";
   md << r["rules"].get<std::string>() << (r["redacted"].get<bool>() ? " Key values are redacted (keyed hash)." : "") << "\n\n";
 
+  if (r.contains("places")) {
+    const auto& pl = r["places"];
+    md << "## Places a person is kept\n\n" << pl["people"].get<std::size_t>() << " people: median " << pl["median"].get<std::size_t>()
+       << " tools each, at most " << pl["max"].get<std::size_t>() << "; " << pl["in_more_than_one"].get<std::size_t>()
+       << " in more than one (by number of tools:";
+    for (auto it = pl["by_systems"].begin(); it != pl["by_systems"].end(); ++it) md << " " << it.key() << ": " << it.value();
+    md << "). " << pl["rule"].get<std::string>() << ".\n\n";
+  }
   md << "## By tool\n\n| Tool | Records | With a key | Linked | Unlinked | Held | Fields |\n|---|---|---|---|---|---|---|\n";
   for (auto it = r["by_tool"].begin(); it != r["by_tool"].end(); ++it) {
     const auto& t = it.value();
