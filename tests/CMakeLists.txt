@@ -6,6 +6,7 @@ add_executable(optum_tests
   test_infer.cpp
   test_audit.cpp
   test_retention.cpp
+  test_link.cpp
   test_python_frontend.cpp
   test_sql_http.cpp
   test_deep_nesting.cpp
@@ -235,6 +236,8 @@ if(Python3_FOUND)
   add_test(NAME testco_generate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_generate.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_replay.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME cost_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cost.py $<TARGET_FILE:optum>)
+  # optum link on fresh test company data, scored against its ground truth (docs/link.md).
+  add_test(NAME testco_link COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_link.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # The plateau loop's gate: before/after per relationship type; a lost call fails (docs/plans/plateau.md).
   add_test(NAME plateau_compare COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plateau_compare.py)
   # The test company's glue: optum diagnose finds its planted waste (static: no Docker needed).

@@ -24,6 +24,7 @@
 #include "optum/generate.hpp"
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
+#include "optum/link.hpp"
 #include "optum/suite.hpp"
 #include "optum/serve.hpp"
 #include "optum/ir.hpp"
@@ -631,6 +632,25 @@ int main(int argc, char** argv) {
   cost_cmd->add_option("-f,--format", cost_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   cost_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::vector<std::string> link_sources, link_keys;
+  std::string link_truth, link_format = "json", link_country;
+  bool link_redact = false;
+  auto* link_cmd = app.add_subcommand("link", "Link records about the same person across tools' exports, by identity only, with evidence");
+  link_cmd->footer(
+      "Example: optum link testco/data/{shop,crm,helpdesk,payments}.json -f md\n"
+      "         optum link crm.json shop.json --key crm.shop_customer_id=shop -o links.json\n"
+      "Only an email address, a phone number with its country code or a declared id links two records; names never do.\n"
+      "A key on two records of one tool links nothing; a cluster that would hold two records of one tool is held as a\n"
+      "conflict (docs/link.md). --redact replaces key values with HMAC-SHA256 hashes, keyed by $OPTUM_REDACT_KEY\n"
+      "(random per run when unset).");
+  link_cmd->add_option("sources", link_sources, "Tool exports: {\"tool\": name, \"records\": [...]}")->required();
+  link_cmd->add_option("--key", link_keys, "TOOL.FIELD=NAMESPACE: FIELD holds an id of NAMESPACE (a tool's own ids, or a shared name); repeatable");
+  link_cmd->add_option("--phone-country", link_country, "Country code (digits) for phone numbers written without one; else they link nothing");
+  link_cmd->add_flag("--redact", link_redact, "Key values become short keyed hashes, so the output can be shared");
+  link_cmd->add_option("--truth", link_truth, "A ground truth ({\"people\": {id: [{tool, id}]}}) to score against: tests only");
+  link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string suite_model, suite_recordings, suite_out;
   auto* suite_cmd = app.add_subcommand("suite", "The builder's suite: what the person building the screens needs, from what Optum learned");
   suite_cmd->footer(
@@ -925,6 +945,30 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*link_cmd) {
+      auto read = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::json::parse(in);
+        } catch (const nlohmann::json::parse_error& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      std::vector<optum::LinkSource> sources;
+      for (const auto& f : link_sources) sources.push_back({f, read(f)});
+      optum::LinkOptions lo;
+      for (const auto& k : link_keys) lo.keys.push_back(optum::parse_link_key(k));
+      if (link_country.find_first_not_of("0123456789") != std::string::npos)
+        throw optum::IrError("--phone-country: digits only (44, 1, 353)");
+      lo.phone_country = link_country;
+      lo.redact = link_redact;
+      if (const char* k = std::getenv("OPTUM_REDACT_KEY")) lo.redact_key = k;
+      if (!link_truth.empty()) lo.truth = read(link_truth);
+      const auto r = optum::link_records(sources, lo);
+      if (link_format == "md") return write_text(optum::link_markdown(r), out_path);
+      return write_text(r.dump(indent) + "\n", out_path);
     }
     if (*serve_cmd) {
       first_admin(serve_opt.users);
