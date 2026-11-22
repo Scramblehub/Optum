@@ -35,6 +35,7 @@ add_library(optum_core
   src/generate.cpp
   src/replay.cpp
   src/cost.cpp
+  src/link.cpp
   src/suite.cpp
   src/serve.cpp
   src/audit.cpp
