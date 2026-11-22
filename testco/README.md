@@ -280,6 +280,22 @@ Two learning gaps in the core showed up too and are fixed: generated ids such as
 ids weren't folded in endpoints, and a generic last segment (`/tables/VIPs/records`) named the
 resource "records" instead of the table.
 
+**Known limits** of the lists service, as built for the test company:
+- **Its endpoints have no sign-in of their own.** They're reachable only on the compose network and
+  through the proxy on 127.0.0.1. A real company's would sign in through its own identity provider,
+  with the access policy its IT and security apply ([services-for-teams.md](../docs/plans/services-for-teams.md)).
+- **Retention:** declared in [owned/lists_retention.json](owned/lists_retention.json) (leads and
+  responses two years; the VIP list while the customer lasts), checked by a dry run, not yet drilled.
+- **Erasing one person on request (GDPR)** waits for the platform's next slice.
+
+**A leak the stage found, and fixed:** NocoDB passes its API key in an `xc-token` header (and a
+session in `xc-auth`), which the recorder's fixed list of credential headers didn't know, so the
+key went into the recordings unredacted. Grist's key went in too, in the body of the call that made
+it. The recorder now judges header names by the same secret-word rule as fields, and redacts a bare
+body from any endpoint that issues credentials (`check_observe.py` covers both). The lines recorded
+before the fix still hold the two keys. They are test-bench keys for tools that are now stopped.
+Scrubbing those lines is a rewrite of the recordings, so it waits for a decision.
+
 ## Before and after (`testco/before_after.py`)
 
 ```sh

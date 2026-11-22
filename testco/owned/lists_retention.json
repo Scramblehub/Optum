@@ -1,0 +1,5 @@
+{
+  "_comment": "How long the lists service keeps each record type (stage 2). Leads before responses: a lead points at the response that made it, and both age together. The VIP list has no retention: a row lives while the customer does, and goes with a GDPR erase (a later platform slice). Nothing here is regulated.",
+  "leads": {"keep_days": 730, "date_column": "created_at", "regulated": false},
+  "responses": {"keep_days": 730, "date_column": "received_at", "regulated": false}
+}

@@ -145,8 +145,23 @@ def load_key(path):
         return raw or None
 
 
+def is_secret_header(name):
+    """A header carrying a credential: the known ones, or any whose name has a secret word in it, by
+    the same rule as fields (NocoDB's xc-token and xc-auth, a vendor's x-session-id)."""
+    return name.lower() in SECRET_HEADERS or is_secret_key(name)
+
+
 def redact_headers(headers):
-    return {k.lower(): (REDACTED if k.lower() in SECRET_HEADERS else v) for k, v in headers.items()}
+    return {k.lower(): (REDACTED if is_secret_header(k) else v) for k, v in headers.items()}
+
+
+def is_secret_path(path):
+    """An endpoint that issues or takes credentials (/api/profile/apiKey, /api/v1/tokens, /auth/...):
+    a body there that isn't an object (a bare key, a JWT as text) is redacted whole; an object's
+    fields go through the field rule as anywhere else."""
+    words = key_words(path)
+    words += [w[:-1] for w in words if w.endswith("s") and len(w) > 3]
+    return any(w in SECRET_WORDS for w in words) or any(p in zip(words, words[1:]) for p in SECRET_PAIRS)
 
 
 def _redact_value(obj, card_context=False):
@@ -210,6 +225,9 @@ def make_record(tool, started, duration_ms, method, path, query, req_headers, re
                 status, resp_headers, resp_body, resp_ct, pseudo=NO_KEY):
     req_value, req_cut = body_value(req_body, req_ct, tool, pseudo)
     resp_value, resp_cut = body_value(resp_body, resp_ct, tool, pseudo)
+    if is_secret_path(path):
+        req_value = req_value if isinstance(req_value, (dict, list)) or req_value is None else REDACTED
+        resp_value = resp_value if isinstance(resp_value, (dict, list)) or resp_value is None else REDACTED
     query = pseudo.apply({k: (REDACTED if is_secret_key(k) else v) for k, v in query.items()})
     rec = {
         "recording_version": RECORDING_VERSION,

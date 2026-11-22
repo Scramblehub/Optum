@@ -63,6 +63,19 @@ har = {"log": {"entries": [
 recs = har_to_records(har, lambda host: "accounting" if host == "127.0.0.1" else None)
 assert len(recs) == 1 and recs[0]["tool"] == "accounting" and recs[0]["query"] == {"debug": "1"}
 assert recs[0]["request"]["headers"]["cookie"] == REDACTED and recs[0]["request"]["body"]["params"]["args"][2] == REDACTED
+# Credentials under a vendor's own header names (NocoDB's xc-token, xc-auth), by the field rule.
+h = redact_headers({"xc-token": "9xjk", "xc-auth": "eyJ", "X-Session-Id": "s1", "ETag": "W/1", "X-Requested-With": "XHR"})
+assert h == {"xc-token": REDACTED, "xc-auth": REDACTED, "x-session-id": REDACTED, "etag": "W/1",
+             "x-requested-with": "XHR"}, h
+# An endpoint that issues a key answers it as bare text (Grist's /api/profile/apiKey): redacted whole;
+# an object there goes through the field rule (NocoDB's /api/v1/tokens answers {"token": ...}).
+r = make_record("sheets", "2026-01-01T00:00:00Z", 1, "POST", "/api/profile/apiKey", {}, {}, b"{}", "application/json",
+                200, {}, b'"bc646240f2ea645802e8"', "application/json")
+assert r["response"]["body"] == REDACTED, r["response"]
+r = make_record("forms", "2026-01-01T00:00:00Z", 1, "POST", "/api/v1/tokens", {}, {}, b'{"description": "x"}',
+                "application/json", 200, {}, b'{"id": 1, "token": "9xjk", "description": "x"}', "application/json")
+assert r["response"]["body"] == {"id": 1, "token": REDACTED, "description": "x"}, r["response"]
+assert r["request"]["body"] == {"description": "x"}
 print("observe: secrets redacted, the rest readable; HAR import in the same format")
 
 # Personal data: keyed tokens, stable, email-shaped; fail closed without a key.
