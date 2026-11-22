@@ -7,7 +7,10 @@ replaces, and checked live against the model.*
 
 ## What it's for
 
-Each stage hands a person (working with the company) a replacement to put screens on. Today they get
+Each stage hands a person (working with the company) a replacement to put screens on. **Optum
+proposes the frontend's architecture; developers build the frontend.** Optum writes no screens and
+no components. It gives developers what they need to build them, and checks what they build against
+what it learned. Today they get
 the contract, the rules, a mock back end and a preview (the Develop workspace). What's missing:
 - seeing the proposal side by side with today's way, for a demo or a decision;
 - trying it on real cases before switching everyone (A/B);
@@ -19,7 +22,7 @@ the contract, the rules, a mock back end and a preview (the Develop workspace). 
 | # | Piece | Gives |
 |---|---|---|
 | 1 | `proposal.json` per stage, and the Compare workspace | today and the proposal side by side, with their numbers |
-| 2 | A workspace per team front end, and `./suite --dev` | a real frontend project, with hot reload, inside the suite's preview |
+| 2 | The frontend architecture proposal, a workspace per team front end, and `./suite --dev` | the shape of the frontend, and the developers' own project running inside the suite's preview |
 | 3 | Checks marked on the preview and as editor links; a language server only if builders ask | problems shown at the element and at the line |
 | 4 | A canary step, measured per side | real cases on the new side before the switch |
 
@@ -66,7 +69,8 @@ work/<team-frontend>/
   workspace.json       the stages and contract versions it builds on
   proposals/           each stage's proposal.json (generated; read-only)
   contracts/           openapi.json and types.ts per service, versioned (generated; read-only)
-  frontend/            the team's project (theirs: Optum never writes here after the scaffold)
+  architecture.md      the frontend architecture proposal (generated; for developers to adopt or change)
+  frontend/            the developers' project (theirs: Optum never writes here)
   checks/              the last check results, and suppressions with their reasons (theirs)
 work/backends/<service>/
   generated/           a generated service (read-only; regenerated from its plan)
@@ -77,16 +81,31 @@ A regeneration that changes a contract produces a new contract version. The work
 against the version it names until someone moves it, and the suite shows what changed between the
 two.
 
-`./suite --dev <team-frontend>` scaffolds `frontend/` once and runs its dev server in the suite's
-preview pane, with hot reload, against the mock back end, which enforces the learned lifecycles as
-today:
-- **Stack:** Vite, TypeScript and Preact (small, JSX, so elements can be traced to their source:
-  §3). The company can replace it with the framework its team uses, as long as the framework uses
-  JSX or templates.
-- **No downloads at the customer:** the template ships vendored with Optum, with a pinned lockfile.
-  Installing reaches only the customer's own package mirror, or nothing. Pulling packages from the
-  internet inside a customer's network is a supply-chain risk and usually against their egress rules.
-- **Plain screens to start:** the scaffold makes a screen per entity, to replace or throw away.
+**The frontend architecture proposal** (`architecture.md` and `.json` in the workspace, generated
+from the proposals). It is a proposal for developers, not code:
+- **screens per role:** what each role needs to see and do, from the learned tasks, with how often
+  each is used (per person as well as per team, so one heavy user doesn't set the layout);
+- **per screen:** the data it shows (which contract calls), the actions offered in each state (from
+  the lifecycles), and the empty, loading and error states it must handle (the back end's errors);
+- **navigation:** the order people actually move between tasks today, and the hand-offs the new flow
+  removes;
+- **data access:** one typed client per service (the contracts), where caching is safe, what must
+  never be cached (personal data on shared devices), and what needs sign-in through the company's
+  identity provider;
+- **rules the UI must respect:** required fields, allowed values, identity keys, accessibility
+  baseline;
+- **what's open:** decisions for the developers and the company (layout, brand, devices), listed.
+
+The developers choose the stack. Optum recommends the one most developers already know: React with
+TypeScript and Vite. The checks need JSX or templates to place their marks on the page (§3), and
+React meets that.
+
+`./suite --dev <team-frontend>` runs the developers' own dev server in the suite's preview pane, with
+hot reload, against the mock back end (which enforces the learned lifecycles as today). It also
+generates the typed clients from the contracts (that's back-end contract, not frontend) and the
+dev-build plugin for the checks. It creates no screens.
+- **No downloads at the customer:** what Optum ships (the client generator, the plugin) is vendored
+  with a pinned lockfile. The developers' own packages come from the customer's mirror.
 
 ## 3. Checks, on the page and in the editor
 
@@ -161,8 +180,8 @@ frontend being checked with marks on the page.
 
 ## Decisions for you
 
-- **The scaffold stack:** Vite, TypeScript and Preact (proposed: JSX makes element marks possible), or
-  the company's framework.
+- **Decided 2026-11-22:** Optum proposes the frontend architecture and developers build it. The
+  recommended stack is the most familiar one (React, TypeScript, Vite); the developers' choice wins.
 - **The editor link:** `vscode://` links and findings JSON first (proposed); a language server only on
   demand.
 - **Canary routing:** at the company's gateway or feature flags, applied by its operator (proposed), and

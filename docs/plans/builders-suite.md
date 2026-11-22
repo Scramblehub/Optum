@@ -32,7 +32,7 @@ the builder never has to guess how the back end behaves, and never builds a scre
 | **Who may do what** | the roles and the actions each may take | the platform's access matrix |
 | **A mock back end** | a local server that behaves like the replacement, with realistic data (the test company's, or anonymised from the company) | the spec and the generator |
 | **Errors and edge cases** | every error the back end can return, with when it happens; the awkward cases from real data (missing fields, two people with one name) | the spec, the recordings |
-| **A starting scaffold** (optional) | plain generated screens for every entity and action (lists, forms, detail views), to refine or throw away; never the final design | the spec |
+| **A frontend architecture proposal** | screens per role, the data and actions per screen and state, navigation, data access, the rules the UI must respect; a proposal for developers, who build the frontend (no generated screens: decided 2026-11-22, [workbench.md](workbench.md)) | the spec, the lifecycles, the recorded tasks |
 | **UI acceptance checks** | the UI only calls what the contract allows; replaying recorded staff sessions against the new back end; an accessibility baseline | the contract, the recordings |
 
 Per stage, the suite also carries the **change brief** the Phase 3 plan already asks for: which
@@ -40,7 +40,7 @@ screens and steps change for which roles, stated before the stage switches.
 
 Built in this order, because each needs the one before: what's used today and task maps (they need
 only the recordings, which exist now), then the contract, rules, roles and mock back end (they need
-`feat/infer-spec` and `feat/platform`), then the scaffold and the acceptance checks.
+`feat/infer-spec` and `feat/platform`), then the architecture proposal and the acceptance checks.
 
 ## 2. Optum's console
 
@@ -93,12 +93,12 @@ Functionality first, so the suite and console have something solid to show:
 | 3 | `feat/infer-spec` (Phase 3) | recordings | 2 weeks |
 | 4 | Builder's suite: contract, rules, roles, mock back end (first version done: OpenAPI 3.1 of the REST operations in use, `types.ts`, each lifecycle with the actions per state, a mock back end over pseudonymised records that refuses a status change never seen; roles and errors are next) | infer-spec, platform | 2 weeks |
 | 5 | Console: stage board, agreement and drift, sync and safety, cost (first version of cost, proof and replacements done: the business case with each line's basis, replay results, generated services with their approvals) | stage runner, cost model | 2 weeks |
-| 6 | Builder's suite: scaffold and UI acceptance checks | 4 | 1–2 weeks |
+| 6 | Builder's suite: the frontend architecture proposal and UI acceptance checks | 4 | 1–2 weeks |
 
 ## Decisions for you
 
 - **Who builds the UIs:** someone in-house, a contractor, an agency? It decides the contract's
-  language and framework (TypeScript and React assumed), and how much the scaffold should do.
+  language and framework (TypeScript and React assumed), and how much the scaffold should do. (Decided 2026-11-22: no scaffold of screens; Optum proposes the architecture.)
 - **The console's form:** a local web app served by `optum` (assumed), or something else.
-- **How much design to own:** a neutral default look for the console and the scaffold, with the
+- **How much design to own:** a neutral default look for the console, with the
   company's own design system plugged in for their screens.

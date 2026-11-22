@@ -260,7 +260,8 @@ and accounting has none in security's tools.
 
 So an engagement's scope is **one team's units**, and the rest of the company stays as it is:
 - **Recording is scoped, with one exception.** Optum records the tools and glue the team's cases
-  touch, and the team's actors in full. It also records **writes, not reads**, from every other actor
+  touch, and the team's actors in full, in **two layers**: the team as one, and each person in it
+  (below). It also records **writes, not reads**, from every other actor
   on the entities in scope, with those actors collapsed into one token ("outside the team"). Without
   them, the one-writer rule would give the team's service a field that another team also edits. If
   the company refuses this, the plan says so: every in-scope field then stays owned by the existing
@@ -272,7 +273,24 @@ So an engagement's scope is **one team's units**, and the rest of the company st
   fixed. A later team never forces an earlier one to move, unless the company accepts a move that the
   move drill has proved.
 
-**Shared entities and switching.** One owner per record, at every moment:
+**Two layers: the team, and the people in it.** Every figure about a team is kept at both levels:
+the team as one, and each person in it, under their pseudonymous token.
+- **Why both:** one person's habit, such as visiting one tool fifty times a day, can make a whole
+  team look as if it lives in that tool. Team totals alone hide that, and so do averages. So each team
+  figure is reported with its spread across people: the median person, the range, and how much of the
+  total the busiest person accounts for.
+- **Concentration is flagged:** when one person makes up more than half of a team's use of a tool or
+  a step, the figure is marked "concentrated". The design is then checked against the median person,
+  not the total. The same holds for the canary's and the Compare's numbers.
+- **People stay anonymous.** The per-person layer is pseudonymous: tokens, never names, with the
+  minimum group size before any team figure is shown ([capabilities.md §8](capabilities.md)). It feeds
+  Optum's design decisions and the spread above. Showing the customer which person is which isn't
+  offered for now. If customers ask for it, it becomes an opt-in under the rules in capabilities §8.
+
+**Shared entities and switching: also both layers.** Ownership is tracked per team and per record.
+The team layer decides the default switch. The record layer shows, for each record, who edited it and
+which side owns it now, so a cross-team edit is seen where it happens. One owner per record, at every
+moment:
 - **Per-team switching** (one team on the new service while another is still on the old tool) is
   allowed only for entities no other team edits.
 - **Canary routing** is allowed only for entities where a case stays on one side for its whole life.
@@ -463,17 +481,18 @@ reasonable, passes the checks and drills.
 | **Splitting too early** | Splits beyond the floors need a measured gain in systems per team or blast radius |
 | **Inferred sensitivity or invariants are wrong** | Nothing inferred is used until a person confirms it; invariants need failure or order evidence, not co-occurrence |
 | **Recording exposes what it shouldn't** | Default-deny capture; floor-class systems not recorded without sign-off; a signed authorisation first |
-| **Team analysis singles out people** | Minimum group sizes per team and per step, pseudonymous actors, raw numbers only, opt-in per-person views |
+| **Team analysis singles out people** | Minimum group sizes per team and per step, pseudonymous actors, raw numbers only; the per-person layer is for spread and design, not shown to the customer |
+| **One person's habit skews a team's figures** | Every team figure with its spread across people; concentration flagged; designs checked against the median person |
 | **Cross-service consistency bugs** | The outbox by default, sagas only where the invariant rules say, daily reconciliation per sync link, the replay drill before any switch |
 | **The model drifts as the company changes** | Staleness checks exist already; the org mapping is versioned; a partition records the inputs it rests on and is re-measured when they change |
 
 ## Decisions for you
 
-- **Outside writers:** record writes (not reads) from actors outside the team on in-scope entities,
-  collapsed to one token (proposed), or record only the team's actors and keep shared fields owned
-  by the existing system.
-- **Shared entities:** switch all of an entity's teams together unless it qualifies for per-team
-  switching (proposed), or per-record ownership where the old tool allows it.
+- **Decided 2026-11-22:**
+  - **Recording:** two layers, the team as one and each person in it, pseudonymous. Writes from
+    outside the team on in-scope entities are recorded too, under one "outside the team" token.
+  - **Shared entities:** ownership is tracked per team and per record.
+  - **People:** anonymous to the customer for now.
 - **Person identity:** owned by the registry, one per zone (proposed); the CRM owns only CRM fields.
 - **The grown test company's shape:** the five teams, the EU subsidiary and the HR store, or a
   business type the interviews point to.
