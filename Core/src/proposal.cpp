@@ -1,6 +1,7 @@
 #include "optum/proposal.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <set>
 #include <sstream>
@@ -392,6 +393,113 @@ ojson build_proposal(const ProposalInputs& in) {
   if (in.link_before) data["same_people_before"] = shared_people(*in.link_before);
   if (in.link_after) data["same_people_after"] = shared_people(*in.link_after);
 
+  // ----------------------------------------------------------------------------- optimizations
+  // Changes beyond like-for-like, each with its evidence. None is in the proposed layout above:
+  // like-for-like stays the default, and an optimization is a choice, trusted only once a replay of
+  // the changed service agrees (status says which).
+  ojson optimizations = ojson::array();
+  const char* not_rehearsed = "not rehearsed: replay the changed service on the recorded days before trusting it";
+  for (const auto& p : in.plans) {
+    const std::string svc = service_name(p);
+    const ojson& trig = member(p, "trigger");
+    // Poll -> event: the old component found its work by reading on a schedule.
+    const ojson& poll = member(trig, "observed_poll");
+    if (poll.is_object()) {
+      optimizations.push_back(
+          {{"kind", "start on the event, not a poll"},
+           {"service", svc},
+           {"evidence", "the old component polled " + str(poll, "system") + " (" + str(poll, "operation") + ", " +
+                            member(poll, "reads").dump() + " reads, a median " + member(poll, "median_gap_seconds").dump() +
+                            " s apart in the recordings): each case waits up to a poll's interval before anything happens"},
+           {"gain", "each case handled when it arrives instead of at the next poll; the polling reads go"},
+           {"basis", "observed (the recorded poll)"},
+           {"needs", "an event when the record is made (a webhook, or the new service receiving it directly)"},
+           {"status", not_rehearsed}});
+    } else if (member(trig, "suggestion").is_string()) {
+      optimizations.push_back({{"kind", "start on the event, not a schedule"},
+                               {"service", svc},
+                               {"evidence", str(trig, "suggestion") + " (it followed that event in " + member(trig, "follows_in").dump() + " cases)"},
+                               {"gain", "each case handled as soon as the event happens"},
+                               {"basis", "observed (the recorded order of events)"},
+                               {"needs", "nothing new: the event already exists"},
+                               {"status", not_rehearsed}});
+    }
+    // Which earlier steps later steps rely on: a lookup of their result, or a branch on them.
+    std::set<long long> relied_on;
+    for (const auto& s : p["steps"]) {
+      if (member(s, "only_if").is_object() && member(s["only_if"], "step").is_number_integer())
+        relied_on.insert(s["only_if"]["step"].get<long long>());
+      for (const auto& f : member(s, "fields")) {
+        const std::string from = str(member(f, "source"), "from");
+        if (from.rfind("step", 0) == 0) {
+          std::size_t i = 4;
+          long long n = 0;
+          while (i < from.size() && std::isdigit(static_cast<unsigned char>(from[i]))) n = n * 10 + (from[i++] - '0');
+          if (i > 4) relied_on.insert(n);
+        }
+      }
+    }
+    const auto& steps = p["steps"];
+    for (std::size_t k = 0; k < steps.size(); ++k) {
+      const auto& s = steps[k];
+      const long long n = member(s, "n").is_number_integer() ? s["n"].get<long long>() : 0;
+      // Search, then create only when it found nothing: one create-if-missing call, if the system has one.
+      if (str(s, "access") == "read" && k + 1 < steps.size()) {
+        const auto& next = steps[k + 1];
+        if (str(next, "access") == "write" && str(next, "system") == str(s, "system") && member(next, "only_if").is_object() &&
+            member(next["only_if"], "step") == member(s, "n") && str(next["only_if"], "found") == "nothing")
+          optimizations.push_back(
+              {{"kind", "combine search and create"},
+               {"service", svc},
+               {"evidence", "step " + member(next, "n").dump() + " (" + str(next, "operation") + ") is made only when step " + std::to_string(n) +
+                                " (" + str(s, "operation") + ") finds nothing: " + str(next["only_if"], "support")},
+               {"gain", "one call instead of two for each new case, and no window between the search and the create"},
+               {"basis", "observed (the branch in the recordings)"},
+               {"needs", "a create-if-missing (upsert) operation on " + str(s, "system") + ", or a unique key there"},
+               {"status", not_rehearsed}});
+      }
+      // A read nothing relies on: a guard for cases the recordings never show, or waste.
+      if (str(s, "access") == "read" && !relied_on.count(n))
+        optimizations.push_back(
+            {{"kind", "a read nothing uses"},
+             {"service", svc},
+             {"evidence", "step " + std::to_string(n) + " (" + str(s, "operation") + "): no later step uses its result or branches on it, in " +
+                              member(p, "cases_on_main_path").dump() + " recorded " + str(p, "case")},
+             {"gain", "one call less per case, if it's waste"},
+             {"basis", "observed"},
+             {"needs", "a person: it may be a guard for a case the recordings never show (keep it), or waste (drop it)"},
+             {"status", "a question first"}});
+    }
+  }
+  // The same work done more than once (from the model): implementations of a capability that cover
+  // exactly the same things. Implementations covering different parts (one sets "processing",
+  // another "completed") split the work between them: that's not a duplicate. One finding per set of
+  // components, with every capability they duplicate.
+  std::map<std::vector<std::string>, std::vector<std::string>> duplicated;  // components -> "capability: what"
+  for (const auto& c : member(before, "capabilities")) {
+    std::map<std::vector<std::string>, std::vector<std::string>> by_cover;
+    for (const auto& i : member(c, "implementations")) {
+      std::vector<std::string> cover;
+      for (const auto& x : member(i, "covers"))
+        if (x.is_string()) cover.push_back(x.get<std::string>());
+      std::sort(cover.begin(), cover.end());
+      by_cover[cover].push_back(str(i, "component"));
+    }
+    for (auto& [cover, who] : by_cover) {
+      if (who.size() < 2 || cover.empty()) continue;
+      std::sort(who.begin(), who.end());
+      duplicated[who].push_back(str(c, "name") + " (" + join(cover, "; ") + ")");
+    }
+  }
+  for (const auto& [who, what] : duplicated)
+    optimizations.push_back({{"kind", "the same work, done more than once"},
+                             {"service", nullptr},
+                             {"evidence", join(who, " and ") + " each do: " + join(what, ", ") + " (the model's capabilities)"},
+                             {"gain", "one implementation to run and maintain instead of " + std::to_string(who.size())},
+                             {"basis", "observed and static (the model's capabilities)"},
+                             {"needs", "keep one: the model's replaceability classes say which can go"},
+                             {"status", "evidence in the model; the stage that removes one rehearses it"}});
+
   ojson agreement = ojson::array();
   for (const auto& r : in.replays) {
     const ojson& s = member(r, "summary");
@@ -427,6 +535,7 @@ ojson build_proposal(const ProposalInputs& in) {
           {"deltas", deltas},
           {"numbers", numbers},
           {"data", data},
+          {"optimizations", optimizations},
           {"agreement", agreement},
           {"cost", cost},
           {"warnings", warnings}};
@@ -505,6 +614,15 @@ std::string proposal_markdown(const ojson& p) {
     };
     pairs("same_people_before", "Systems holding the same people, before (pairs, most first)");
     pairs("same_people_after", "After");
+  }
+  if (p.contains("optimizations") && !p["optimizations"].empty()) {
+    md << "\n## Optimizations (beyond like-for-like; not in the layout above)\n\n";
+    for (const auto& o : p["optimizations"]) {
+      md << "- **" << o["kind"].get<std::string>() << "**";
+      if (o["service"].is_string()) md << " (" << o["service"].get<std::string>() << ")";
+      md << ": " << o["evidence"].get<std::string>() << ". Gain: " << o["gain"].get<std::string>() << ". Needs: "
+         << o["needs"].get<std::string>() << ". *" << o["status"].get<std::string>() << ".*\n";
+    }
   }
   md << "\n## What changes\n\n";
   for (const auto& d : p["deltas"])

@@ -199,3 +199,64 @@ TEST_CASE("proposal data: the systems that hold the same people, from optum link
   CHECK(pairs[0]["systems"] == ojson::array({"crm", "shop"}));
   CHECK(pairs[0]["people"] == 2);
 }
+
+namespace {
+const ojson* optimization(const ojson& p, const std::string& kind) {
+  for (const auto& o : p["optimizations"])
+    if (o["kind"] == kind) return &o;
+  return nullptr;
+}
+}  // namespace
+
+TEST_CASE("proposal optimizations: a poll, a search-then-create, and every one marked unrehearsed", "[proposal]") {
+  auto in = base();
+  in.plans[0]["trigger"]["observed_poll"] = ojson::parse(R"({"system": "forms", "operation": "GET /records", "reads": 4,
+                                                            "median_gap_seconds": 225.0})");
+  const auto p = build_proposal(in);
+  const auto* poll = optimization(p, "start on the event, not a poll");
+  REQUIRE(poll);
+  CHECK((*poll)["evidence"].get<std::string>().find("225") != std::string::npos);
+  const auto* combine = optimization(p, "combine search and create");
+  REQUIRE(combine);
+  CHECK((*combine)["needs"].get<std::string>().find("upsert") != std::string::npos);
+  for (const auto& o : p["optimizations"]) CHECK(o["status"].get<std::string>().rfind("not rehearsed", 0) == 0);
+  CHECK_FALSE(optimization(p, "a read nothing uses"));  // step 1 is what step 2 branches on
+  // And none of it is in the proposed layout: like-for-like stays the default.
+  CHECK(p["proposed"]["flows"][0]["steps"].size() == 3);
+}
+
+TEST_CASE("proposal optimizations: a read nothing uses is a question, never dropped outright", "[proposal]") {
+  auto in = base();
+  in.plans = {ojson::parse(R"({"target": "n8n:invoices", "case": "orders", "cases": 9, "cases_on_main_path": 9,
+    "trigger": {"old": "schedule", "suggestion": "run on the payment event", "follows_in": 9},
+    "steps": [
+      {"n": 1, "system": "crm", "operation": "rpc move.search_count", "access": "read"},
+      {"n": 2, "system": "crm", "operation": "rpc partner.search", "access": "read"},
+      {"n": 3, "system": "crm", "operation": "rpc move.create", "access": "write",
+       "fields": [{"path": "args.partner", "source": {"kind": "lookup", "from": "step2.result[0]"}}]}],
+    "standards": [], "questions": []})")};
+  const auto p = build_proposal(in);
+  std::vector<std::string> unused;
+  for (const auto& o : p["optimizations"])
+    if (o["kind"] == "a read nothing uses") unused.push_back(o["evidence"].get<std::string>());
+  REQUIRE(unused.size() == 1);  // step 2's result is looked up by step 3
+  CHECK(unused[0].rfind("step 1", 0) == 0);
+  CHECK((*optimization(p, "a read nothing uses"))["status"] == "a question first");
+  CHECK(optimization(p, "start on the event, not a schedule"));
+}
+
+TEST_CASE("proposal optimizations: the same work twice is a duplicate; a split of the work isn't", "[proposal]") {
+  auto in = base();
+  in.before["capabilities"] = ojson::parse(R"([
+    {"name": "billing", "implementations": [{"component": "n8n:flow", "covers": ["creates invoice"]},
+                                            {"component": "py:script", "covers": ["creates invoice"]}]},
+    {"name": "lifecycle", "implementations": [{"component": "js:hook", "covers": ["sets processing"]},
+                                              {"component": "n8n:flow", "covers": ["sets completed"]}]}])");
+  const auto p = build_proposal(in);
+  std::vector<std::string> dups;
+  for (const auto& o : p["optimizations"])
+    if (o["kind"] == "the same work, done more than once") dups.push_back(o["evidence"].get<std::string>());
+  REQUIRE(dups.size() == 1);
+  CHECK(dups[0].find("billing") != std::string::npos);
+  CHECK(dups[0].find("lifecycle") == std::string::npos);
+}
