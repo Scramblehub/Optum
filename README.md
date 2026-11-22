@@ -4,8 +4,17 @@ Optum breaks software down into one graph of what it does, simplifies it, and re
 tool sprawl as one system the company owns. See [Optum-concept.md](Optum-concept.md) for the full
 concept and [docs/ROADMAP.md](docs/ROADMAP.md) for the build plan.
 
-Status: **v0.2 (Phases 1 and 2 done, [changelog](docs/CHANGELOG.md)); Phase 3, unifying a
-company's tools, next.** `optum diagnose <dir>` reports waste (tools doing the same job, unused
+**The names.** Optum is the whole, in two parts:
+- **Optum Workshop:** the back end: learning a company's systems, finding the waste, and generating,
+  checking and polishing the replacement.
+- **Optum Suite:** the frontend workbench, where developers build on what the Workshop hands off.
+
+It's offered as **Optum Solo** (one person or a small business), **Optum Teams** (one team or
+branch), **Optum Overhaul** (the whole company, team by team) and **Optum Audit** (consulting only:
+findings and a proposal, nothing built). See [docs/plans/engagement.md](docs/plans/engagement.md).
+
+Status: **v0.3 (Phases 1 to 3's gate met, [changelog](docs/CHANGELOG.md)): a test company's tools
+learned from outside and replaced in stages.** `optum diagnose <dir>` reports waste (tools doing the same job, unused
 code, duplicated logic, the same data in several places), and a first automatic fix merges
 duplicated Python code when it's safe and the tests agree. Built-in frontends for **Python**, **JavaScript/TypeScript**, **C** and **x86-64 ELF binaries**:
 `optum graph <dir>` breaks a codebase down into one graph (the Python 3.12 standard library,
@@ -18,7 +27,7 @@ the first one reads n8n workflows:
     --adapter "python3 Core/adapters/n8n/optum_n8n.py" --level module -f svg -o overlap.svg
 ```
 
-## The builder's suite, quickly
+## Optum Suite, quickly
 
 ```sh
 git clone https://github.com/Scramblehub/Optum.git && cd Optum
@@ -66,12 +75,12 @@ Commands:
 | `optum model <dir> --deployment d.json [--recordings r/] [--n8n flows/]` | What each component does to which data, and whether it could go: a class (removable, essential, unknown...) with its reasons, evidence and confidence; `--check model.json` lists conclusions whose inputs changed ([docs/plans/capabilities.md](docs/plans/capabilities.md)); with the simplicity figures (services paid for, places a customer is kept, lines of glue, integrations), and `--compare before.json after.json` sets two models' figures side by side, refusing when they can't be compared ([docs/simplicity.md](docs/simplicity.md)) |
 | `optum recordings expire DIR --keep-days N --audit LOG` / `delete DIR --audit LOG (--tool T \| --before TIME \| --client C \| --all)` / `verify-deleted DIR --audit LOG` | Retention and deletion on request, with proof: removed records' line hashes and the files' hashes before and after go into the hash-chained audit log in one entry; refuses on a broken log; `--dry-run` shows what would go ([testco/README.md](testco/README.md)) |
 | `optum console model.json [--stage state.json] [--audit log.jsonl] [--cost c.json] [--replay r.json]... [--generated DIR]... -o console.html` | One self-contained HTML page over a saved model: what could go and why, capabilities, the workflow as a process map, the stage and its audit log, the business case, the replay proof and the generated replacements with their approvals; no server, nothing sent anywhere ([docs/plans/builders-suite.md](docs/plans/builders-suite.md)) |
-| `optum serve --model m.json --recordings r/ --users u.json` / `optum users add NAME --role admin` | The builder's suite as a web app on 127.0.0.1: Optum's own sign-in (admin, viewer), the suite and its files, the mock back end in memory, hot reload when the recordings, the model or a `--dev-template` change ([docs/serve.md](docs/serve.md)) |
+| `optum serve --model m.json --recordings r/ --users u.json` / `optum users add NAME --role admin` | Optum Suite as a web app on 127.0.0.1: Optum's own sign-in (admin, viewer), the suite and its files, the mock back end in memory, hot reload when the recordings, the model or a `--dev-template` change ([docs/serve.md](docs/serve.md)) |
 | `optum plan-service --model m.json --recordings r/ --deployment d.json --target ID` | What a replacement for one component must do, before any code: its trigger, its steps, where every value comes from (with how many cases support it), and the questions a person must answer ([docs/plans/generator.md](docs/plans/generator.md)) |
 | `optum store harvest <code> --store DIR [--recordings r/]` / `list` / `verify` | The store of proven functions the generator copies from: duplicated pure helpers harvested with their sources, cases every copy agrees on, and their origin (in-house first); `verify` re-runs the cases and flags a source that changed ([docs/plans/generator.md](docs/plans/generator.md)) |
 | `optum generate --plan p.json --answers a.json --audit LOG --store Core/store -o out/` | A service from an approved plan: refuses without two people's approval of that exact plan (by hash) or with an unanswered question; every line traced to the plan, an answer, the platform or a store entry; deterministic; `MODE=shadow` writes drafts instead of calling ([docs/plans/generator.md](docs/plans/generator.md)) |
 | `optum replay prepare --model m.json --recordings r/ --deployment d.json --target ID -o mirror.json` / `run --service DIR --mirror mirror.json` | Recorded days through a candidate service against a mirror built from the recordings (nothing sent anywhere), compared case by case with what the old component wrote: equivalent, differs (with the first difference), or not covered, with the coverage ([docs/plans/phase3.md](docs/plans/phase3.md), the what-if layer) |
-| `optum suite --model m.json --recordings r/ -o suite/` | The builder's suite, for the person building the screens: a page of what's used today (each operation, how often, by whom), the entities, each lifecycle with the actions possible per state, and what never ran; `openapi.json` and `types.ts` for the operations in use; a local mock back end over pseudonymised records only that refuses a status change never seen; `suite.json`, the page's data on its own. A saved demo over a made-up company is in [demo/](demo/) ([docs/plans/builders-suite.md](docs/plans/builders-suite.md)) |
+| `optum suite --model m.json --recordings r/ -o suite/` | Optum Suite, for the person building the screens: a page of what's used today (each operation, how often, by whom), the entities, each lifecycle with the actions possible per state, and what never ran; `openapi.json` and `types.ts` for the operations in use; a local mock back end over pseudonymised records only that refuses a status change never seen; `suite.json`, the page's data on its own. A saved demo over a made-up company is in [demo/](demo/) ([docs/plans/builders-suite.md](docs/plans/builders-suite.md)) |
 | `optum link SOURCE... [--key TOOL.FIELD=NAMESPACE] [--redact] [-f json\|md] [-o out]` | Records about the same person across tools' exports, linked by identity only (an email, a phone with its country code, a declared id; never a name), with the evidence for every link; two records of one tool are never merged, only reported; `--truth` scores it (tests only) ([docs/link.md](docs/link.md)) |
 | `optum proposal --stage S --before m.json [--after m.json] [--plan p.json...] [--replay r.json...] [--cost c.json] [--link-before l.json --link-after l.json] [--retire SYSTEM...] [--hand-built NAME=COMPONENTS...] [--deployment d.json]` | A stage's proposed layout of systems, flows and back end against today's, for the suite to draw: plan steps on a retired system moved into the new service, glue left on a retired system flagged, records that are pure copies proposed as references (regulated ones never), optimizations beyond like-for-like listed apart with their evidence (poll to event, search-then-create, unused reads, the same work done twice), each unrehearsed until replayed, every number with its basis (measured with an after model, projected without one, replayed, the cost case's own); Optum proposes no frontend ([docs/plans/workbench.md](docs/plans/workbench.md)) |
 | `optum model ... --contracts DIR` | Adds how much of each service is used: kinds of record, operations and fields the company touches against what the service publishes it offers, least used first, with its declared price ([docs/simplicity.md](docs/simplicity.md#how-much-of-each-service-is-used)) |

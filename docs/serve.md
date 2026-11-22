@@ -1,4 +1,4 @@
-# `optum serve`: the builder's suite as a web app
+# `optum serve`: Optum Suite as a web app
 
 One server, two ways to reach it:
 
@@ -17,10 +17,10 @@ From the repo, `./suite` does everything: it fetches the libraries, builds, and 
 ```sh
 optum serve --model demo/model.json --recordings demo/recordings
 # the first run at a terminal asks for an admin's name and password
-# serving the builder's suite on http://127.0.0.1:8400/
+# serving Optum Suite on http://127.0.0.1:8400/
 ```
 
-Sign in, and `/suite/` is the builder's suite. Any recordings and model work, for example the test
+Sign in, and `/suite/` is Optum Suite. Any recordings and model work, for example the test
 company's (`--model model.json --recordings testco/recordings`) or the demo company's
 ([demo/](../demo/)).
 
