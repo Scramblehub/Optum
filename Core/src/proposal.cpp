@@ -440,6 +440,24 @@ ojson build_proposal(const ProposalInputs& in) {
       }
     }
     const auto& steps = p["steps"];
+    // A guard: a read carrying the same natural key as a later write on the same system (the
+    // invoice counted by "order {id}" before one is created with that ref): the check that makes the
+    // write once per case, as optum generate treats it. Never "a read nothing uses".
+    auto templates = [](const ojson& st) {
+      std::set<std::string> out;
+      for (const auto& f : member(st, "fields"))
+        if (str(member(f, "source"), "kind") == "template") out.insert(str(member(f, "source"), "text"));
+      return out;
+    };
+    for (std::size_t k = 0; k < steps.size(); ++k) {
+      if (str(steps[k], "access") != "read") continue;
+      const auto keys = templates(steps[k]);
+      for (std::size_t j = k + 1; j < steps.size() && !keys.empty(); ++j) {
+        if (str(steps[j], "access") != "write" || str(steps[j], "system") != str(steps[k], "system")) continue;
+        for (const auto& t : templates(steps[j]))
+          if (keys.count(t) && member(steps[k], "n").is_number_integer()) relied_on.insert(steps[k]["n"].get<long long>());
+      }
+    }
     for (std::size_t k = 0; k < steps.size(); ++k) {
       const auto& s = steps[k];
       const long long n = member(s, "n").is_number_integer() ? s["n"].get<long long>() : 0;
