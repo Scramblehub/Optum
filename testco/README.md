@@ -373,8 +373,11 @@ agrees. Found from the plans and the model:
   apart here; hourly in the company); the orders flow's work followed the payment webhook in 14 cases;
 - **combine search and create:** the CRM contact is made only when the search found nothing (18 and
   20 cases): one create-if-missing call, if the CRM offers one;
-- **a read nothing uses:** the orders flow's invoice count is never referenced by a later step. It may
-  be a guard for a case the recordings never show, so it's a question for a person, not a removal;
+- **a read nothing uses:** a read no later step looks up, branches on, or guards with. It may still be
+  a guard for a case the recordings never show, so it's a question for a person, not a removal. A read
+  carrying the same natural key as a later write (the orders flow's invoice count by "order {id}",
+  before the invoice is created with that ref) is a guard, as `optum generate` treats it, and isn't
+  listed. The test company's plans have no unused read;
 - **the same work, done more than once:** the n8n flow and the nightly script each do billing, setting
   orders completed and the shop-to-accounting sync. The webhook, which only sets orders to processing,
   splits the lifecycle with them and isn't counted as a duplicate.

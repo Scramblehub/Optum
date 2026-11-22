@@ -260,3 +260,16 @@ TEST_CASE("proposal optimizations: the same work twice is a duplicate; a split o
   CHECK(dups[0].find("billing") != std::string::npos);
   CHECK(dups[0].find("lifecycle") == std::string::npos);
 }
+
+TEST_CASE("proposal optimizations: a read with the same key as a later write is a guard, not waste", "[proposal]") {
+  auto in = base();
+  in.plans = {ojson::parse(R"({"target": "n8n:invoices", "case": "orders", "cases": 9, "cases_on_main_path": 9,
+    "steps": [
+      {"n": 1, "system": "acc", "operation": "rpc move.search_count", "access": "read",
+       "fields": [{"path": "args.ref", "source": {"kind": "template", "from": "order.id", "text": "order {order.id}"}}]},
+      {"n": 2, "system": "acc", "operation": "rpc move.create", "access": "write",
+       "fields": [{"path": "args.ref", "source": {"kind": "template", "from": "order.id", "text": "order {order.id}"}}]}],
+    "standards": [], "questions": []})")};
+  const auto p = build_proposal(in);
+  for (const auto& o : p["optimizations"]) CHECK(o["kind"] != "a read nothing uses");
+}
