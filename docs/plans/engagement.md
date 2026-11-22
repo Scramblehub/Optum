@@ -187,6 +187,13 @@ The customer decides: which stage first, which optimizations to rehearse, and wh
   - transactions, idempotency and a hash-chained audit;
   - migrations, backup and retention;
   - health, metrics and security-event hooks.
+- **Gate, then polish** ([polish-layer.md](polish-layer.md)): our own checks run on the generated stack,
+  and an obvious mistake goes back to Optum to fix and generate again. When the checks pass, a model
+  over MCP improves the stack with the Optum engineer and the customer's IT lead or CTO: naming,
+  organisation, small fixes, quality of life. Each change is tested, and a person approves it.
+  Nothing goes back to the generator after that: the polished stack is the source of truth.
+- **Features no recorded workflow has** become a feature service, built by the feature team or the
+  project's back-end crew, and attached through the same contracts ([polish-layer.md](polish-layer.md) §4).
 - **Frontend: the developers'.** Optum proposes the architecture (screens per role, what each needs
   from the back end, the flows) and never writes UI code. The suite's Develop tab is the workbench
   ([workbench.md](workbench.md)): their editor, a live view of the frontend so far, and checks.
@@ -323,6 +330,8 @@ Preferences are expected, and they're kept from bending the design:
 ## 12. Attached services
 
 Each is optional, priced on its own, and useful because Optum already holds the company model:
+- **Feature services:** what the customer asks for that no recorded workflow does, built by people and
+  attached ([polish-layer.md](polish-layer.md) §4).
 - **Care plan:**
   - updates to the platform and the generated services;
   - fixes;
@@ -384,6 +393,8 @@ In order of what an engagement hits first:
 | hooks in generated services | 5, 11 | services-for-teams |
 | Compare, Develop tab, live checks | 4, 5 | after the capability work |
 | canary | 8, 10 | workbench §4 |
+| the gate, the structure check, `optum mcp` | 5 | [polish-layer.md](polish-layer.md) |
+| feature-service template | 5, 12 | [polish-layer.md](polish-layer.md) §4 |
 | OpenTelemetry input and sampling | 2 | when a large program needs it |
 | engagement checklist and runbook templates | 0, 10 | paper first, tried at the trial |
 
