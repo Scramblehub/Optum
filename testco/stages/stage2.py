@@ -11,8 +11,10 @@ steps"). Same steps, approvals and audit as stage 1 (stages/stage1.py).
     python3 testco/stages/stage2.py fallback    # back to the old tools, nothing lost (the rehearsed switch-back)
     python3 testco/stages/stage2.py retire      # the tools' data archived, the tools and their glue stopped
     python3 testco/stages/stage2.py check       # the checks every step must pass
+    python3 testco/stages/stage2.py resend-failed   # sign-ups the form saw fail, sent again (same submission id)
     python3 testco/stages/stage2.py measure     # sign-up to CRM contact, old glue against owned service
     python3 testco/stages/stage2.py approve switch --by NAME --by NAME
+    python3 testco/stages/stage2.py switch --test-bench   # the test bench's automated approver instead (test company only)
     python3 testco/stages/stage2.py audit | status
 
 Two people approve switch and retire: the stage moves where customers' personal data is kept.
@@ -49,6 +51,12 @@ sys.path.insert(0, HERE)
 from stage1 import check_regulated, compose, optum_binary  # noqa: E402
 
 AUDIT = os.path.join(STATE, "harness-audit.jsonl")
+# The test bench's automated approver writes only into a log declared as a test-bench log; its
+# approvals count only when a step is run with --test-bench (testco/README.md, "The test bench").
+BENCH = os.path.join(STATE, "bench-audit.jsonl")
+TEST_BENCH = "--test-bench" in sys.argv
+if TEST_BENCH:
+    sys.argv.remove("--test-bench")
 APPROVERS = 2
 OWNED = "http://127.0.0.1:7200"
 OWNED_INTERNAL = "http://owned-lists.testco.internal:7200"
@@ -133,8 +141,19 @@ def audit(action, **detail):
 
 
 def require_approval(step):
-    out = optum_audit("use-approval", AUDIT, "--stage", "stage2", "--step", step, "--approvers", str(APPROVERS),
-                      "--actor", f"stage-harness ({getpass.getuser()})")
+    if TEST_BENCH:
+        if not os.path.exists(BENCH):
+            optum_audit("init-test-bench", BENCH)
+        seen = {}
+        check(seen)
+        optum_audit("approve-test", BENCH, "--stage", "stage2", "--step", step,
+                    "--reason", "test company: every check green and reconcile clean, as shown: " + json.dumps(seen))
+        out = optum_audit("use-approval", BENCH, "--stage", "stage2", "--step", step, "--approvers", str(APPROVERS),
+                          "--actor", f"stage-harness ({getpass.getuser()})", "--test-bench")
+        audit("test_bench_approval", step=step, ok=out.returncode == 0)
+    else:
+        out = optum_audit("use-approval", AUDIT, "--stage", "stage2", "--step", step, "--approvers", str(APPROVERS),
+                          "--actor", f"stage-harness ({getpass.getuser()})")
     if out.returncode:
         audit("refused", step=step, reason=(out.stderr or out.stdout).strip())
         sys.exit(f"not running {step}: {(out.stderr or out.stdout).strip()}\n"
@@ -161,6 +180,7 @@ def set_routes(mode, form_urls, notes_target, glue):
     open(os.path.join(DATA, "form_endpoints"), "w").write("\n".join(form_urls) + "\n")
     open(os.path.join(DATA, "vip_notes_target"), "w").write(notes_target + "\n")
     open(os.path.join(STATE, "glue"), "w").write(("scheduled" if glue else "off") + "\n")
+    open(os.path.join(STATE, "followers"), "w").write("on\n")
 
 
 def glue_scheduled():
@@ -359,9 +379,10 @@ def reconcile():
                 differ.append({"submission": d["submission"], "owned": want, "old": got})
                 continue
         agree += 1
-    owned = {norm(v["email"]): (v["orders"], v["notes"] or None) for v in http("GET", OWNED + "/lists/vips")}
-    sheet = {norm(r["fields"].get("email")): (count(r["fields"].get("orders")), r["fields"].get("notes") or None)
-             for r in grist("VIPs/records") if r["fields"].get("orders")}
+    # Every row, hand-kept ones too (a blank order count is 0: rows staff added themselves).
+    owned = {norm(v["email"]): (v["orders"] or 0, v["notes"] or None) for v in http("GET", OWNED + "/lists/vips")}
+    sheet = {norm(r["fields"].get("email")): (count(r["fields"].get("orders")) or 0, r["fields"].get("notes") or None)
+             for r in grist("VIPs/records") if r["fields"].get("email")}
     vip_diff = sorted(e for e in set(owned) | set(sheet) if owned.get(e) != sheet.get(e))
     print(f"reconcile: sign-ups {agree} agree, {len(differ)} differ, {waiting} not yet handled by the old glue; "
           f"VIP list {'agrees' if not vip_diff else f'differs for {len(vip_diff)}'} ({len(sheet)} VIPs)")
@@ -386,6 +407,30 @@ def day(a):
     if system_of_record() == "tools":
         http("POST", OWNED + "/admin/follow-notes", {})  # it follows the sheet every minute; now, for the checks
     print("owned VIP job:", http("POST", OWNED + "/jobs/vips", {}))
+
+
+def resend_failed():
+    """Sign-ups the website form saw fail (a non-2xx answer), sent again with the same submission id, as
+    the form's own retry would: the service finishes each once (its claim makes a retry safe)."""
+    path = os.path.join(DATA, "live_leads.json")
+    leads = json.load(open(path)) if os.path.exists(path) else []
+    stored = {r["submission_id"]: r for r in http("GET", OWNED + "/forms/responses")}
+    done = 0
+    for x in leads:
+        if all(200 <= s < 300 for s in x.get("statuses", [])):
+            continue
+        r = stored.get(x["submission"])
+        if not r:
+            print(f"  {x['submission']}: not stored; can't resend without its answers")
+            continue
+        out = http("POST", OWNED + "/forms/signup", {"submission_id": x["submission"], **{k: r[k] for k in
+                   ("email", "first_name", "last_name", "how_did_you_hear")}})
+        x["statuses"] = x.get("statuses", []) + [200]
+        x["resent"] = out
+        done += 1
+    json.dump(leads, open(path, "w"), indent=1)
+    audit("resend_failed", resent=done)
+    print(f"resent {done} failed sign-ups")
 
 
 def measure():
@@ -496,12 +541,15 @@ def main():
         open(os.path.join(archive, "customer-lists.grist"), "wb").write(urllib.request.urlopen(req, timeout=300).read())
         json.dump({"VIPs": grist("VIPs/records"), "Leads": grist("Leads/records")}, open(os.path.join(archive, "sheets.json"), "w"))
         json.dump(nocodb_all(), open(os.path.join(archive, "form-responses.json"), "w"))
+        open(os.path.join(STATE, "followers"), "w").write("off\n")  # nothing left to follow
         compose("stop", "sheets", "forms")
         record("retire", archived=sorted(os.listdir(archive)))
         audit("retire", archived=sorted(os.listdir(archive)))
         print("retire: the spreadsheet and form responses archived; the sheets and forms tools stopped, their scripts off")
     elif step == "check":
         sys.exit(0 if check() else 1)
+    elif step == "resend-failed":
+        resend_failed()
     elif step == "measure":
         measure()
     elif step == "audit":

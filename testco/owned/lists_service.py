@@ -54,6 +54,14 @@ def mode():
         return os.environ.get("MODE", "shadow")
 
 
+def followers():
+    """Whether the old tools still follow (live, before they're retired): /data/stage2/followers."""
+    try:
+        return open(os.path.join(STATE, "followers")).read().strip() != "off"
+    except OSError:
+        return True
+
+
 def audit(event, **fields):
     line = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"),
             "event": event, "mode": mode(), **fields}
@@ -140,7 +148,8 @@ def handle_signup(answers):
                                    answers.get("how_did_you_hear"), sub, contact)).fetchone()
                 if made:
                     tx.audit("lead_created", email, after={"crm_contact": contact}, table="leads", key={"email": email})
-            forms_write_through({**answers, "email": email})
+            if followers():
+                forms_write_through({**answers, "email": email})
             result = {"submission": sub, "crm_contact": contact, "created": existing is None}
             audit("contact_created" if existing is None else "contact_found", submission=sub, email=email, contact=contact)
         else:
@@ -185,7 +194,7 @@ def compute_vips():
                            "last_name = excluded.last_name, updated_at = now()", (email, *names[email], n))
                 changed.append(email)
         tx.audit("vips_computed", "vips", after={"vips": len(vips), "changed": len(changed)})
-    if mode() == "live" and changed:
+    if mode() == "live" and changed and followers():
         sheet_write_through([{"require": {"email": e}, "fields": {"first_name": names[e][0], "last_name": names[e][1],
                                                                   "orders": vips[e]}} for e in changed])
     return len(vips), len(changed)
@@ -200,7 +209,8 @@ def patch_note(email, notes):
             return 404, {"error": "no such VIP"}
         tx.execute("update vips set notes = %s, updated_at = now() where email = %s", (notes, email))
         tx.audit("note_written", email, before={"notes": row[0]}, after={"notes": notes}, table="vips", key={"email": email})
-    sheet_write_through([{"require": {"email": email}, "fields": {"notes": notes}}])
+    if followers():
+        sheet_write_through([{"require": {"email": email}, "fields": {"notes": notes}}])
     audit("note_written", email=email)
     return 200, {"email": email, "notes": notes}
 
@@ -324,10 +334,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         path = urllib.parse.urlparse(self.path).path
-        if path.startswith("/lists/vips/"):
-            email = norm_email(urllib.parse.unquote(path[len("/lists/vips/"):]))
-            return self.answer(*patch_note(email, self.body().get("notes")))
-        self.answer(404, {"error": "no such path"})
+        try:
+            if path.startswith("/lists/vips/"):
+                email = norm_email(urllib.parse.unquote(path[len("/lists/vips/"):]))
+                return self.answer(*patch_note(email, self.body().get("notes")))
+            self.answer(404, {"error": "no such path"})
+        except Exception as e:  # noqa: BLE001
+            audit("error", path=path, error=f"{type(e).__name__}: {e}")
+            self.answer(500, {"error": "failed; please retry"})
 
     def log_message(self, *args):
         pass
