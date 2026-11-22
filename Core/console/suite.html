@@ -15,20 +15,20 @@
   --text-secondary: #52514e; --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
   --hover: rgba(11,11,11,0.05); --select: #2a78d6; --series-1: #2a78d6;
   --cat-1: #2a78d6; --cat-2: #eb6834; --cat-3: #1baf7a; --cat-4: #eda100; --cat-5: #e87ba4; --cat-6: #008300; --cat-7: #6250d6; --cat-8: #e34948;
-  --neutral: #8f9bb0; --critical: #d03b3b; --good: #0ca30c; --vp: #e7e6e1; --vp-grid: #d6d5ce; --vp-major: #c6c5bc;
+  --neutral: #8f9bb0; --critical: #d03b3b; --warning: #fab219; --obj: #d4d7dd; --arc: #7d8796; --good: #0ca30c; --vp: #e7e6e1; --vp-grid: #d6d5ce; --vp-major: #c6c5bc;
   --axis-x: #e34948; --axis-y: #008300; --axis-z: #2a78d6; --pill: #0b0b0b; --pill-text: #ffffff;
   --code-key: #1c5cab; --code-str: #0f7a52; --code-num: #b04a1c; --code-kw: #6250d6; --code-com: #898781; }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .viz-root { color-scheme: dark; --page: #0d0d0d;
   --surface-1: #1a1a19; --surface-2: #222220; --text-primary: #f0efec; --text-secondary: #c3c2b7; --muted: #8b8a84; --grid: #2c2c2a;
   --axis: #383835; --border: rgba(255,255,255,0.10); --hover: rgba(255,255,255,0.06); --select: #3987e5; --series-1: #3987e5;
   --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500; --cat-5: #d55181; --cat-6: #0ca30c; --cat-7: #9085e9; --cat-8: #e66767;
-  --neutral: #7d889b; --vp: #262624; --vp-grid: #30302e; --vp-major: #3b3b38; --axis-x: #e66767; --axis-y: #0ca30c; --axis-z: #3987e5;
+  --neutral: #7d889b; --warning: #fab219; --obj: #8a919e; --arc: #9aa1ad; --vp: #262624; --vp-grid: #30302e; --vp-major: #3b3b38; --axis-x: #e66767; --axis-y: #0ca30c; --axis-z: #3987e5;
   --pill: #f0efec; --pill-text: #0b0b0b; --code-key: #86b6ef; --code-str: #6fd3a8; --code-num: #f0a37f; --code-kw: #b3aaf2; --code-com: #8b8a84; } }
 :root[data-theme="dark"] .viz-root { color-scheme: dark; --page: #0d0d0d; --surface-1: #1a1a19; --surface-2: #222220; --text-primary: #f0efec;
   --text-secondary: #c3c2b7; --muted: #8b8a84; --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
   --hover: rgba(255,255,255,0.06); --select: #3987e5; --series-1: #3987e5;
   --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500; --cat-5: #d55181; --cat-6: #0ca30c; --cat-7: #9085e9; --cat-8: #e66767;
-  --neutral: #7d889b; --vp: #262624; --vp-grid: #30302e; --vp-major: #3b3b38; --axis-x: #e66767; --axis-y: #0ca30c; --axis-z: #3987e5;
+  --neutral: #7d889b; --warning: #fab219; --obj: #8a919e; --arc: #9aa1ad; --vp: #262624; --vp-grid: #30302e; --vp-major: #3b3b38; --axis-x: #e66767; --axis-y: #0ca30c; --axis-z: #3987e5;
   --pill: #f0efec; --pill-text: #0b0b0b; --code-key: #86b6ef; --code-str: #6fd3a8; --code-num: #f0a37f; --code-kw: #b3aaf2; --code-com: #8b8a84; }
 
 * { box-sizing: border-box; }
@@ -101,7 +101,13 @@ table.t tr.sel td { background: color-mix(in srgb, var(--select) 14%, transparen
   border-radius: 8px; padding: 6px; min-width: 230px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
 .vp-menu .menu label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
 .vp-menu .menu label:hover { background: var(--hover); }
-.vp-menu .menu label span.ic { width: 16px; text-align: center; }
+.vp-menu .menu label span.ic { width: 14px; }
+.vp-menu .menu .menu-h { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 6px 6px 2px; }
+.outliner .sev { width: 14px; height: 14px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; }
+.outliner .sev.critical { background: var(--critical); color: #fff; } .outliner .sev.warning { background: var(--warning); color: #0b0b0b; }
+.status-card { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; margin: 8px 10px 0; border: 1px solid var(--border); }
+.status-card.critical { background: color-mix(in srgb, var(--critical) 12%, transparent); } .status-card.warning { background: color-mix(in srgb, var(--warning) 18%, transparent); }
+.status-card .ico { width: 16px; height: 16px; }
 .gizmo { position: absolute; top: 8px; right: 8px; width: 96px; height: 96px; }
 .gizmo circle.bg { fill: color-mix(in srgb, var(--surface-1) 55%, transparent); }
 .gizmo g.ax { cursor: pointer; }
@@ -282,64 +288,105 @@ const resourceOf = op => {
   const segs = (op.split(" ")[1] || "").split("/").filter(s => s && !/^\{.*\}$/.test(s));
   return segs[segs.length - 1] || "/";
 };
+// The namespace an operation sits in (an rpc model's module, a path's prefix): a system with more
+// than one gets a layer for each, raised on its platform.
+const groupOf = op => {
+  if (op.startsWith("rpc ")) { const m = op.slice(4); const i = m.indexOf("."); return i > 0 ? m.slice(0, i) : ""; }
+  return (op.split(" ")[1] || "").split("/").filter(s => s && !/^\{.*\}$/.test(s)).slice(0, -1).join("/");
+};
 const systems = [...new Set([...D.usage.map(u => u.system), ...D.entities.flatMap(e => e.system.split(", "))])].sort();
 // Systems take the categorical slots in a fixed order; past eight they're "other" (neutral), never a made-up hue.
 const slotOf = s => { const i = systems.indexOf(s); return i >= 0 && i < 8 ? `--cat-${i + 1}` : "--neutral"; };
 const objects = new Map();
 function dataObj(system, name) {
   const key = `data:${system}:${name}`;
-  if (!objects.has(key)) objects.set(key, { key, kind: "data", system, name, ops: [], calls: 0, errors: 0, callers: new Map(), entity: null, lifecycle: null });
+  if (!objects.has(key)) objects.set(key, { key, kind: "data", system, name, ops: [], calls: 0, errors: 0, serverErrors: 0, byHand: 0, callers: new Map(), groups: new Map(), entity: null, lifecycle: null });
   return objects.get(key);
 }
 for (const e of D.entities) for (const s of e.system.split(", ")) dataObj(s, e.name).entity = e;
 for (const l of D.lifecycles) dataObj(l.system, l.entity).lifecycle = l;
 const callers = new Map();
 for (const u of D.usage) {
-  const o = dataObj(u.system, resourceOf(u.operation));
+  const o = dataObj(u.system, resourceOf(u.operation)), g = groupOf(u.operation);
   const errors = Object.entries(u.statuses).filter(([s]) => +s >= 400).reduce((a, [, n]) => a + n, 0);
-  o.ops.push(u); o.calls += u.calls; o.errors += errors;
+  o.ops.push(u); o.calls += u.calls; o.errors += errors; o.groups.set(g, (o.groups.get(g) || 0) + u.calls);
+  o.serverErrors += Object.entries(u.statuses).filter(([s]) => +s >= 500).reduce((a, [, n]) => a + n, 0);
   for (const b of u.by) {
     const [c, n] = parseBy(b);
     if (!callers.has(c)) callers.set(c, { key: `caller:${c}`, kind: "caller", name: c, calls: 0, ops: [], targets: new Map(), person: c.startsWith("machine") });
     const cal = callers.get(c);
     cal.calls += n; cal.ops.push({ u, n }); cal.targets.set(o.key, (cal.targets.get(o.key) || 0) + n);
     o.callers.set(c, (o.callers.get(c) || 0) + n);
+    if (cal.person) o.byHand += n;
   }
 }
 for (const c of callers.values()) objects.set(c.key, c);
 const ghosts = D.never_used.map(n => ({ key: `ghost:${n.component}`, kind: "ghost", name: n.component, why: n.why, calls: 0 }));
 for (const g of ghosts) objects.set(g.key, g);
+// The type picks the symbol: data a stack of discs, a system a hexagon, a person's machine a rack of
+// panes, a scheduled job or automation a bolt.
+const JOB = /^(cron|n8n|job|jobs|schedule|scheduled|workflow|lambda|function|task)\b/i;
+for (const o of objects.values()) o.type = o.kind === "data" ? "store" : o.person ? "machine" : JOB.test(o.name) ? "job" : "service";
+const TYPE = { store: "data", service: "system or app", machine: "a person's machine", job: "job or automation" };
 const maxCalls = Math.max(1, ...[...objects.values()].map(o => o.calls || 0));
 const arcs = [];
 for (const c of callers.values()) for (const [t, n] of c.targets) arcs.push({ from: c.key, to: t, n });
 const maxArc = Math.max(1, ...arcs.map(a => a.n));
 const kindLabel = o => o.kind === "data" ? (o.lifecycle ? "data with a lifecycle" : "data") : o.kind === "caller" ? (o.person ? "a person's machine" : "caller") : "never ran";
 
-// Zones: one per system, one for the callers, one for what never ran; laid out on the floor.
-const SP = 2.7, Z0 = 0.22;
-const zones = [];
-systems.forEach(s => zones.push({ key: `zone:${s}`, title: s, kind: "system", system: s, items: [...objects.values()].filter(o => o.kind === "data" && o.system === s).sort((a, b) => b.calls - a.calls) }));
-const callersZone = { key: "zone:callers", title: "callers", kind: "callers", items: [...callers.values()].sort((a, b) => b.calls - a.calls) };
-const ghostZone = { key: "zone:never", title: "never ran", kind: "never", items: ghosts };
-function sizeZone(z) { const n = Math.max(1, z.items.length), cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols); z.cols = cols; z.w = cols * SP + 1.4; z.d = rows * SP + 1.4; }
+// What is highlighted on the objects (the Highlights menu), and what else the viewport shows.
+const highlights = { severity: true, lifecycle: true, hand: true };
+const overlays = { arcs: true, labels: true, grid: true, never: true };
+// An object's state, from its raw numbers: any 5xx, or a tenth or more of its calls answered with an
+// error, is critical; fewer errors, a warning. The numbers themselves are in its properties.
+const CRIT_SHARE = 0.10;
+const severity = o => !highlights.severity || !o.errors ? "clean" : o.serverErrors || o.errors / Math.max(1, o.calls) >= CRIT_SHARE ? "critical" : "warning";
+const SEV = { clean: "no errors", warning: "warning: some calls answered with an error", critical: "critical: a tenth or more of calls answered with an error, or a server error" };
+
+// Platforms, layer on layer: everything recorded at the base; on it the callers, each system and what
+// never ran; on a system, a raised layer for each namespace when it has more than one.
+const SP = 2.7, Z0 = 0.22, LIFT = 0.2, PAD = 1.05, GAP = 1.1;
+const zones = []; // every platform, each parent before its children
+const zone = (key, title, kind, extra = {}) => ({ key, title, kind, children: [], own: [], parent: null, ...extra });
+const base = zone("zone:all", "recorded systems", "base");
+const byCalls = (a, b) => b.calls - a.calls;
+for (const s of systems) {
+  const sz = zone(`zone:${s}`, s, "system", { system: s });
+  const its = [...objects.values()].filter(o => o.kind === "data" && o.system === s).sort(byCalls);
+  for (const o of its) o.group = [...o.groups.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const named = [...new Set(its.map(o => o.group).filter(g => g !== undefined))];
+  if (named.length > 1) {
+    for (const g of named) sz.children.push(zone(`zone:${s}:${g}`, g || "/", "group", { system: s, own: its.filter(o => o.group === g || (o.group === undefined && g === named[0])) }));
+  } else sz.own = its;
+  base.children.push(sz);
+}
+if (callers.size) base.children.unshift(zone("zone:callers", "callers", "callers", { own: [...callers.values()].sort(byCalls) }));
+if (ghosts.length) base.children.push(zone("zone:never", "never ran", "never", { own: ghosts }));
 (function layout() {
-  const sys = zones.slice();
-  sys.forEach(sizeZone);
-  const gc = Math.max(1, Math.ceil(Math.sqrt(sys.length))), G = 1.8;
-  let y = 0, rowD = 0, x = 0;
-  sys.forEach((z, i) => { if (i % gc === 0 && i) { y += rowD + G; x = 0; rowD = 0; } z.x = x; z.y = y; x += z.w + G; rowD = Math.max(rowD, z.d); });
-  const sysD = y + rowD;
-  if (callersZone.items.length) { sizeZone(callersZone); callersZone.x = -callersZone.w - G * 2.2; callersZone.y = Math.max(0, (sysD - callersZone.d) / 2); zones.push(callersZone); }
-  if (ghostZone.items.length) { sizeZone(ghostZone); ghostZone.x = 0; ghostZone.y = sysD + G * 1.6; zones.push(ghostZone); }
-  for (const z of zones) z.items.forEach((o, i) => { o.x = z.x + 0.7 + SP / 2 + (i % z.cols) * SP; o.y = z.y + 0.7 + SP / 2 + Math.floor(i / z.cols) * SP; o.zone = z; });
+  const size = z => {
+    for (const c of z.children) { c.parent = z; size(c); }
+    if (z.children.length) {
+      const cols = Math.ceil(Math.sqrt(z.children.length)); z.rows = [];
+      z.children.forEach((c, i) => (z.rows[Math.floor(i / cols)] ||= []).push(c));
+      z.w = Math.max(...z.rows.map(r => r.reduce((a, c) => a + c.w, 0) + GAP * (r.length - 1))) + 2 * PAD;
+      z.d = z.rows.reduce((a, r) => a + Math.max(...r.map(c => c.d)), 0) + GAP * (z.rows.length - 1) + 2 * PAD;
+    } else { const n = Math.max(1, z.own.length); z.cols = Math.ceil(Math.sqrt(n)); z.w = z.cols * SP + 1.4; z.d = Math.ceil(n / z.cols) * SP + 1.4; }
+  };
+  const place = (z, x, y, level) => {
+    Object.assign(z, { x, y, level, bottom: level ? Z0 + (level - 1) * LIFT : 0, top: Z0 + level * LIFT }); zones.push(z);
+    let cy = y + PAD;
+    for (const r of z.rows || []) { let cx = x + PAD; for (const c of r) { place(c, cx, cy, level + 1); cx += c.w + GAP; } cy += Math.max(...r.map(c => c.d)) + GAP; }
+    z.own.forEach((o, i) => Object.assign(o, { x: x + 0.7 + SP / 2 + (i % z.cols) * SP, y: y + 0.7 + SP / 2 + Math.floor(i / z.cols) * SP, zone: z, z0: z.top }));
+  };
+  size(base); place(base, 0, 0, 0);
+  const all = z => [...z.own, ...z.children.flatMap(all)];
+  for (const z of zones) z.items = all(z);
 })();
 for (const o of objects.values()) {
   o.h = o.kind === "ghost" ? 0.7 : 0.6 + 1.9 * Math.sqrt((o.calls || 0) / maxCalls);
   o.r = o.kind === "caller" ? 0.78 : 0.74;
 }
-const bounds = (() => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const z of zones) { x0 = Math.min(x0, z.x); y0 = Math.min(y0, z.y); x1 = Math.max(x1, z.x + z.w); y1 = Math.max(y1, z.y + z.d); }
-  if (!zones.length) { x0 = y0 = -1; x1 = y1 = 1; }
+const bounds = (() => { const x0 = base.x, y0 = base.y, x1 = base.x + base.w, y1 = base.y + base.d;
   return { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: Math.max(2, Math.hypot(x1 - x0, y1 - y0) / 2) }; })();
 
 // ------------------------------------------------------------------------------------------------
@@ -352,12 +399,14 @@ const shade = (c, k) => k >= 1 ? mix(c, "#ffffff", Math.min(0.6, k - 1)) : mix(c
 // ------------------------------------------------------------------------------------------------
 // The viewport: an orthographic orbit camera, like a 3D editor's.
 const cam = { yaw: Math.PI / 4, pitch: Math.atan(1 / Math.SQRT2), zoom: 1, px: 0, py: 0 };
-const overlays = { errors: true, lifecycle: true, arcs: true, labels: true, grid: true, never: true };
 const hidden = new Set();
+const isHidden = o => { if (hidden.has(o.key)) return true; for (let z = o.zone || (o.items ? o : null); z; z = z.parent) if (hidden.has(z.key)) return true; return false; };
 let selected = null, hover = null, spinning = false, query = "";
 const svg = $("#scene");
 let W = 800, H = 600, S = 40;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
 function basis() {
   const { yaw: a, pitch: p } = cam;
   return { R: [-Math.sin(a), Math.cos(a), 0], U: [-Math.sin(p) * Math.cos(a), -Math.sin(p) * Math.sin(a), Math.cos(p)], F: [Math.cos(p) * Math.cos(a), Math.cos(p) * Math.sin(a), Math.sin(p)] };
@@ -368,41 +417,67 @@ const pts = arr => arr.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" 
 // A studio light: up and to the left of the camera.
 function light(n) { const L = [0, 1, 2].map(i => B.F[i] * .55 + B.U[i] * .65 - B.R[i] * .5); return 0.62 + 0.5 * Math.max(0, dot(n, L) / Math.hypot(...L)); }
 
-// A prism of n sides (20 reads as a cylinder): the faces turned to the camera, shaded, then its top.
-function prism(g, o, color, n, z0, h, opts = {}) {
-  const rot = n === 6 ? Math.PI / 6 : 0, ring = z => Array.from({ length: n }, (_, i) => { const a = rot + i * 2 * Math.PI / n; return [o.x + o.r * Math.cos(a), o.y + o.r * Math.sin(a), z]; });
-  const b = ring(z0), t = ring(z0 + h), faces = [];
+// A solid: a flat outline (points in 3D, any winding) pushed along v. The faces turned to the camera
+// are shaded and drawn back to front, the cap facing the camera last.
+function solid(g, poly, v, color, opts = {}) {
+  const n = poly.length, top = poly.map(p => [p[0] + v[0], p[1] + v[1], p[2] + v[2]]);
+  let nw = [0, 0, 0]; // the outline's normal (Newell): its edges turn round it anticlockwise
+  for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; nw = [nw[0] + (a[1] - b[1]) * (a[2] + b[2]), nw[1] + (a[2] - b[2]) * (a[0] + b[0]), nw[2] + (a[0] - b[0]) * (a[1] + b[1])]; }
+  nw = norm(nw);
+  const out = dot(nw, v) >= 0 ? 1 : -1, faces = [], smooth = opts.smooth;
   for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n, a = rot + (i + 0.5) * 2 * Math.PI / n, nrm = [Math.cos(a), Math.sin(a), 0];
+    const j = (i + 1) % n, e = [0, 1, 2].map(k => poly[j][k] - poly[i][k]), nrm = norm(cross(e, nw));
     if (dot(nrm, B.F) <= 0) continue;
-    const q = [b[i], b[j], t[j], t[i]].map(p => P(...p));
-    faces.push({ q, d: q.reduce((s, p) => s + p[2], 0) / 4, fill: shade(color, light(nrm)) });
+    const q = [poly[i], poly[j], top[j], top[i]].map(p => P(...p)), fill = shade(color, light(nrm));
+    faces.push({ q, d: q.reduce((s, p) => s + p[2], 0) / 4, fill });
   }
   faces.sort((x, y) => x.d - y.d);
-  for (const f of faces) g.append(sv("polygon", { points: pts(f.q), fill: f.fill, stroke: f.fill, "stroke-width": n > 8 ? 0.8 : 0.6, "stroke-linejoin": "round", opacity: opts.opacity }));
-  if (B.F[2] > 0) g.append(sv("polygon", { points: pts(t.map(p => P(...p))), fill: shade(color, light([0, 0, 1]) + 0.14), stroke: shade(color, 0.78), "stroke-width": 0.8,
-    "stroke-dasharray": opts.dashed ? "3 3" : null, opacity: opts.opacity }));
+  const capN = v.map(x => x * out); const vn = norm(v);
+  const cap = (ring, nrm, last) => { if (dot(nrm, B.F) <= 0) return;
+    g.append(sv("polygon", { points: pts(ring.map(p => P(...p))), fill: shade(color, light(nrm) + (last ? 0.14 : 0)), stroke: shade(color, 0.78), "stroke-width": 0.8,
+      "stroke-linejoin": "round", "stroke-dasharray": opts.dashed && last ? "3 3" : null })); };
+  cap(poly, vn.map(x => -x), false);
+  for (const f of faces) g.append(sv("polygon", { points: pts(f.q), fill: f.fill, stroke: f.fill, "stroke-width": smooth ? 0.8 : 0.6, "stroke-linejoin": "round" }));
+  cap(top, vn, true);
+  return capN;
 }
-// Data: the database symbol, a stack of three discs; callers: hexagonal prisms; what never ran: ghosts.
+const ngon = (o, n, r, z, rot = 0) => Array.from({ length: n }, (_, i) => { const a = rot + i * 2 * Math.PI / n; return [o.x + r * Math.cos(a), o.y + r * Math.sin(a), z]; });
+const up = h => [0, 0, h];
+// The symbols. Data: three discs, a database's stack, with a badge on top. A system: a hexagon. A
+// person's machine: a rack of panes. A job: a bolt, standing.
 function drawObject(o, color, opts) {
-  const g = sv("g", { "data-key": o.key, class: "obj" });
-  if (o.kind === "data") {
-    const discs = 3, gap = Math.min(0.12, o.h * 0.07), dh = (o.h - gap * (discs - 1)) / discs;
-    for (let i = 0; i < discs; i++) prism(g, o, color, 20, Z0 + i * (dh + gap), dh, opts);
-  } else prism(g, o, color, 6, Z0, o.h, opts);
-  return { g, top: P(o.x, o.y, Z0 + o.h) };
+  const g = sv("g", { "data-key": o.key, class: "obj", opacity: opts.opacity }), z0 = o.z0;
+  if (o.type === "store") {
+    const discs = 3, gap = Math.min(0.1, o.h * 0.06), dh = (o.h - gap * (discs - 1)) / discs;
+    for (let i = 0; i < discs; i++) solid(g, ngon(o, 24, o.r, z0 + i * (dh + gap)), up(dh), color, { ...opts, smooth: true });
+    if (B.F[2] > 0.05) g.append(sv("polygon", { points: pts(ngon(o, 24, o.r * 0.5, z0 + o.h + 0.001).map(p => P(...p))), fill: "none", stroke: shade(color, 0.7), "stroke-width": 1.2 }));
+  } else if (o.type === "machine") {
+    const t = o.r * 0.36, d = o.r * 0.9, hgt = Math.max(0.9, o.h);
+    const panes = [-1, 0, 1].map(i => ({ cx: o.x + i * t * 1.25, k: dot([i, 0, 0], B.F) })).sort((a, b) => a.k - b.k);
+    for (const p of panes) solid(g, [[p.cx - t / 2, o.y - d, z0], [p.cx + t / 2, o.y - d, z0], [p.cx + t / 2, o.y + d, z0], [p.cx - t / 2, o.y + d, z0]], up(hgt), color, opts);
+  } else if (o.type === "job") {
+    // In the upright plane facing the usual view, pushed back a little: a bolt with depth.
+    const u = [-Math.SQRT1_2, Math.SQRT1_2, 0], w = o.r * 1.5, hgt = Math.max(1.1, o.h + 0.4), th = 0.32;
+    const B2 = [[0.62, 1], [0.16, 0.44], [0.47, 0.44], [0.33, 0], [0.84, 0.58], [0.53, 0.58], [0.74, 1]];
+    const poly = B2.map(([a, b]) => [o.x + u[0] * (a - 0.5) * w - th / 2 * Math.SQRT1_2, o.y + u[1] * (a - 0.5) * w - th / 2 * Math.SQRT1_2, z0 + b * hgt]);
+    solid(g, poly, [th * Math.SQRT1_2, th * Math.SQRT1_2, 0], color, opts);
+  } else solid(g, ngon(o, 6, o.r, z0, Math.PI / 6), up(o.h), color, opts);
+  const tz = o.type === "job" ? z0 + Math.max(1.1, o.h + 0.4) : o.type === "machine" ? z0 + Math.max(0.9, o.h) : z0 + o.h;
+  return { g, top: P(o.x, o.y, tz) };
 }
 
+// A platform: a slab from its parent's top to its own, its name painted on the floor along the edge
+// nearest the camera, the right way round.
 function slab(z, color) {
   const g = sv("g", { "data-key": z.key, class: "zone" });
-  const T = Z0, c = [[z.x, z.y], [z.x + z.w, z.y], [z.x + z.w, z.y + z.d], [z.x, z.y + z.d]];
-  const vp = css("--vp"), top = mix(vp, color, z.kind === "system" ? 0.2 : 0.1);
+  const T = z.top, Z = z.bottom, c = [[z.x, z.y], [z.x + z.w, z.y], [z.x + z.w, z.y + z.d], [z.x, z.y + z.d]];
+  const vp = css("--vp"), tint = { base: 0.05, system: 0.2, group: 0.3, callers: 0.1, never: 0.06 }[z.kind];
+  const top = z.kind === "base" ? mix(vp, css("--surface-1"), 0.5) : mix(vp, color, tint);
   const normals = [[0, -1, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0]];
   for (let i = 0; i < 4; i++) { if (dot(normals[i], B.F) <= 0) continue; const j = (i + 1) % 4;
-    g.append(sv("polygon", { points: pts([[...c[i], 0], [...c[j], 0], [...c[j], T], [...c[i], T]].map(p => P(...p))), fill: shade(top, light(normals[i]) - 0.18) })); }
-  if (B.F[2] > 0) g.append(sv("polygon", { points: pts(c.map(p => P(p[0], p[1], T))), fill: top, stroke: mix(vp, color, 0.55), "stroke-width": 1.2,
+    g.append(sv("polygon", { points: pts([[...c[i], Z], [...c[j], Z], [...c[j], T], [...c[i], T]].map(p => P(...p))), fill: shade(top, light(normals[i]) - 0.18) })); }
+  if (B.F[2] > 0) g.append(sv("polygon", { points: pts(c.map(p => P(p[0], p[1], T))), fill: top, stroke: mix(vp, color, z.kind === "base" ? 0.2 : 0.55), "stroke-width": 1.2,
     "stroke-dasharray": z.kind === "never" ? "5 4" : null }));
-  // The zone's name, painted on the floor along its front edge, the right way round.
   const edges = [0, 1, 2, 3].map(i => { const a = c[i], b2 = c[(i + 1) % 4]; return { a, b: b2, n: normals[i], d: dot([(a[0] + b2[0]) / 2 - bounds.cx, (a[1] + b2[1]) / 2 - bounds.cy, 0], B.F) }; });
   const e = edges.sort((p, q) => q.d - p.d)[0];
   let u = [e.b[0] - e.a[0], e.b[1] - e.a[1], 0]; const len = Math.hypot(u[0], u[1]); u = [u[0] / len, u[1] / len, 0];
@@ -411,16 +486,17 @@ function slab(z, color) {
   if (scr(u)[0] < 0) { u = [-u[0], -u[1], 0]; start = e.b; }
   const out = e.n, su = scr(u); let nn = out;
   if (su[0] * scr(nn)[1] - su[1] * scr(nn)[0] < 0) nn = [-nn[0], -nn[1], 0];
-  const fs = 0.62, inward = nn === out ? 0.3 : 0.3 + fs, sn = scr(nn);
+  const fs = z.kind === "base" ? 0.7 : z.kind === "group" ? 0.5 : 0.62, inward = nn === out ? 0.28 : 0.28 + fs, sn = scr(nn);
   const A = P(start[0] + u[0] * 0.55 - out[0] * inward, start[1] + u[1] * 0.55 - out[1] * inward, T);
   if (Math.abs(su[0] * sn[1] - su[1] * sn[0]) > 40 && B.F[2] > 0.12) {
     g.append(sv("text", { transform: `matrix(${su[0] / k} ${su[1] / k} ${sn[0] / k} ${sn[1] / k} ${A[0]} ${A[1]}) scale(${k})`, "font-size": fs,
-      "font-weight": 700, fill: mix(vp, color, z.kind === "system" ? 0.75 : 0.5), "font-family": "system-ui, sans-serif" }, z.title));
+      "font-weight": 700, fill: z.kind === "base" ? css("--muted") : mix(vp, color, z.kind === "callers" || z.kind === "never" ? 0.5 : 0.75), "font-family": "system-ui, sans-serif",
+      "letter-spacing": "0.02" }, z.title));
   }
   return g;
 }
 function ring(o, color, k, dash, op, w = 1.6) {
-  const ps = []; for (let i = 0; i <= 40; i++) { const a = i / 40 * 2 * Math.PI; ps.push(P(o.x + o.r * k * Math.cos(a), o.y + o.r * k * Math.sin(a), Z0 + 0.01)); }
+  const ps = []; for (let i = 0; i <= 40; i++) { const a = i / 40 * 2 * Math.PI; ps.push(P(o.x + o.r * k * Math.cos(a), o.y + o.r * k * Math.sin(a), o.z0 + 0.01)); }
   return sv("polyline", { points: pts(ps), fill: "none", stroke: color, "stroke-width": w, "stroke-dasharray": dash, opacity: op });
 }
 const matches = o => (o.name + " " + (o.system || "")).toLowerCase().includes(query);
@@ -432,6 +508,8 @@ function focusSet() {
   for (const a of arcs) { if (a.from === k) s.add(a.to); if (a.to === k) s.add(a.from); }
   return s;
 }
+const zoneColor = z => z.system ? css(slotOf(z.system)) : css("--neutral");
+const objColor = o => { const s = severity(o); return s === "critical" ? css("--critical") : s === "warning" ? css("--warning") : css("--obj"); };
 
 function render() {
   if (!$("#ws-scene").classList.contains("on")) return;
@@ -451,46 +529,57 @@ function render() {
     root.append(sv("line", { x1: ax[0], y1: ax[1], x2: bx[0], y2: bx[1], stroke: css("--axis-x"), "stroke-width": 1.4, opacity: 0.7 }),
       sv("line", { x1: ay[0], y1: ay[1], x2: by[0], y2: by[1], stroke: css("--axis-y"), "stroke-width": 1.4, opacity: 0.7 }));
   }
-  const zs = zones.filter(z => (z.kind !== "never" || overlays.never) && !hidden.has(z.key)).map(z => ({ z, d: dot([z.x + z.w / 2 - bounds.cx, z.y + z.d / 2 - bounds.cy, 0], B.F) })).sort((a, b) => a.d - b.d);
-  for (const { z } of zs) root.append(slab(z, z.kind === "system" ? css(slotOf(z.system)) : css("--neutral")));
-  const shown = [...objects.values()].filter(o => o.zone && !hidden.has(o.key) && !hidden.has(o.zone.key) && (o.kind !== "ghost" || overlays.never));
+  // Platforms: each on its parent, siblings back to front.
+  const drawZone = z => {
+    if (isHidden(z) || (z.kind === "never" && !overlays.never)) return;
+    root.append(slab(z, zoneColor(z)));
+    z.children.map(c => ({ c, d: dot([c.x + c.w / 2 - bounds.cx, c.y + c.d / 2 - bounds.cy, 0], B.F) })).sort((a, b) => a.d - b.d).forEach(({ c }) => drawZone(c));
+  };
+  drawZone(base);
+  const shown = [...objects.values()].filter(o => o.zone && !isHidden(o) && (o.kind !== "ghost" || overlays.never));
   const placed = new Map(), related = focusSet();
   const layer = sv("g");
-  for (const { o } of shown.map(o => ({ o, d: dot([o.x - bounds.cx, o.y - bounds.cy, 0], B.F) })).sort((a, b) => a.d - b.d)) {
-    const color = o.kind === "data" ? css(slotOf(o.system)) : o.person ? mix(css("--neutral"), css("--vp"), 0.35) : css("--neutral");
+  for (const { o } of shown.map(o => ({ o, d: dot([o.x - bounds.cx, o.y - bounds.cy, o.z0], B.F) })).sort((a, b) => a.d - b.d)) {
     const dim = related && !related.has(o.key);
-    const r = drawObject(o, color, { opacity: o.kind === "ghost" ? 0.4 : dim ? 0.28 : null, dashed: o.kind === "ghost" });
+    const r = drawObject(o, objColor(o), { opacity: o.kind === "ghost" ? 0.6 : dim ? 0.28 : null, dashed: o.kind === "ghost" });
     placed.set(o.key, r);
-    if (overlays.errors && o.errors) r.g.prepend(ring(o, css("--critical"), 1.35, "4 3", dim ? 0.3 : 1));
-    if (selected === o.key) r.g.prepend(ring(o, css("--select"), 1.22, null, 1, 2.4));
+    if (highlights.hand && o.byHand) r.g.prepend(ring(o, css("--critical"), 1.32, "3 3", dim ? 0.3 : 0.9, 1.4));
+    if (selected === o.key) r.g.prepend(ring(o, css("--select"), 1.2, null, 1, 2.6));
     layer.append(r.g);
   }
   root.append(layer);
-  if (overlays.arcs) { // who calls what, thicker for more calls
-    const ag = sv("g", { fill: "none", "stroke-linecap": "round" });
-    for (const a of arcs) {
+  if (overlays.arcs) { // who calls what: thicker for more calls; red into what's failing, blue for the selection
+    const ag = sv("g", { fill: "none", "stroke-linecap": "round" }), arcC = css("--arc");
+    const order = arcs.map(a => ({ a, hot: selected && (a.from === selected || a.to === selected) })).sort((x, y) => x.hot - y.hot);
+    for (const { a, hot } of order) {
       if (!placed.has(a.from) || !placed.has(a.to)) continue;
       const f = objects.get(a.from), t = objects.get(a.to), on = related ? related.has(a.from) && related.has(a.to) : true;
-      const z0 = Z0 + f.h, z1 = Z0 + t.h, mx = (f.x + t.x) / 2, my = (f.y + t.y) / 2, lift = Math.max(z0, z1) + 1.2 + Math.hypot(t.x - f.x, t.y - f.y) * 0.22, ps = [];
+      const z0 = f.z0 + f.h, z1 = t.z0 + t.h, mx = (f.x + t.x) / 2, my = (f.y + t.y) / 2, lift = Math.max(z0, z1) + 1.2 + Math.hypot(t.x - f.x, t.y - f.y) * 0.22, ps = [];
       for (let i = 0; i <= 24; i++) { const s = i / 24, u = 1 - s; ps.push(P(u * u * f.x + 2 * u * s * mx + s * s * t.x, u * u * f.y + 2 * u * s * my + s * s * t.y, u * u * z0 + 2 * u * s * lift + s * s * z1)); }
-      ag.append(sv("polyline", { points: pts(ps), stroke: css(slotOf(t.system)), "stroke-width": (1 + 3.5 * Math.sqrt(a.n / maxArc)).toFixed(2), opacity: on ? 0.75 : 0.08 }));
+      const stroke = hot ? css("--select") : severity(t) === "critical" ? css("--critical") : arcC;
+      ag.append(sv("polyline", { points: pts(ps), stroke, "stroke-width": (1.2 + 2.6 * Math.sqrt(a.n / maxArc)).toFixed(2), opacity: on ? (hot || stroke !== arcC ? 0.9 : 0.6) : 0.08 }));
     }
     root.append(ag);
   }
   svg.replaceChildren(root); // in the page before the labels, so their text can be measured
-  if (overlays.labels) { // names on dark pills, with the error and lifecycle marks beside them
+  if (overlays.labels) { // names on pills: dark, red for what's failing, blue for the selection; a check where the lifecycle is learned
     const lg = sv("g", { "font-size": 11, "font-family": "system-ui, sans-serif" });
     root.append(lg);
     for (const { o, p } of shown.map(o => ({ o, p: placed.get(o.key).top })).sort((a, b) => a.p[2] - b.p[2])) {
       if (related && !related.has(o.key)) continue;
-      const g = sv("g", { "data-key": o.key, transform: `translate(${p[0].toFixed(1)} ${(p[1] - 13).toFixed(1)})`, style: "cursor:pointer" });
-      const text = sv("text", { y: 4, "text-anchor": "middle", fill: o.kind === "ghost" ? css("--text-secondary") : css("--pill-text") }, o.name);
+      const sev = severity(o), sel = selected === o.key, ghost = o.kind === "ghost";
+      const bg = sel ? css("--select") : sev === "critical" ? css("--critical") : ghost ? css("--surface-2") : css("--pill");
+      const fg = sel || sev === "critical" ? "#ffffff" : ghost ? css("--text-secondary") : css("--pill-text");
+      const g = sv("g", { "data-key": o.key, transform: `translate(${p[0].toFixed(1)} ${(p[1] - 14).toFixed(1)})`, style: "cursor:pointer", opacity: ghost ? 0.85 : null });
+      const text = sv("text", { y: 4, "text-anchor": "middle", fill: fg, "font-weight": 500 }, o.name);
       g.append(text); lg.append(g);
-      const w = Math.max(24, text.getComputedTextLength() + 14), marks = [];
-      if (overlays.errors && o.errors) marks.push([css("--critical"), "!"]);
-      if (overlays.lifecycle && o.lifecycle) marks.push([css("--series-1"), "↻"]);
-      g.prepend(sv("rect", { x: -w / 2, y: -8, width: w, height: 16, rx: 4, fill: o.kind === "ghost" ? css("--surface-2") : css("--pill"), stroke: selected === o.key ? css("--select") : "none", "stroke-width": 2 }));
-      marks.forEach(([c, s], i) => { const cx = w / 2 + 9 + i * 17; g.append(sv("circle", { cx, cy: 0, r: 7.5, fill: c }), sv("text", { x: cx, y: 4, "text-anchor": "middle", fill: "#fff", "font-weight": 700, "font-size": 10 }, s)); });
+      const w = Math.max(24, text.getComputedTextLength() + 14);
+      g.prepend(sv("rect", { x: -w / 2, y: -8.5, width: w, height: 17, rx: 3.5, fill: bg }));
+      if (sev !== "clean") { const cx = w / 2 + 9; // never colour alone: a mark beside the name
+        g.append(sv("circle", { cx, cy: 0, r: 7.5, fill: sev === "critical" ? css("--critical") : css("--warning"), stroke: css("--vp"), "stroke-width": 1.5 }),
+          sv("text", { x: cx, y: 4, "text-anchor": "middle", fill: sev === "critical" ? "#fff" : "#0b0b0b", "font-weight": 800, "font-size": 10 }, "!")); }
+      if (highlights.lifecycle && o.lifecycle) g.append(sv("circle", { cx: 0, cy: 12, r: 6.5, fill: css("--pill"), stroke: css("--vp"), "stroke-width": 1.5 }),
+        sv("path", { d: "M-3 12l2 2.2 4-4.4", fill: "none", stroke: css("--pill-text"), "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }));
     }
   }
   renderGizmo();
@@ -542,7 +631,7 @@ function fit() {
 const frameAll = () => goTo(cam.yaw, cam.pitch, 1, 0, 0);
 function frameSelected() {
   const o = selected && objects.get(selected); if (!o || !o.zone) return;
-  const zoom = 2.2, k = S * zoom, d = [o.x - bounds.cx, o.y - bounds.cy, Z0 + o.h / 2];
+  const zoom = 2.2, k = S * zoom, d = [o.x - bounds.cx, o.y - bounds.cy, o.z0 + o.h / 2];
   goTo(cam.yaw, cam.pitch, zoom, -dot(d, B.R) * k, dot(d, B.U) * k);
 }
 
@@ -593,52 +682,71 @@ new ResizeObserver(() => { fit(); render(); }).observe($("#viewport"));
 
 function tipLines(o) {
   if (o.kind === "ghost") return [o.name, "never ran", o.why];
-  return [o.name, kindLabel(o) + (o.system ? " in " + o.system : ""), `${fmt(o.calls)} calls`, o.errors ? `⚠ ${fmt(o.errors)} answered with an error` : "",
-    o.lifecycle ? `↻ ${o.lifecycle.states.join(" → ")}` : ""];
+  const sev = severity(o);
+  return [o.name, (o.kind === "data" ? kindLabel(o) : TYPE[o.type]) + (o.system ? " in " + o.system : ""), `${fmt(o.calls)} calls`,
+    o.errors ? `${sev === "critical" ? "Critical" : "Warning"}: ${fmt(o.errors)} answered with an error (${pct(o.errors, o.calls)})` : "",
+    o.byHand ? `${fmt(o.byHand)} calls from a person's machine` : "", o.lifecycle ? `✓ lifecycle learned: ${o.lifecycle.states.join(" → ")}` : ""];
 }
+const pct = (a, b) => `${(100 * a / Math.max(1, b)).toFixed(a / Math.max(1, b) < 0.1 ? 1 : 0)}%`;
 
-(function overlaysMenu() {
-  const items = [["errors", "⚠", "Errors (answered 4xx or 5xx)"], ["lifecycle", "↻", "Lifecycles"], ["arcs", "⌒", "Who calls what"], ["labels", "A", "Names"],
-    ["never", "◌", "What never ran"], ["grid", "#", "Floor grid"]];
-  const m = $("#ovl-menu");
-  for (const [k, ic, label] of items) {
-    const cb = el("input", { type: "checkbox" }); cb.checked = overlays[k];
-    cb.addEventListener("change", () => { overlays[k] = cb.checked; render(); });
-    m.append(el("label", {}, el("span", { class: "ic" }, ic), el("span", { style: "flex:1" }, label), cb));
-  }
-  const btn = $("#ovl-btn");
+// Small symbols, shared by the menu, the legend and the outliner.
+const ico = (...kids) => sv("svg", { class: "ico", viewBox: "0 0 16 16", "aria-hidden": "true" }, ...kids);
+const ICON = {
+  store: () => ico(sv("ellipse", { cx: 8, cy: 3.5, rx: 5, ry: 1.8, fill: "none", stroke: "currentColor" }),
+    sv("path", { d: "M3 3.5v9c0 1 2.2 1.8 5 1.8s5-.8 5-1.8v-9M3 6.5c0 1 2.2 1.8 5 1.8s5-.8 5-1.8M3 9.5c0 1 2.2 1.8 5 1.8s5-.8 5-1.8", fill: "none", stroke: "currentColor" })),
+  service: () => ico(sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z", fill: "none", stroke: "currentColor" })),
+  machine: () => ico(sv("path", { d: "M3 3h2.6v10H3zM6.7 3h2.6v10H6.7zM10.4 3H13v10h-2.6z", fill: "none", stroke: "currentColor" })),
+  job: () => ico(sv("path", { d: "M9.5 1.5 3.5 9h4l-1 5.5 6-7.5h-4z", fill: "none", stroke: "currentColor", "stroke-linejoin": "round" })),
+  ghost: () => ico(sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z", fill: "none", stroke: "currentColor", "stroke-dasharray": "2 2" })),
+  zone: () => ico(sv("path", { d: "M2 6 8 3l6 3-6 3z M2 6v3l6 3 6-3V6", fill: "none", stroke: "currentColor" })),
+  severity: () => ico(sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5z", fill: "var(--critical)" }), sv("path", { d: "M8 1.5 2.4 4.7v6.6L8 14.5z", fill: "var(--warning)" })),
+  lifecycle: () => ico(sv("circle", { cx: 8, cy: 8, r: 6.5, fill: "var(--pill)" }), sv("path", { d: "M5 8.2l2 2.1 4-4.4", fill: "none", stroke: "var(--pill-text)", "stroke-width": 1.6, "stroke-linecap": "round" })),
+  hand: () => ico(sv("circle", { cx: 8, cy: 8, r: 6, fill: "none", stroke: "var(--critical)", "stroke-width": 1.6, "stroke-dasharray": "2.2 2" })),
+};
+const iconFor = o => o.kind === "ghost" && o.type !== "job" ? ICON.ghost() : ICON[o.type]();
+
+// Highlights: what the objects show. View: what else is drawn.
+(function highlightsMenu() {
+  const HL = [["severity", "Errors", "Amber: some calls answered with an error. Red: a tenth or more, or any server error."],
+    ["lifecycle", "Lifecycle learned", "A check under the name: the states and the changes between them are known, and the mock enforces them."],
+    ["hand", "Reached by hand", "A dashed red ring: some calls came from a person's own machine, not a system."]];
+  const VIEW = [["arcs", "Who calls what"], ["labels", "Names"], ["never", "What never ran"], ["grid", "Floor grid"]];
+  const m = $("#ovl-menu"), btn = $("#ovl-btn");
+  const count = () => { btn.textContent = `Highlights: ${HL.filter(([k]) => highlights[k]).length}/${HL.length} ▾`; };
+  const row = (store, k, icon, label, help) => {
+    const cb = el("input", { type: "checkbox" }); cb.checked = store[k];
+    cb.addEventListener("change", () => { store[k] = cb.checked; count(); renderOutliner(); render(); renderProps(); });
+    return el("label", { title: help || null }, icon, el("span", { style: "flex:1" }, label), help ? el("span", { class: "faint", "aria-hidden": "true", title: help }, "ⓘ") : null, cb);
+  };
+  m.append(el("div", { class: "menu-h" }, "Highlights"), ...HL.map(([k, label, help]) => row(highlights, k, ICON[k](), label, help)),
+    el("div", { class: "menu-h" }, "View"), ...VIEW.map(([k, label]) => row(overlays, k, el("span", { class: "ic" }), label)));
+  count();
   btn.addEventListener("click", () => { const open = m.hidden; m.hidden = !open; btn.setAttribute("aria-expanded", String(open)); });
   document.addEventListener("click", e => { if (!e.target.closest(".vp-menu")) { m.hidden = true; btn.setAttribute("aria-expanded", "false"); } });
 })();
 
 // ------------------------------------------------------------------------------------------------
 // Outliner and properties.
-const ICON = {
-  data: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("ellipse", { cx: 8, cy: 3.5, rx: 5, ry: 1.8, fill: "none", stroke: "currentColor" }),
-    sv("path", { d: "M3 3.5v9c0 1 2.2 1.8 5 1.8s5-.8 5-1.8v-9M3 6.5c0 1 2.2 1.8 5 1.8s5-.8 5-1.8M3 9.5c0 1 2.2 1.8 5 1.8s5-.8 5-1.8", fill: "none", stroke: "currentColor" })),
-  caller: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z", fill: "none", stroke: "currentColor" })),
-  ghost: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("path", { d: "M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z", fill: "none", stroke: "currentColor", "stroke-dasharray": "2 2" })),
-  zone: () => sv("svg", { class: "ico", viewBox: "0 0 16 16" }, sv("path", { d: "M2 6 8 3l6 3-6 3z M2 6v3l6 3 6-3V6", fill: "none", stroke: "currentColor" })),
-};
-// Legend: each system's colour, named (identity is never colour alone: every object carries its name too).
-$("#legend").append(...systems.map(s => el("span", {}, el("span", { class: "swatch", style: `background:var(${slotOf(s)})` }), s)),
-  el("span", { class: "faint" }, ICON.data(), "data"), el("span", { class: "faint" }, ICON.caller(), "caller"), el("span", { class: "faint" }, "height: how often it's used"));
+// Legend: shape is the type, colour the state (with a mark beside the name), the platform the system.
+const swatch = v => el("span", { class: "swatch", style: `background:var(${v})` });
+$("#legend").append(...["store", "service", "machine", "job"].map(t => el("span", {}, ICON[t](), TYPE[t])),
+  el("span", {}, swatch("--obj"), "no errors"), el("span", {}, swatch("--warning"), "warning"), el("span", {}, swatch("--critical"), "critical"),
+  el("span", { class: "faint" }, "platforms: systems · height: how often it's used"));
 function eye(key) { return el("button", { class: "eye", "aria-label": hidden.has(key) ? "Show" : "Hide", "data-eye": key, title: hidden.has(key) ? "Show" : "Hide" }, hidden.has(key) ? "◡" : "◉"); }
 function renderOutliner() {
-  const ul = el("ul");
-  for (const z of zones) {
+  const objRow = (o, lvl) => { const sev = severity(o);
+    return el("li", {}, el("div", { class: "row" + (selected === o.key ? " sel" : "") + (hidden.has(o.key) ? " hidden" : ""), style: `--lvl:${lvl}`, "data-key": o.key },
+      iconFor(o), el("span", { class: "name" }, o.name),
+      sev !== "clean" ? el("span", { class: "sev " + sev, title: `${fmt(o.errors)} answered with an error (${pct(o.errors, o.calls)})` }, "!") : null,
+      el("span", { class: "n" }, o.calls ? fmt(o.calls) : ""), eye(o.key))); };
+  const zoneRow = (z, lvl) => {
     const sub = el("ul");
-    for (const o of z.items) {
-      if (query && !matches(o)) continue;
-      sub.append(el("li", {}, el("div", { class: "row" + (selected === o.key ? " sel" : "") + (hidden.has(o.key) ? " hidden" : ""), style: "--lvl:1", "data-key": o.key },
-        ICON[o.kind](), el("span", { class: "name" }, o.name), o.errors ? el("span", { class: "err", title: `${o.errors} answered with an error` }) : null,
-        el("span", { class: "n" }, o.calls ? fmt(o.calls) : ""), eye(o.key))));
-    }
-    ul.append(el("li", {}, el("div", { class: "row" + (selected === z.key ? " sel" : "") + (hidden.has(z.key) ? " hidden" : ""), style: "--lvl:0", "data-key": z.key },
-      z.kind === "system" ? el("span", { class: "swatch", style: `background:var(${slotOf(z.system)})` }) : ICON.zone(),
-      el("span", { class: "name" }, z.title), el("span", { class: "n" }, z.items.length), eye(z.key)), sub));
-  }
-  $("#outliner").replaceChildren(ul);
+    for (const c of z.children) sub.append(zoneRow(c, lvl + 1));
+    for (const o of z.own) if (!query || matches(o)) sub.append(objRow(o, lvl + 1));
+    return el("li", {}, el("div", { class: "row" + (selected === z.key ? " sel" : "") + (hidden.has(z.key) ? " hidden" : ""), style: `--lvl:${lvl}`, "data-key": z.key },
+      z.system ? swatch(slotOf(z.system)) : ICON.zone(), el("span", { class: "name" }, z.title), el("span", { class: "n" }, z.items.length), eye(z.key)), sub);
+  };
+  $("#outliner").replaceChildren(el("ul", {}, zoneRow(base, 0)));
 }
 $("#outliner").addEventListener("click", e => {
   const eb = e.target.closest("[data-eye]");
@@ -658,7 +766,7 @@ function renderProps() {
   const parts = [];
   if (o.items) {
     const calls = o.items.reduce((a, x) => a + (x.calls || 0), 0), errs = o.items.reduce((a, x) => a + (x.errors || 0), 0);
-    parts.push(sec("Zone", true, kv([["Name", o.title], ["Holds", `${o.items.length} ${o.kind === "callers" ? "callers" : o.kind === "never" ? "flows" : "kinds of data"}`], ["Calls", fmt(calls)],
+    parts.push(sec("Zone", true, kv([["Name", o.title], ["Holds", `${o.items.length} ${o.kind === "callers" ? "callers" : o.kind === "never" ? "flows" : o.kind === "base" ? "things" : "kinds of data"}`], o.children.length ? ["Layers", o.children.map(c => c.title).join(", ")] : null, ["Calls", fmt(calls)],
       errs ? ["Errors", el("span", { class: "err" }, fmt(errs))] : null])),
       sec("Contents", true, el("table", { class: "t" }, el("tbody", {}, o.items.map(x => el("tr", { class: "click", "data-sel": x.key }, el("td", {}, x.name), el("td", { class: "num" }, x.calls ? fmt(x.calls) : "")))))));
   } else if (o.kind === "ghost") {
@@ -668,7 +776,11 @@ function renderProps() {
       sec("What it calls", true, el("table", { class: "t" }, el("tbody", {}, o.ops.slice().sort((a, b) => b.n - a.n).map(({ u, n }) =>
         el("tr", {}, el("td", {}, el("code", {}, u.operation), el("div", { class: "faint" }, u.system)), el("td", { class: "num" }, fmt(n))))))));
   } else {
-    parts.push(sec("Object", true, kv([["Name", o.name], ["System", [el("span", { class: "swatch", style: `background:var(${slotOf(o.system)})` }), o.system]], ["Calls", fmt(o.calls)],
+    const sev = severity(o), card = (cls, icon, text) => el("div", { class: "status-card " + cls }, icon, el("span", {}, text));
+    if (o.errors) parts.push(card(sev === "clean" ? "" : sev, ICON.severity(), `${sev === "critical" ? "Critical" : sev === "warning" ? "Warning" : "Errors"}: ${fmt(o.errors)} of ${fmt(o.calls)} calls answered with an error (${pct(o.errors, o.calls)})${o.serverErrors ? `, ${fmt(o.serverErrors)} from the server` : ""}`));
+    if (o.lifecycle) parts.push(card("", ICON.lifecycle(), `Lifecycle learned: ${o.lifecycle.states.length} states; the mock enforces it`));
+    if (o.byHand) parts.push(card("", ICON.hand(), `${fmt(o.byHand)} calls from a person's own machine`));
+    parts.push(sec("Object", true, kv([["Name", o.name], ["Type", [ICON[o.type](), " ", TYPE[o.type]]], ["System", [el("span", { class: "swatch", style: `background:var(${slotOf(o.system)})` }), o.system]], ["Calls", fmt(o.calls)],
       ["Errors", o.errors ? el("span", { class: "err" }, `${fmt(o.errors)} answered with an error`) : "none"], o.entity ? ["Fields", `${o.entity.fields} (types.ts: ${o.entity.type})`] : null])));
     if (o.lifecycle) parts.push(sec("Rules: lifecycle", true, el("div", { class: "chips" }, o.lifecycle.states.map(s => el("span", { class: "state-pill" }, s))),
       el("p", { class: "muted", style: "margin:6px 0" }, "In each state, offer only the changes seen leading out of it."), el("button", { class: "vp-btn", "data-flow": o.key }, "Open in Flows")));
@@ -786,7 +898,7 @@ function renderExplorer() {
     for (const u of ops) { const [m, p] = u.operation.split(" "); rows.push(el("div", { class: "row", style: "--lvl:1", "data-op": u.operation, "data-sys": s, title: `${u.calls} calls` }, el("span", { class: `meth ${m}` }, m), el("span", { class: "mono" }, p))); }
   }
   rows.push(el("div", { class: "grp" }, "Screens (preview)"));
-  for (const o of [...objects.values()].filter(o => o.kind === "data" && o.entity)) rows.push(el("div", { class: "row", style: "--lvl:0", "data-ent": o.key }, ICON.data(), o.name, el("span", { class: "faint" }, ` ${o.system}`)));
+  for (const o of [...objects.values()].filter(o => o.kind === "data" && o.entity)) rows.push(el("div", { class: "row", style: "--lvl:0", "data-ent": o.key }, ICON.store(), o.name, el("span", { class: "faint" }, ` ${o.system}`)));
   $("#explorer").replaceChildren(...rows);
 }
 $("#explorer").addEventListener("click", e => {
