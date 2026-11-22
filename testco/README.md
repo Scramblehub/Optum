@@ -373,6 +373,34 @@ record created for it, or a search whose result its next call uses); each step s
 known before it; and a value is only a copy or lookup if its source varies (a field that is always 0
 explains nothing). Pseudonymised recordings give the same plan. Checked by the `testco_plan` ctest.
 
+**Other kinds of case.** Not every component works on orders. The plan says which kind of record
+its cases are and why (`case_choice`): named with `--case "forms records"`, or by evidence (the
+collection the target itself reads whose records' unique values turn up in its later calls),
+else the model's workflow case. Records are found in common API shapes (ids under `id`, `Id` or
+`ID`; lists bare or wrapped under `list`, `records`, `data`, `items` or `results`; spreadsheet rows
+`{"id", "fields"}`), query parameters and a request's own `x-` headers are values like a body's,
+and a write that happens only when an earlier search found nothing is a branch of one path, not a
+second path (docs/plans/generator.md, "Case kinds").
+
+```sh
+optum plan-service --model model.json --recordings testco/recordings --deployment testco/deployment.json \
+  --target py:leads_sync
+```
+
+Stage 2's leads script (38 sign-up form responses in the recordings, all on the main path) plans as
+what it does: `forms records` by evidence (the values of 38 of the 38 responses it read turn up in
+its later calls); search the CRM with the response's email (`query.where[0].value`, a copy); create
+the contact **only if the search found nothing** (made for 18, skipped for the 20 the CRM knew),
+with `firstName`, `lastName` and `emailAddress` copied and `description` the pattern
+`Signed up through the website form (heard via {record.how_did_you_hear})` (and the header
+`x-skip-duplicate-check: true`); append the Leads row with the response's fields and
+`response_id` copied from its `Id`. Two questions: the branch (confirm the rule), and the trigger
+(nothing in the recordings starts it; it read the responses table 4 times). The script trims and
+lower-cases each email; the recorder does the same before it pseudonymises, so these recordings
+can't show it and the plan says copy. Where the recordings do show it (the `testco_plan_cases`
+fixture), the copy is said to be trimmed and lower-cased, and generated so. Its plan:
+[`testco/generated/leads.plan.md`](generated/leads.plan.md).
+
 ## The function store (`optum store`)
 
 The generator copies proven code rather than writing new logic (docs/plans/generator.md). The store
@@ -420,6 +448,16 @@ default) records each write as a draft instead of making it. The `testco_generat
 generated code with stand-in clients: its accounting calls for an order equal the ones the n8n flow
 was recorded making for it.
 
+**A polling service.** For the leads script (`testco/stages/leads-answers.json`; generated into
+`testco/generated/leads`) the trigger answer is `{"poll": ...}`: the service reads the responses
+table every hour for responses after its cursor (`where=(Id,gt,{last})`), claims each by its id,
+does the work, and moves the cursor past it only once it is done (a failure is retried by the next
+poll; a migration adds the cursor's table). The work: read the response by id, search the CRM by
+its email (query parameters from the plan), create the contact only if the search found nothing
+(`found()`: a count, or a list bare or wrapped, the plan's rule), append the Leads row. REST
+systems can send credentials as headers (`headers_env`: the forms tool's token, the spreadsheet's
+bearer key); the store's `rest_json` takes query parameters and headers.
+
 ## Stage 1, generated (`testco/stages/generated.py`)
 
 The same stage, with the replacements Optum generated (`testco/generated/`: each service with its
@@ -466,9 +504,25 @@ optum replay run --service testco/generated/orders --mirror mirror.json
 Each order starts from the state the old component started from (its record as known just before
 the old component's first step) and its recorded payment event. Reads are answered from the
 recordings (the order by id from its snapshot; any other read from a recorded response to the same
-call, by any client); a read they can't answer makes the order **not covered**, never passed. Writes
-are captured, not made, and answer what the old component's matching write got back. Nothing is
-sent to any system.
+call, by any client, with the same query parameters; where the same call was recorded more than
+once, the response recorded when the old component made it for that case); a read they can't
+answer makes the order **not covered**, never passed. Writes are captured, not made, and answer
+what the old component's matching write got back. Nothing is sent to any system.
+
+The same for a case that isn't an order: the generated leads service replays **38 of 38** recorded
+form responses as equivalent to what `py:leads_sync` wrote (a CRM contact for the 18 the CRM didn't
+know, none for the 20 it did, and the Leads row for each), at 100% coverage:
+
+```sh
+optum replay prepare --model model.json --recordings testco/recordings --deployment testco/deployment.json \
+  --target py:leads_sync -o leads-mirror.json
+optum replay run --service testco/generated/leads --mirror leads-mirror.json
+```
+
+Checked on a hand-made fixture by the `testco_plan_cases` ctest (and `plan cases:` unit tests):
+form responses chosen over the model's orders, the branch, a normalised email, spreadsheet rows as
+cases; the generated service polls and replays 5 of 5; without its branch it is caught on the two
+people the CRM knew.
 
 On the test company's recordings: the generated orders service replays **25 of 25** orders the n8n
 flow handled as equivalent (the same three writes, in order, with the same values), at 100%
