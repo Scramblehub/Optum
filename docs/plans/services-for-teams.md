@@ -202,6 +202,68 @@ becomes a plan:
 5. **Verdict:** confirmed, rejected (with the first difference), or not covered, each with how much
    of the partition's units the replay exercised.
 
+## Starting with one team, not the whole company
+
+From conversations with people in the field (2026-11-22): an engagement should start with one branch
+or team's part of the business, not the whole company. A whole-company rebuild is too big to trust,
+and the teams shouldn't share systems anyway: security has no business in the accounting software,
+and accounting has none in security's tools.
+
+So an engagement's scope is **one team's units**, and the rest of the company stays as it is:
+- **Recording is scoped too:** only the tools and glue that team's cases touch, and only the actors the
+  org mapping puts in that team. Nothing else is recorded or analysed, which also keeps the access
+  Optum needs small ([access-and-permissions.md](access-and-permissions.md)).
+- **What gets generated:** that team's service (or two, if a floor splits them), linked to the rest of
+  the company through the identity registry and contracts. Untouched tools are reached through
+  adapters, as kept SaaS are.
+- **Later teams join the same model:** each new engagement adds units and re-runs the search with the
+  existing services fixed. A later team never forces an earlier one to move, unless the company
+  accepts a move that the move drill has proved.
+
+The search above works unchanged on a scope: the units outside it are pinned to "existing system".
+
+## Overviews: management, and IT and security
+
+Each team's service is simple because it shows only that team's work. Two groups need to see across
+the services. Both get read-only views that span the services, with access granted per view and
+logged in the audit chain.
+
+**Management** gets raw numbers per team and per flow, with no scores or rankings of people (the
+rules of [capabilities.md §8](capabilities.md)):
+- cases, cycle times and where cases wait;
+- error rates;
+- cost per month, against the SaaS it replaced;
+- before and after for each stage: services paid for, places a customer is kept, lines of glue;
+- the stages under way, and their checks.
+
+**IT and security** see the boundaries and what crosses them:
+- every service with its separation degree, credentials and owner;
+- the access surface for each sensitive class (who could read it, against who did);
+- the audit chains, and whether each verifies;
+- the drills' last results: restore, outage, breach, move;
+- sync links and their staleness;
+- kept SaaS and their adapters;
+- anything that breaks a floor, flagged.
+
+These overviews are generated with the services, from the same model, so they can't drift from
+what runs. Neither view can change data in the team services. Changes go through the services and
+their approvals.
+
+## A demo company for prospective customers
+
+The test company becomes the demo: a made-up business, run end to end, to show a prospect what an
+engagement looks like:
+1. its sprawl;
+2. Optum learning it;
+3. one team's stage through the five steps;
+4. the team's new service;
+5. the overviews;
+6. the before and after numbers.
+
+The demo is generated (`demo/` today holds a recorded slice; it grows into a scripted run that a
+prospect can watch or click through in the suite, served by `optum serve`). It uses only made-up
+data and no real company's name or branding.
+
 ## Rolling out across teams
 
 Each service follows the [five stage steps](phase3.md) (shadow, parallel, switch, fallback,
@@ -247,6 +309,8 @@ on the front.
 | 7 | `feat/generate-partition` | Generate a partition's services from the model: per-service stores, contracts, outbox, typed clients, per-service audit chains | 2–3 weeks |
 | 8 | `feat/partition-drills` | Replay, outage, breach and move drills on a mirror, with verdicts and coverage | 1–2 weeks |
 | 9 | Suite and console | A Services view in the builder's suite (services as platforms, boundaries as walls labelled with their degree), and the measures per partition in the console | with 4 and 8 |
+| 10 | `feat/overviews` | The management and the IT/security overviews, generated with the services, read-only, access per view audited | with 7 |
+| 11 | `feat/demo-company` | The demo: the grown test company run as a scripted, clickable engagement for prospects, one team's stage end to end | after 8 |
 
 **Gate:**
 - On the grown test company, every hard constraint in the answer key is found and every trap is
@@ -277,5 +341,7 @@ on the front.
   separate services.
 - **The grown test company's shape:** the five teams, the EU subsidiary and the HR store above, or
   a business type the interviews point to.
+- **The first team for the demo:** which part of the made-up business to stage first (proposed:
+  customer care: leads, VIPs and the help desk; it touches personal data but not money or tax).
 - **Thresholds:** the minimum coverage before a unit is placed, and the minimum team size for team
   numbers (5 by default, as in capabilities.md).
