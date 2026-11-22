@@ -266,7 +266,7 @@ checks keep its precision ≥ 99% with no false link.
 Approvals: two people for switch and retire (personal data moves); on the test bench, `--test-bench`
 uses the automated approver, in a separate test-bench log, marked as such.
 
-**First run (2026-11-22):** import (139 responses, 264 VIP rows; link precision 1.0, recall 0.979, no
+**First run (2026-11-21):** import (139 responses, 264 VIP rows; link precision 1.0, recall 0.979, no
 false link), shadow with two days (16 sign-ups agreeing, the VIP lists equal), switch, a live day,
 fallback with a day on the old tools, switch again, a live day, retire, two days after: 62 sign-ups
 by 59 people, each one CRM contact; 251 VIPs; 17 staff notes kept; every check green at every step.

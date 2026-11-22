@@ -1,8 +1,9 @@
 # Plan: the suite as the workbench for the new frontend
 
-*Draft of 2026-11-22, for review before anything is built. Extends [builders-suite.md](builders-suite.md):
-the suite stops being only a page about what Optum learned and becomes the place where a team's new
-frontend is built, compared with what it replaces, and checked live against the model.*
+*Draft of 2026-11-21, revised the same day after an independent critique. For review before anything
+is built. Extends [builders-suite.md](builders-suite.md): the suite stops being only a page about what
+Optum learned and becomes the place where a team's new frontend is built, compared with what it
+replaces, and checked live against the model.*
 
 ## What it's for
 
@@ -13,106 +14,157 @@ the contract, the rules, a mock back end and a preview (the Develop workspace). 
 - a real project to build the frontend in, with an editor they already use;
 - being told, on the rendered page itself, where the frontend breaks the model's rules.
 
-## The order (agreed 2026-11-22)
+## The order (agreed 2026-11-21)
 
 | # | Piece | Gives |
 |---|---|---|
 | 1 | `proposal.json` per stage, and the Compare workspace | today and the proposal side by side, with their numbers |
-| 2 | A workspace per stage, and `./suite --dev` | a real frontend project, with hot reload, inside the suite's preview |
-| 3 | Live checks, marked on the preview; then a language server for the editor | problems shown at the element and at the line |
-| 4 | A canary step and a live A/B split | real cases on the new side, measured per side, before the switch |
+| 2 | A workspace per team front end, and `./suite --dev` | a real frontend project, with hot reload, inside the suite's preview |
+| 3 | Checks marked on the preview and as editor links; a language server only if builders ask | problems shown at the element and at the line |
+| 4 | A canary step, measured per side | real cases on the new side before the switch |
 
 ## 1. The proposal and the Compare workspace
 
-**`proposal.json`**, one per stage, written by the core from what already exists (the model, the
-plan, replay, cost, before/after, `optum link`); the suite only draws it:
+**`proposal.json`**, one per stage, written by the core from what already exists: the model, the
+plan, replay, cost, `optum link`, and the before and after figures. The period slicing that
+`testco/before_after.py` does today moves into `optum model --compare`, so a product artifact
+doesn't depend on a test script. The suite only draws it:
 
 | Part | Today | Proposed | From |
 |---|---|---|---|
-| flow | the recorded process: steps, actors, systems, waits | the planned flow | the model's workflows; the plan |
+| flow | the recorded process: steps, actors (by role), systems, waits | the planned flow | the model's workflows; the plan |
 | systems | tools, glue, subscriptions | services, kept tools behind adapters | the deployment; the plan |
-| numbers | cases, median time per step, errors, cost a month, places a customer is kept, lines of glue | the same, from the replay or the shadow run | replay, reconcile, `optum cost`, `before_after.py` |
+| numbers | cases, median time per step, errors, cost a month, places a customer is kept, lines of glue | the same, from the replay or the shadow run | replay, reconcile, `optum cost`, `optum model --compare` |
 | agreement | | per case: agrees, differs (first difference), not covered | reconcile, replay |
 | frontend shape | the actions each role takes today, and where | the screens and actions each role needs; per state, the allowed actions; dropped, kept and new | lifecycles, roles, recorded sessions |
 | backend shape | | services, endpoints, stores, contracts with kept systems; what the platform adds; records moving by identity | the plan, the platform, the import |
 
-Every number carries its basis (measured, replayed, assumption), as the cost model's do.
+Every number carries its basis (measured, replayed, assumption, illustrative), as the cost model's
+do.
 
 **The Compare workspace**: two panes, today on the left and the proposal on the right, in the
 Scene's style (platforms per system; retired tools as ghosts on the right) or as Flow maps, the
 camera linked between them. Between the panes, the deltas: a step gone, a hand-off removed, a wait
 shortened, a copy of a customer gone; each clickable to its evidence. The frontend and backend
-shapes are lists beside the panes, each item marked dropped, kept or new. It works without a server
-(the data in the page), so it can be sent as a file or shown in a demo.
+shapes are lists beside the panes, each item marked dropped, kept or new.
+
+**Exporting it is a separate, safer build.** Inside the company's suite, Compare shows everything the
+viewer's role allows. A file meant to leave the company (for a demo, a board pack, an agency) is a
+separate export:
+- aggregates only: no case ids, no tokens, no per-case agreement;
+- the minimum group size applied per step as well as per team, so a step done by one approver never
+  shows that person's waits;
+- made only under a recorded approval.
 
 ## 2. The workspace and the dev environment
 
-One folder per stage, owned by the team building it:
+**One workspace per team front end**, not per stage: customer care's screens span the lists (stage 2),
+the help desk (5) and the CRM (6), and one project should cover them.
 
-```
-work/<stage>/
-  proposal.json        the proposal (generated; read-only)
-  contracts/           openapi.json, types.ts (generated; read-only)
-  backend/             the generated service (read-only; regenerated from the plan)
+```text
+work/<team-frontend>/
+  workspace.json       the stages and contract versions it builds on
+  proposals/           each stage's proposal.json (generated; read-only)
+  contracts/           openapi.json and types.ts per service, versioned (generated; read-only)
   frontend/            the team's project (theirs: Optum never writes here after the scaffold)
-  checks/              the last check results (generated)
+  checks/              the last check results, and suppressions with their reasons (theirs)
+work/backends/<service>/
+  generated/           a generated service (read-only; regenerated from its plan)
+  owned/               a hand-built service, where a plan isn't complete yet (theirs: never regenerated over)
 ```
 
-`./suite --dev <stage>` scaffolds `frontend/` once (Vite and TypeScript, the generated client wired
-to the mock back end, plain screens per entity to replace or throw away), runs Vite's dev server,
-and shows it in the suite's preview pane with hot reload. The mock back end enforces the learned
-lifecycles as today. Generated files are never edited by hand: a change to them is a change to the
-plan.
+A regeneration that changes a contract produces a new contract version. The workspace keeps building
+against the version it names until someone moves it, and the suite shows what changed between the
+two.
 
-## 3. Live checks, on the page and in the editor
+`./suite --dev <team-frontend>` scaffolds `frontend/` once and runs its dev server in the suite's
+preview pane, with hot reload, against the mock back end, which enforces the learned lifecycles as
+today:
+- **Stack:** Vite, TypeScript and Preact (small, JSX, so elements can be traced to their source:
+  §3). The company can replace it with the framework its team uses, as long as the framework uses
+  JSX or templates.
+- **No downloads at the customer:** the template ships vendored with Optum, with a pinned lockfile.
+  Installing reaches only the customer's own package mirror, or nothing. Pulling packages from the
+  internet inside a customer's network is a supply-chain risk and usually against their egress rules.
+- **Plain screens to start:** the scaffold makes a screen per entity, to replace or throw away.
 
-**Knowing where each element came from.** A small Vite plugin stamps each element in dev builds with
-its source file and line (`data-optum-src`), as React's dev tools do. A script in the preview tags
-each request with the element that sent it. Optum's JS/TS frontend already reads TypeScript, so the
-static side (which component calls which endpoint, with which fields) comes from the graph.
+## 3. Checks, on the page and in the editor
 
-**What's checked**, after each compile or when someone presses Check:
+**Knowing where each element came from.**
+- A dev-build plugin stamps each JSX element with its source file and line (`data-optum-src`).
+- Static analysis gives each component's calls, with their endpoints and fields: Optum's JS/TS
+  frontend reads TypeScript and JSX.
+- At runtime, a request is tied to the element that sent it where that's direct (a click handler that
+  calls the API). Across awaits, timers or shared data hooks, the tie is marked **probable**, never
+  certain.
+- The first version places findings by static call site only. Runtime placement comes second.
 
-| Check | Caught |
-|---|---|
-| contract | a call to an endpoint or field the contract doesn't have; a field sent with the wrong type |
-| lifecycle | a control that offers a change the lifecycle forbids in that state (the mock's 409, caught before anyone clicks) |
-| coverage | an action a role needs (from the proposal's frontend shape) that no screen offers |
-| states | an empty, loading or error state the screen doesn't handle (the back end's errors are known) |
-| accessibility | controls without labels, contrast below the baseline, focus that can't be reached |
-| identity | a screen that keys people by name instead of their identity key |
+**What's checked**, after each compile or when someone presses Check, each with its tier:
+
+| Check | Caught | Tier |
+|---|---|---|
+| contract | a call to an endpoint or field the contract doesn't have; a field sent with the wrong type | error |
+| lifecycle | a control that offers a change never seen in that state (the mock's 409) | warning, with how many cases the lifecycle rests on: a rare but real transition may simply not have come round yet |
+| coverage | an action a role needs (from the proposal) that no screen offers | warning; dormant scope is listed apart, as unknown |
+| states | an empty, loading or error state the screen doesn't handle (the back end's errors are known) | warning |
+| accessibility | controls without labels, contrast below the baseline, focus that can't be reached | error for labels and focus, warning for contrast |
+| identity | a list or lookup keyed by a person's name where the contract offers an identity key | warning (a name shown, or a name search box, is fine and not flagged) |
+
+**Suppressing a finding** is allowed, with a reason, kept in the workspace's `checks/` and shown in
+reviews. **Before a check ships**, a test frontend in the test company is seeded with known faults
+and known non-faults, and the check's precision is measured on it. A check below 90% precision stays
+off by default.
 
 **Shown where it is.** Each finding becomes an outline and a badge on the live preview, at the
-element, in the Scene's marks (red for errors, amber for warnings, never colour alone). The same
-finding is a diagnostic in the editor at the file and line; clicking either jumps to the other.
-Findings the element map can't place (a missing screen) are listed apart.
+element, in the Scene's marks (red for errors, amber for warnings, never colour alone). Probable
+placements are dashed. Findings that can't be placed (a missing screen) are listed apart.
 
-**The editor.** No IDE of our own: the checks run as a language server, so VS Code (and any editor
-speaking LSP) shows them like a linter's. The suite keeps its light editor for quick edits, and
-every mark has an "open in editor" link (`vscode://file/...:line`).
+**The editor.** The suite's light editor for quick edits, and every finding has an "open in editor"
+link (`vscode://file/...:line`). The findings are also written as JSON for any tool to read. A
+language server, in the C++ core, comes only if builders ask for diagnostics inside the editor.
 
-## 4. A/B: a canary between shadow and switch
+## 4. Canary: a share of real cases on the new side
 
-The five steps gain an optional sixth, between reconcile and switch: **canary**. The recording proxy
-routes a share of cases to the new side (a percentage, or named customers or staff, by their
-pseudonymous tokens); everything else stays on the old side, which keeps its role as the record for
-those cases. The suite shows each side's numbers live (cases, time per step, errors, agreement
-where both saw a case) with the same basis rules. Fallback still moves everyone back in one step,
-and a canary needs the same approvals as a switch, for its share.
+**Where it applies.** Only for entities where a case stays on one side for its whole life, as the
+core works out per entity ([services-for-teams.md](services-for-teams.md)). The stages table in
+[stages-3-7.md](stages-3-7.md) gives a first reading: new orders in the shop qualify; help desk
+tickets and CRM contacts don't.
 
-A canary only makes sense where a case belongs to one side for its whole life (a sign-up, an
-order); where the same record is edited from both sides, the stage's one-owner rule says no, and
-the plan says why.
+**Who routes, and where.** Not Optum. The recording proxy stays passive, and holds no routing power and
+no keys. The split runs where the company already routes traffic: its gateway, load balancer or
+feature-flag service.
+- Optum proposes the rule: which cases, what share, how a case is assigned.
+- The company's operator applies it, under the same approvals as a switch.
+- Assigning by a person needs their pseudonym, so it runs in a component the company owns and holds
+  the key for. The key is never in the proxy at a customer (the test company mounts it there only
+  because it is the test bench).
+
+**A fair comparison.**
+- **Assignment is random by default:** a hash of the case id. Routing named customers or staff is a
+  **pilot**, labelled as one, not a comparison: friendly users with simple cases flatter any new
+  system.
+- **Decided in advance:** before the canary starts, the plan states the minimum number of cases per
+  side, the figures to compare, and the thresholds for "better", "no worse" and "stop".
+- **Shown with its uncertainty:** the live view shows each side's figures with confidence intervals
+  until the minimum is reached, and says so, so nobody switches on a lucky week.
+- **Agreement is a shadow figure:** in a canary each case runs on one side only, so "do they agree?"
+  comes from keeping the other side in shadow for the canary's cases, where it can be, not from the
+  canary itself.
+
+**Fallback** still moves everyone back in one step, without approval.
 
 ## For the demo
 
 The demo company ([services-for-teams.md](services-for-teams.md)) runs through all of this: the
-Compare workspace for its first team's stage, the canary with live numbers, and the frontend being
-checked with marks on the page.
+Compare workspace for its first team's stage, the canary with its numbers and their basis, and the
+frontend being checked with marks on the page.
 
 ## Decisions for you
 
-- **The frontend stack** for the scaffold: Vite and TypeScript with plain components (proposed),
-  or a framework the company uses.
-- **The editor link**: VS Code first (proposed), or a generic LSP from the start.
-- **Canary shares**: a percentage of cases, named people, or both.
+- **The scaffold stack:** Vite, TypeScript and Preact (proposed: JSX makes element marks possible), or
+  the company's framework.
+- **The editor link:** `vscode://` links and findings JSON first (proposed); a language server only on
+  demand.
+- **Canary routing:** at the company's gateway or feature flags, applied by its operator (proposed), and
+  random by case id unless a pilot is wanted.
+- **The precision bar** for a check to be on by default (90% proposed).
