@@ -146,7 +146,8 @@ identity with `optum link` ([link.md](link.md)); before and after numbers come f
 --compare` ([simplicity.md](simplicity.md)); stages 3 to 7 are planned ([plans/stages-3-7.md](plans/stages-3-7.md)).
 Next plans: [services for teams](plans/services-for-teams.md) and [the workbench](plans/workbench.md).
 
-**Gate v0.3:** one flow in the test company runs on the generated service, the parallel run
+**Gate v0.3: met (2026-11-22)**, see the [changelog](CHANGELOG.md#v03-unify-first-stages-2026-11-22).
+The gate as set in [plans/phase3.md](plans/phase3.md); the original line, kept for the record: one flow in the test company runs on the generated service, the parallel run
 reconciles exactly, and the before/after simplicity numbers from section 3.4 of the concept doc
 are reported.
 
