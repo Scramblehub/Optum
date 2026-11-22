@@ -194,14 +194,43 @@ class Linker {
         redact_key_.assign(reinterpret_cast<const char*>(k.data()), k.size());
       }
     }
-    for (const auto& k : opt_.keys) {
+    // A source's tool may itself be dotted ("accounting.invoices"): --key accounting.invoices.partner_id=...
+    // splits at the first dot, so it's re-split at the longest source tool that prefixes it.
+    std::set<std::string> tools;
+    for (const auto& src : sources)
+      if (src.data.is_object() && src.data.contains("tool") && src.data["tool"].is_string()) tools.insert(src.data["tool"].get<std::string>());
+    for (auto k : opt_.keys) {
+      if (!tools.count(k.tool)) {
+        const std::string whole = k.tool + "." + k.field;
+        std::string best;
+        for (const auto& t : tools)
+          if (t.size() > best.size() && whole.size() > t.size() + 1 && whole.compare(0, t.size(), t) == 0 && whole[t.size()] == '.') best = t;
+        if (!best.empty()) {
+          k.tool = best;
+          k.field = whole.substr(best.size() + 1);
+        }
+      }
       declared_[k.tool].push_back(k);
       namespaces_.insert(k.ns);
     }
     for (std::size_t s = 0; s < sources.size(); ++s) read_source(sources[s], s);
-    for (const auto& k : opt_.keys)
-      if (!tool_index_.count(k.tool))
-        warnings_.push_back("--key " + k.tool + "." + k.field + "=" + k.ns + ": no source has tool " + k.tool);
+    for (const auto& entry : declared_)
+      for (const auto& k : entry.second)
+        if (!tool_index_.count(k.tool))
+          warnings_.push_back("--key " + k.tool + "." + k.field + "=" + k.ns + ": no source has tool " + k.tool);
+  }
+
+  // Every record's identity keys as found (email, phone with its country code, declared ids as
+  // "NAMESPACE:id"), before any linking: for optum person, which must find every record holding a
+  // key, duplicates in one tool included.
+  ojson keys_by_record() const {
+    ojson out = ojson::array();
+    for (const auto& r : recs_) {
+      ojson keys = ojson::array();
+      for (const auto& k : r.keys) keys.push_back({{"kind", keys_[k.key].kind}, {"value", keys_[k.key].value}, {"field", k.field}});
+      out.push_back({{"tool", r.tool}, {"id", r.id}, {"keys", keys}});
+    }
+    return out;
   }
 
   ojson run() {
@@ -732,6 +761,10 @@ LinkKey parse_link_key(const std::string& spec) {
 ojson link_records(const std::vector<LinkSource>& sources, const LinkOptions& opt) {
   if (sources.empty()) throw IrError("link: give one or more sources");
   return Linker(sources, opt).run();
+}
+
+ojson identity_keys(const std::vector<LinkSource>& sources, const LinkOptions& opt) {
+  return Linker(sources, opt).keys_by_record();
 }
 
 std::string link_markdown(const ojson& r) {

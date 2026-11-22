@@ -282,6 +282,36 @@ def import_records(body):
     return {"responses": n_resp, "leads": n_lead, "vips": n_vip}
 
 
+# ------------------------------------------------------------------- personal data requests
+
+ERASE_ORDER = (("leads", "email"), ("responses", "submission_id"), ("vips", "email"))  # leads point at responses
+
+
+def erase(body):
+    """Carry out the records of an approved erasure plan (optum person) that this service holds, in
+    one transaction: {"plan_id", "records": [{"kind": "leads"|"responses"|"vips", "id"}]}. The audit
+    names the plan and the counts, never the person. The approval is checked by whoever calls this
+    (the platform's request harness), not here."""
+    plan_id = str(body.get("plan_id") or "")
+    if not plan_id:
+        return 400, {"error": "plan_id is needed: an erasure runs only from an approved plan"}
+    by_kind = collections.defaultdict(list)
+    for r in body.get("records") or []:
+        if r.get("kind") not in dict(ERASE_ORDER):
+            return 400, {"error": f"unknown kind: {r.get('kind')}"}
+        by_kind[r["kind"]].append(str(r["id"]))
+    counts = {}
+    with PLATFORM.transaction(ACTOR) as tx:
+        for kind, key in ERASE_ORDER:
+            ids = by_kind.get(kind, [])
+            if kind == "responses" and ids:  # a lead made from one of them goes with it
+                tx.execute("delete from leads where submission = any(%s)", (ids,))
+            counts[kind] = tx.execute(f"delete from {kind} where {key} = any(%s) returning {key}", (ids,)).rowcount if ids else 0
+        tx.audit("person_erased", f"plan {plan_id}", after=counts)
+    audit("person_erased", plan_id=plan_id, **counts)
+    return 200, {"plan_id": plan_id, "erased": counts}
+
+
 def rows(sql, params=()):
     with PLATFORM.connect() as conn:
         cur = conn.execute(sql, params)
@@ -325,6 +355,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, {"vips": n, "changed": changed})
             if path == "/admin/import":
                 return self.answer(200, import_records(self.body()))
+            if path == "/person/erase":
+                return self.answer(*erase(self.body()))
             if path == "/admin/follow-notes":
                 return self.answer(200, {"followed": follow_notes()})
             self.answer(404, {"error": "no such path"})
