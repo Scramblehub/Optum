@@ -348,6 +348,23 @@ What it shows for stage 2:
 - services paid for 7 → 5 and lines of glue 100 → 66 (measured); the most places one person is kept
   5 → 4 (holdings); the cost case's figures, marked illustrative.
 
+**Data: what can stop being stored twice.** With `--deployment` (for its regulated records), every
+record a plan step creates is classed by where its fields come from in the plan:
+- **a pure copy** of the case record (copies and constants only);
+- **derived** from it (templates or lookups too);
+- **holding data of its own** (a value the plan can't explain).
+
+A pure copy kept in the service's own store is proposed as a reference to the case record instead. A
+copy a kept system needs to work stays there, linked by identity, with the kept system owning its
+fields. A regulated record is never merged or rewritten. On stage 2:
+- the Leads row is a pure copy (5 of 5 fields from the form response): keep the response's id instead;
+- the CRM contact is derived from the response, but the CRM needs it: it stays;
+- the lists service, built by hand, has no plan to class its records: give it one.
+
+On stage 1, the tax invoice is derived from the order, and regulated: never merged. With `optum link`
+reports, the proposal also lists the pairs of systems that hold the same people (after stage 2: the
+CRM and the owned lists service share 303), which is where references would cut copies.
+
 Without `--after` (before a stage has run), the numbers are projected from the plans and the
 retirements, and they matched what stage 2 later measured. A component the stage leaves in place that
 still uses a retired system is flagged. Without `--hand-built "lists service=py:vip_sheet"`, stage 2's

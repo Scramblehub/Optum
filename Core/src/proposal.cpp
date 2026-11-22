@@ -5,6 +5,7 @@
 #include <set>
 #include <sstream>
 
+#include "optum/infer.hpp"
 #include "optum/ir.hpp"
 #include "optum/simplicity.hpp"
 
@@ -71,6 +72,24 @@ std::string cost_basis(const ojson& cost) {
   const std::string f = str(cost, "firmness");
   const auto colon = f.find(':');
   return colon == std::string::npos ? (f.empty() ? "assumption" : f) : f.substr(0, colon);
+}
+
+// Which systems hold the same people: for each pair of systems, the people both keep (from optum
+// link's clusters, as far as identity shows).
+ojson shared_people(const ojson& link) {
+  std::map<std::pair<std::string, std::string>, long long> pairs;
+  for (const auto& c : member(link, "clusters")) {
+    std::set<std::string> tools;
+    for (const auto& r : member(c, "records")) tools.insert(str(r, "tool"));
+    for (auto a = tools.begin(); a != tools.end(); ++a)
+      for (auto b = std::next(a); b != tools.end(); ++b) ++pairs[{*a, *b}];
+  }
+  std::vector<std::pair<long long, std::pair<std::string, std::string>>> sorted;
+  for (const auto& [k, n] : pairs) sorted.push_back({n, k});
+  std::sort(sorted.begin(), sorted.end(), [](const auto& x, const auto& y) { return x.first != y.first ? x.first > y.first : x.second < y.second; });
+  ojson out = ojson::array();
+  for (const auto& [n, k] : sorted) out.push_back({{"systems", {k.first, k.second}}, {"people", n}});
+  return out;
 }
 
 }  // namespace
@@ -296,6 +315,83 @@ ojson build_proposal(const ProposalInputs& in) {
     numbers.push_back(number("cost a month", str(*in.cost, "currency"), member(m, "saas"), member(m, "owning"), basis, "optum cost"));
   }
 
+  // -------------------------------------------------------------------------------------- data
+  // Regulated records, by system: never merged or rewritten.
+  std::map<std::string, std::set<std::string>> regulated;
+  if (in.deployment && in.deployment->contains("systems"))
+    for (const auto& [sys, v] : (*in.deployment)["systems"].items())
+      if (v.is_object() && v.contains("regulated"))
+        for (const auto& r : v["regulated"])
+          if (r.is_string()) regulated[sys].insert(r.get<std::string>());
+  ojson records = ojson::array();
+  for (const auto& p : in.plans) {
+    const std::string svc = service_name(p);
+    for (const auto& s : p["steps"]) {
+      const std::string op = str(s, "operation"), sys = str(s, "system");
+      // A step that creates a record: an HTTP POST, or an RPC create. Updates change the case
+      // record's own state and aren't copies.
+      const bool rpc = op.rfind("rpc ", 0) == 0;
+      const bool creates = rpc ? op.size() > 7 && op.compare(op.size() - 7, 7, ".create") == 0 : op.rfind("POST ", 0) == 0;
+      if (!creates || str(s, "access") != "write") continue;
+      std::string resource;
+      if (rpc) {
+        const std::string m = op.substr(4);
+        resource = m.substr(0, m.rfind('.'));
+      } else {
+        resource = resource_name(op.substr(op.find(' ') + 1));
+      }
+      std::vector<std::string> copied, derived, constant, own;
+      for (const auto& f : member(s, "fields")) {
+        const std::string path = str(f, "path");
+        if (path.rfind("path.", 0) == 0 || path.rfind("headers.", 0) == 0 || path.rfind("query.", 0) == 0) continue;
+        const std::string kind = str(member(f, "source"), "kind");
+        const std::string name = path.substr(path.rfind('.') + 1);
+        if (kind == "copy") copied.push_back(name);
+        else if (kind == "constant") constant.push_back(name);
+        else if (kind == "template" || kind == "lookup") derived.push_back(name);
+        else own.push_back(name);
+      }
+      const bool is_regulated = regulated.count(sys) && regulated[sys].count(resource);
+      const bool moves_in = retire.count(sys) > 0;
+      std::string cls = !own.empty() ? "holds data of its own" : !derived.empty() ? "derived from the case record" : "a pure copy of the case record";
+      std::string proposal;
+      if (is_regulated)
+        proposal = "regulated (declared in the deployment): never merged or rewritten; kept as it is";
+      else if (!own.empty())
+        proposal = "holds values the plan can't explain from the case: stays a record of its own";
+      else if (moves_in && derived.empty())
+        proposal = "keep a reference to the case record instead: its " + std::to_string(copied.size()) +
+                   " copied fields are already in the case record, so nothing is stored twice";
+      else if (moves_in)
+        proposal = "kept in the service, made from the case record; its copied fields could be references, its derived ones computed when read";
+      else
+        proposal = "a copy " + sys + " needs to work: stays there, linked by identity; after it's made, " + sys + " owns its fields";
+      records.push_back({{"service", svc},
+                         {"step", member(s, "n")},
+                         {"system", moves_in ? svc : sys},
+                         {"was", moves_in ? ojson(sys) : ojson(nullptr)},
+                         {"record", resource},
+                         {"made_from", str(p, "case")},
+                         {"class", cls},
+                         {"fields", {{"copied", copied}, {"derived", derived}, {"constant", constant}, {"own", own}}},
+                         {"regulated", is_regulated},
+                         {"proposal", proposal},
+                         {"basis", "the plan's value sources, over " + member(p, "cases_on_main_path").dump() + " recorded " + str(p, "case")}});
+      if (moves_in && !is_regulated && own.empty() && derived.empty())
+        deltas.push_back({{"kind", "copy becomes a reference"},
+                          {"subject", svc},
+                          {"detail", "the " + resource + " record (step " + member(s, "n").dump() + ") copies " + std::to_string(copied.size()) +
+                                         " fields of the case record: keep its id instead"},
+                          {"evidence", "the plan's value sources"}});
+    }
+  }
+  for (const auto& h : in.hand_built)
+    records.push_back({{"service", h.name}, {"class", "unknown: built by hand, no plan says where its fields come from"},
+                       {"proposal", "give it a plan (optum plan-service) to class its records"}});
+  ojson data = {{"records_made", records}};
+  if (in.link_before) data["same_people_before"] = shared_people(*in.link_before);
+  if (in.link_after) data["same_people_after"] = shared_people(*in.link_after);
+
   ojson agreement = ojson::array();
   for (const auto& r : in.replays) {
     const ojson& s = member(r, "summary");
@@ -330,6 +426,7 @@ ojson build_proposal(const ProposalInputs& in) {
           {"proposed", {{"systems", proposed_systems}, {"services", proposed_services}, {"flows", proposed_flows}}},
           {"deltas", deltas},
           {"numbers", numbers},
+          {"data", data},
           {"agreement", agreement},
           {"cost", cost},
           {"warnings", warnings}};
@@ -380,6 +477,34 @@ std::string proposal_markdown(const ojson& p) {
       md << "- " << a["service"].get<std::string>() << ": " << a["equivalent"].dump() << " of " << a["cases"].dump() << " "
          << a["case"].get<std::string>() << " equivalent, " << a["differ"].dump() << " differ, " << a["not_covered"].dump()
          << " not covered (coverage " << a["coverage"].dump() << "%)\n";
+  }
+  if (p.contains("data")) {
+    const auto& d = p["data"];
+    md << "\n## Data\n\n";
+    for (const auto& r : d["records_made"]) {
+      md << "- **" << r["service"].get<std::string>();
+      if (r.contains("record")) md << ", " << r["record"].get<std::string>() << " (step " << r["step"].dump() << ")";
+      md << ":** " << r["class"].get<std::string>();
+      if (r.contains("fields")) {
+        const auto& f = r["fields"];
+        md << " (" << f["copied"].size() << " copied, " << f["derived"].size() << " derived, " << f["constant"].size() << " constant, "
+           << f["own"].size() << " its own)";
+      }
+      md << ". " << r["proposal"].get<std::string>() << ".\n";
+    }
+    auto pairs = [&](const char* key, const char* title) {
+      if (!d.contains(key) || d[key].empty()) return;
+      md << "\n" << title << ": ";
+      std::size_t shown = 0;
+      for (const auto& x : d[key]) {
+        if (shown++ == 6) break;
+        md << (shown > 1 ? "; " : "") << x["systems"][0].get<std::string>() << " and " << x["systems"][1].get<std::string>() << " "
+           << x["people"].dump();
+      }
+      md << ".\n";
+    };
+    pairs("same_people_before", "Systems holding the same people, before (pairs, most first)");
+    pairs("same_people_after", "After");
   }
   md << "\n## What changes\n\n";
   for (const auto& d : p["deltas"])

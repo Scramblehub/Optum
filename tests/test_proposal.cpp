@@ -37,8 +37,14 @@ ojson leads_plan() {
     "trigger": {"old": "a scheduler outside the code"},
     "steps": [
       {"n": 1, "system": "crm", "operation": "GET /Contact", "access": "read"},
-      {"n": 2, "system": "crm", "operation": "POST /Contact", "access": "write", "only_if": {"step": 1, "found": "nothing"}},
-      {"n": 3, "system": "sheets", "operation": "POST /tables/Leads/records", "access": "write"}],
+      {"n": 2, "system": "crm", "operation": "POST /Contact", "access": "write", "only_if": {"step": 1, "found": "nothing"},
+       "fields": [{"path": "body.email", "source": {"kind": "copy", "from": "record.email"}},
+                  {"path": "body.note", "source": {"kind": "template", "template": "heard via {record.source}"}},
+                  {"path": "headers.x-skip", "source": {"kind": "constant", "value": "true"}}]},
+      {"n": 3, "system": "sheets", "operation": "POST /tables/Leads/records", "access": "write",
+       "fields": [{"path": "body.records[0].fields.email", "source": {"kind": "copy", "from": "record.email"}},
+                  {"path": "body.records[0].fields.response_id", "source": {"kind": "copy", "from": "record.Id"}},
+                  {"path": "path.p1", "source": {"kind": "constant", "value": "doc1"}}]}],
     "standards": [], "questions": [{"about": "trigger", "question": "how should it start?"}]
   })");
 }
@@ -141,4 +147,55 @@ TEST_CASE("proposal: inputs that aren't what they claim are refused", "[proposal
   in = base();
   in.hand_built = {{"x", {"py:nope"}}};
   CHECK(has_warning(build_proposal(in), "py:nope, which the before model doesn't have"));
+}
+
+TEST_CASE("proposal data: a pure copy on a retired system becomes a reference; a kept system's copy stays",
+          "[proposal]") {
+  const auto p = build_proposal(base());
+  const auto& recs = p["data"]["records_made"];
+  REQUIRE(recs.size() == 2);
+  CHECK(recs[0]["record"] == "Contact");
+  CHECK(recs[0]["class"] == "derived from the case record");  // a copy and a template; path and headers don't count
+  CHECK(recs[0]["proposal"].get<std::string>().find("stays there") != std::string::npos);
+  CHECK(recs[1]["record"] == "Leads");
+  CHECK(recs[1]["class"] == "a pure copy of the case record");
+  CHECK(recs[1]["fields"]["copied"].size() == 2);
+  CHECK(recs[1]["proposal"].get<std::string>().rfind("keep a reference", 0) == 0);
+  bool delta = false;
+  for (const auto& d : p["deltas"]) delta |= d["kind"] == "copy becomes a reference";
+  CHECK(delta);
+}
+
+TEST_CASE("proposal data: regulated records are never merged, and unexplained values are a record's own",
+          "[proposal]") {
+  auto in = base();
+  in.plans = {ojson::parse(R"({"target": "n8n:invoices", "case": "shop orders", "cases": 5, "cases_on_main_path": 5,
+    "steps": [
+      {"n": 1, "system": "sheets", "operation": "rpc account.move.create", "access": "write",
+       "fields": [{"path": "args.ref", "source": {"kind": "copy", "from": "record.id"}}]},
+      {"n": 2, "system": "crm", "operation": "POST /notes", "access": "write",
+       "fields": [{"path": "body.text", "source": {"kind": "unknown"}}]},
+      {"n": 3, "system": "crm", "operation": "PUT /orders/{}", "access": "write",
+       "fields": [{"path": "body.status", "source": {"kind": "constant", "value": "done"}}]}],
+    "standards": [], "questions": []})")};
+  in.deployment = nlohmann::json::parse(R"({"systems": {"sheets": {"regulated": ["account.move"]}}})");
+  const auto p = build_proposal(in);
+  const auto& recs = p["data"]["records_made"];
+  REQUIRE(recs.size() == 2);  // the update (PUT) changes the case's own state: not a copy
+  CHECK(recs[0]["regulated"] == true);
+  CHECK(recs[0]["proposal"].get<std::string>().rfind("regulated", 0) == 0);  // even on a retired system
+  CHECK(recs[1]["class"] == "holds data of its own");
+  for (const auto& d : p["deltas"]) CHECK(d["kind"] != "copy becomes a reference");
+}
+
+TEST_CASE("proposal data: the systems that hold the same people, from optum link's clusters", "[proposal]") {
+  auto in = base();
+  in.link_before = ojson::parse(R"({"by_tool": {}, "places": {}, "clusters": [
+    {"records": [{"tool": "crm", "id": 1}, {"tool": "shop", "id": 2}, {"tool": "sheets", "id": 3}]},
+    {"records": [{"tool": "crm", "id": 4}, {"tool": "shop", "id": 5}]}]})");
+  const auto p = build_proposal(in);
+  const auto& pairs = p["data"]["same_people_before"];
+  REQUIRE(pairs.size() == 3);
+  CHECK(pairs[0]["systems"] == ojson::array({"crm", "shop"}));
+  CHECK(pairs[0]["people"] == 2);
 }
