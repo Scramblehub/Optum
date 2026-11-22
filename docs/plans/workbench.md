@@ -26,9 +26,10 @@ own tools and its own permissions. They meet only at a set of versioned, read-on
 |---|---|---|
 | **what it is** | Optum's process: learning, generation, the gate, the polish session ([polish-layer.md](polish-layer.md)) | the suite: the workbench, its checks and previews (this plan) |
 | **its model** | the polish model, over `optum mcp` on the stack | the suite's model, used only to help build the frontend |
-| **what the model does** | improves the generated stack (naming, organisation, small fixes) with the Optum engineer and the customer's lead | helps developers build screens against the contracts and the architecture proposal: explains a check that failed, suggests how to structure a screen, writes alongside them in their project |
+| **its decision point** | the back-end proposal: the services, flows and data layout (Optum's evidence), then the polish | the frontend proposal: architecture, organisation and hierarchical layers, made on this side from the hand-off files; a separate decision from the back end's |
+| **what the model does** | improves the generated stack (naming, organisation, small fixes) with the Optum engineer and the customer's lead | suggests only: the frontend's architecture, its organisation and layers, and a process or function that would help a flow; explains a check that failed. **It writes no code** |
 | **what it can see** | the stack, the plans, the specs (no recorded values) | the hand-off files and the developers' frontend project; never the stack's internals, the plans or the specs |
-| **what it can write** | the polish session's branch of the stack | the developers' project, as they direct it |
+| **what it can write** | the polish session's branch of the stack | nothing in the developers' project: its suggestions are notes in the workspace, which developers take up or don't |
 | **who works there** | the Optum project team (back-end crew), the customer's IT lead or CTO | the developers building the frontend (the customer's, or a contractor's) |
 
 **The hand-off: the only thing that crosses.** Each file is versioned and read-only on the front-end
@@ -135,8 +136,11 @@ A regeneration that changes a contract produces a new contract version. The work
 against the version it names until someone moves it, and the suite shows what changed between the
 two.
 
-**The frontend architecture proposal** (`architecture.md` and `.json` in the workspace, generated
-from the proposals). It is a proposal for developers, not code:
+**The frontend architecture proposal** (`architecture.md` and `.json` in the workspace). It's the
+front-end side's own decision point, separate from the back-end proposal: the suite's model makes it
+from the hand-off files, with Optum's figures (tasks per role, how often, the lifecycles) as its
+evidence. It is **suggestive only**: architecture, organisation and hierarchical layers, and where a
+process or function would help a flow. Developers adopt it, change it or ignore it; it is never code:
 - **screens per role:** what each role needs to see and do, from the learned tasks, with how often
   each is used (per person as well as per team, so one heavy user doesn't set the layout);
 - **per screen:** the data it shows (which contract calls), the actions offered in each state (from

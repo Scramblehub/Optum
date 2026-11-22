@@ -322,6 +322,15 @@ Preferences are expected, and they're kept from bending the design:
   - after stage 2 on the test company, it found the lists service re-reading every order every
     10 minutes, and three stage-1 services left running.
 - **Scorecard history:** each round appends to the scorecard, so every figure has a trend.
+- **A second round, if the customer wants one (an added fee):** the delivered product goes back into
+  the process from the beginning, as the company's software. That's more than the loop back, which
+  lists findings: Optum observes it, learns it, and simplifies and optimizes it a second time.
+  - **It isn't a regeneration in place:** the delivered stack is the *input*, so the polish session's
+    names and organisation become the starting vocabulary.
+  - **The output is a new version:** it goes through the gate, a new polish session, the hand-off and
+    the stages again, with the delivered version as the fallback.
+  - **What it pays off on:** after the team has used the product for a while, when real use shows
+    what the recorded history couldn't.
 - **Follow-ups:**
 
   | When | What |
@@ -334,6 +343,7 @@ Preferences are expected, and they're kept from bending the design:
 ## 12. Attached services
 
 Each is optional, priced on its own, and useful because Optum already holds the company model:
+- **A second round** on the delivered product (step 11), priced as a new round.
 - **Feature services:** what the customer asks for that no recorded workflow does, built by people and
   attached ([polish-layer.md](polish-layer.md) §4).
 - **Care plan:**

@@ -39,8 +39,11 @@ next time Optum generated over them. So generation is done when the polish start
 - **Optum still reads it:** later loop-back rounds (`optum next`) learn the polished stack as code,
   as they would any code. A finding there becomes a change made in the stack, by people or a later
   polish session, never a regeneration over it.
-- **The only way back to Optum is the gate:** an obvious mistake found *before* the polish starts.
-  At that point there's nothing to lose by regenerating.
+- **The only way back to Optum's generator is the gate:** an obvious mistake found *before* the
+  polish starts. At that point there's nothing to lose by regenerating.
+- **Or a whole second round** ([engagement.md](engagement.md) §11, an added fee): the delivered
+  product goes in at the beginning as the company's software. The result is a new version that goes
+  through its own gate and polish, never an overwrite of the old one.
 
 ## 1. The gate: our checks, before any model sees it
 
