@@ -562,6 +562,10 @@ int main(int argc, char** argv) {
   std::string plan_capability;
   plan_cmd->add_option("--target", plan_targets, "A component to replace (its id in the model; repeatable: planned as one)");
   plan_cmd->add_option("--capability", plan_capability, "Or a capability in the model: its implementations, planned as one");
+  std::string plan_case;
+  plan_cmd->add_option("--case", plan_case,
+                       "The kind of record one unit of work is about, \"SYSTEM RESOURCE\" (e.g. \"forms records\"); "
+                       "default: chosen by evidence, else the model's workflow case");
   plan_cmd->add_option("-f,--format", plan_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   plan_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
@@ -621,6 +625,8 @@ int main(int argc, char** argv) {
   std::string rp_capability;
   rp_prepare->add_option("--target", rp_targets, "An old component (repeatable)");
   rp_prepare->add_option("--capability", rp_capability, "Or a capability in the model: its implementations");
+  std::string rp_case;
+  rp_prepare->add_option("--case", rp_case, "The case kind, as for plan-service (default: chosen by evidence)");
   rp_prepare->add_option("-o,--out", out_path, "The mirror (JSON)");
   auto* rp_run = replay_cmd->add_subcommand("run", "Run a candidate on the mirror and compare, case by case");
   rp_run->add_option("--service", rp_service, "A generated service's folder")->required();
@@ -883,6 +889,7 @@ int main(int argc, char** argv) {
       pi.deployment = plan_deployment;
       pi.targets = plan_targets;
       pi.capability = plan_capability;
+      pi.case_kind = plan_case;
       const auto plan = optum::plan_service(pi);
       if (plan_format == "json") return write_text(plan.dump(indent) + "\n", out_path);
       return write_text(optum::plan_markdown(plan), out_path);
@@ -953,6 +960,7 @@ int main(int argc, char** argv) {
         pi.deployment = rp_deployment;
         pi.targets = rp_targets;
         pi.capability = rp_capability;
+        pi.case_kind = rp_case;
         return write_text(optum::replay_prepare(pi).dump() + "\n", out_path);
       }
       if (*rp_run) {

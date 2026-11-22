@@ -20,6 +20,7 @@ add_executable(optum_tests
   test_elf.cpp
   test_dwarf.cpp
   test_malformed_graphs.cpp
+  test_plan_cases.cpp
 )
 target_link_libraries(optum_tests PRIVATE optum_core Catch2::Catch2WithMain)
 target_compile_definitions(optum_tests PRIVATE OPTUM_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
@@ -236,6 +237,8 @@ if(Python3_FOUND)
   add_test(NAME function_store COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_store.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_generate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_generate.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_replay.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # plan, generate and replay where the cases are another kind of record (form responses, sheet rows).
+  add_test(NAME testco_plan_cases COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_cases.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME cost_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cost.py $<TARGET_FILE:optum>)
   # optum link on fresh test company data, scored against its ground truth (docs/link.md).
   add_test(NAME testco_link COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_link.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})

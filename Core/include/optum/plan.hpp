@@ -4,6 +4,10 @@
 // kept systems, in order), where every value each step sends comes from, and the questions a
 // person must answer where the evidence stops. Nothing in it is invented.
 //
+// The case kind (what one unit of work is about: an order, a form response) is named with --case
+// or chosen by evidence: the record collection the target reads whose records' unique values turn
+// up in its later calls; failing that, the model's workflow case (docs/plans/generator.md).
+//
 // Value-flow inference: the recordings tie each call to its case (an order) by evidence, and
 // each value a call sends is tested, case by case, against what the case and the earlier steps
 // hold: a copy of a case field, a pattern around one ("order " + id), the result of an earlier
@@ -23,6 +27,7 @@ struct PlanInputs {
   std::string target;                    // a component id, e.g. n8n:orders-to-accounting
   std::vector<std::string> targets;      // or several: a capability's implementations, planned as one
   std::string capability;                // or a capability's name in the model (its implementations)
+  std::string case_kind;                 // "SYSTEM RESOURCE" (e.g. "forms records"); empty: chosen by evidence
 };
 
 nlohmann::ordered_json plan_service(const PlanInputs& in);

@@ -1,0 +1,232 @@
+{
+ "plan_version": "0.1",
+ "target": "py:leads_sync",
+ "case": "forms records",
+ "case_choice": {
+  "by": "evidence",
+  "why": "the target reads forms records (GET /api/v2/tables/{}/records) and the values of 38 of the 38 it read turn up in its later calls",
+  "collection": "/api/v2/tables/{}/records",
+  "id_field": "Id",
+  "candidates": [
+   {
+    "case": "crm Contact",
+    "read_by": "GET /api/v1/Contact",
+    "records": 306,
+    "tied_by_their_values": 0
+   },
+   {
+    "case": "forms records",
+    "read_by": "GET /api/v2/tables/{}/records",
+    "records": 38,
+    "tied_by_their_values": 38
+   }
+  ]
+ },
+ "cases": 38,
+ "cases_on_main_path": 38,
+ "calls_tied_to_cases_by": {
+  "a value only that record has": 94
+ },
+ "trigger": {
+  "old": "not in the code (started by a person or a scheduler outside it)",
+  "old_found_work_by": {
+   "GET /api/v2/tables/{}/records": 4
+  },
+  "calls_tied_to_no_case": {
+   "GET /api/v1/Contact": 502,
+   "POST /api/v1/Contact": 1
+  },
+  "observed_poll": {
+   "system": "forms",
+   "operation": "GET /api/v2/tables/{}/records",
+   "path": "/api/v2/tables/m1ju4n2rkc1d656/records",
+   "reads": 4,
+   "query_first": {
+    "limit": "200",
+    "sort": "Id",
+    "where": "(Id,gt,125)"
+   },
+   "median_gap_seconds": 225.0
+  }
+ },
+ "preconditions": [],
+ "lifecycle": [],
+ "steps": [
+  {
+   "n": 1,
+   "system": "crm",
+   "operation": "GET /api/v1/Contact",
+   "label": "GET /api/v1/Contact",
+   "access": "read",
+   "fields": [
+    {
+     "path": "query.maxSize",
+     "source": {
+      "kind": "constant",
+      "value": "1"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "query.select",
+     "source": {
+      "kind": "constant",
+      "value": "id"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "query.where[0].attribute",
+     "source": {
+      "kind": "constant",
+      "value": "emailAddress"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "query.where[0].type",
+     "source": {
+      "kind": "constant",
+      "value": "equals"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "query.where[0].value",
+     "source": {
+      "kind": "copy",
+      "from": "record.email"
+     },
+     "support": "38 of 38 records"
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "system": "crm",
+   "operation": "POST /api/v1/Contact",
+   "label": "POST /api/v1/Contact",
+   "access": "write",
+   "only_if": {
+    "step": 1,
+    "found": "nothing",
+    "support": "made in 18 records where step 1 found nothing; skipped in 20 where it found something"
+   },
+   "fields": [
+    {
+     "path": "body.description",
+     "source": {
+      "kind": "template",
+      "from": "record.how_did_you_hear",
+      "text": "Signed up through the website form (heard via {record.how_did_you_hear})"
+     },
+     "support": "18 of 18 records"
+    },
+    {
+     "path": "body.emailAddress",
+     "source": {
+      "kind": "copy",
+      "from": "record.email"
+     },
+     "support": "18 of 18 records"
+    },
+    {
+     "path": "body.firstName",
+     "source": {
+      "kind": "copy",
+      "from": "record.first_name"
+     },
+     "support": "18 of 18 records"
+    },
+    {
+     "path": "body.lastName",
+     "source": {
+      "kind": "copy",
+      "from": "record.last_name"
+     },
+     "support": "18 of 18 records"
+    },
+    {
+     "path": "headers.x-skip-duplicate-check",
+     "source": {
+      "kind": "constant",
+      "value": "true"
+     },
+     "support": "18 of 18 records"
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "system": "sheets",
+   "operation": "POST /api/docs/{}/tables/Leads/records",
+   "label": "POST /api/docs/{}/tables/Leads/records",
+   "access": "write",
+   "fields": [
+    {
+     "path": "body.records[0].fields.email",
+     "source": {
+      "kind": "copy",
+      "from": "record.email"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "body.records[0].fields.first_name",
+     "source": {
+      "kind": "copy",
+      "from": "record.first_name"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "body.records[0].fields.last_name",
+     "source": {
+      "kind": "copy",
+      "from": "record.last_name"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "body.records[0].fields.response_id",
+     "source": {
+      "kind": "copy",
+      "from": "record.Id"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "body.records[0].fields.source",
+     "source": {
+      "kind": "copy",
+      "from": "record.how_did_you_hear"
+     },
+     "support": "38 of 38 records"
+    },
+    {
+     "path": "path.p1",
+     "source": {
+      "kind": "constant",
+      "value": "eEKiDdnBVq1Py86C9rt6RP"
+     },
+     "support": "38 of 38 records"
+    }
+   ]
+  }
+ ],
+ "standards": [
+  "step 2 (POST /api/v1/Contact): a transaction and an audit entry; idempotent under the trigger's key; one per record by body.emailAddress (the old component checks first with step 1)",
+  "step 3 (POST /api/docs/{}/tables/Leads/records): a transaction and an audit entry; idempotent under the trigger's key; one per record by body.records[0].fields.response_id (check first)"
+ ],
+ "questions": [
+  {
+   "about": "path: GET /api/v1/Contact → POST /api/docs/{}/tables/Leads/records",
+   "question": "In all 20 records on this path, step 1 (GET /api/v1/Contact) found something and step 2 (POST /api/v1/Contact) was not made; in all 18 where it found nothing, it was. The plan makes those steps only when the read before them finds nothing: is that the rule?"
+  },
+  {
+   "about": "trigger",
+   "question": "how should the replacement start? The old one: not in the code (started by a person or a scheduler outside it); it read GET /api/v2/tables/{}/records 4 times and handled the records it found new. Poll the same collection (how often, and from which record on), or start on an event the recordings don't show?"
+  }
+ ],
+ "approval": "two people approve a plan before code is generated from it (docs/plans/generator.md)"
+}

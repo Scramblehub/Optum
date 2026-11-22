@@ -1,0 +1,61 @@
+{
+ "about": "A person's answers to the service plan for py:leads_sync (optum plan-service; its cases are sign-up form responses, forms records), and how to reach the forms tool, the CRM and the spreadsheet (credentials from the environment, never from code) and how to read one response. The forms table and the spreadsheet document are this installation's (as recorded).",
+ "answers": {
+  "path: GET /api/v1/Contact → POST /api/docs/{}/tables/Leads/records": {
+   "decision": "the same branch: create the CRM contact only when the search by email finds none",
+   "why": "marketing wants one CRM contact per person; a sign-up from someone the CRM knows only adds the Leads row"
+  },
+  "trigger": {
+   "poll": {
+    "every_seconds": 3600,
+    "path": "/api/v2/tables/m1ju4n2rkc1d656/records",
+    "query": {
+     "limit": 200,
+     "sort": "Id",
+     "where": "(Id,gt,{last})"
+    },
+    "start_after_default": "0",
+    "start_after_env": "LEADS_START_AFTER",
+    "system": "forms"
+   },
+   "why": "the forms tool sends no event the recordings show; poll the responses table as the old script did (hourly, newer than the last one handled), starting after the last response the old script handled"
+  }
+ },
+ "case_read": {
+  "path": "/api/v2/tables/m1ju4n2rkc1d656/records/{}",
+  "system": "forms",
+  "why": "the polled list names the new responses; each is read by id (the forms tool's record endpoint) as the work starts, so it works from the response as it is then"
+ },
+ "service": "leads-generated",
+ "systems": {
+  "crm": {
+   "auth_env": [
+    "CRM_USER",
+    "CRM_PASSWORD"
+   ],
+   "kind": "rest",
+   "url_default": "http://crm.testco.internal:8090",
+   "url_env": "CRM_URL"
+  },
+  "forms": {
+   "headers_env": {
+    "xc-token": "FORMS_TOKEN"
+   },
+   "kind": "rest",
+   "url_default": "http://forms.testco.internal:8086",
+   "url_env": "FORMS_URL"
+  },
+  "sheets": {
+   "headers_env": {
+    "Authorization": {
+     "env": "SHEETS_KEY",
+     "prefix": "Bearer "
+    }
+   },
+   "kind": "rest",
+   "url_default": "http://sheets.testco.internal:8484",
+   "url_env": "SHEETS_URL"
+  }
+ },
+ "target": "py:leads_sync"
+}

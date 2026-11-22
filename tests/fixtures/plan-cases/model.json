@@ -1,0 +1,17 @@
+{
+ "about": "A hand-made model (the parts optum plan-service reads) for the plan-cases fixture: two components whose cases are not the model's workflow case (shop orders). Made by hand so the test runs without optum model; see tests/tools/check_plan_cases.py and tests/test_plan_cases.cpp.",
+ "components": [
+  {"id": "py:leads_sync", "trigger": "not in the code (started by a person or a scheduler outside it)",
+   "operations": [
+    {"system": "crm", "operation": "GET /api/v1/Contact", "access": "read", "resource": "Contact"},
+    {"system": "crm", "operation": "POST /api/v1/Contact", "access": "write", "resource": "Contact"},
+    {"system": "forms", "operation": "GET /api/v2/tables/{}/records", "access": "read", "resource": "records"},
+    {"system": "sheets", "operation": "POST /api/docs/{}/tables/Leads/records", "access": "write", "resource": "Leads"}]},
+  {"id": "py:vip_mail", "trigger": "not in the code (started by a person or a scheduler outside it)",
+   "operations": [
+    {"system": "sheets", "operation": "GET /api/docs/{}/tables/VIPs/records", "access": "read", "resource": "VIPs"},
+    {"system": "marketing", "operation": "POST /api/campaigns/vip/send", "access": "write", "resource": "send"}]}
+ ],
+ "capabilities": [],
+ "workflows": {"case": "shop orders", "variants": []}
+}

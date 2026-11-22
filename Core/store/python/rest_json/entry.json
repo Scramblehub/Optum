@@ -1,12 +1,13 @@
 {
  "name": "rest_json",
  "language": "python",
- "signature": "def rest_json(method, url, auth=None, body=None):",
+ "signature": "def rest_json(method, url, auth=None, body=None, params=None, headers=None):",
  "origin": "in-house:optum",
  "licence": "Optum's own code",
  "sources": [],
  "used_by": [
-  "the stage-1 owned orders service (its shop calls)"
+  "the stage-1 owned orders service (its shop calls)",
+  "the generated leads service (the forms tool, the CRM and the spreadsheet: query parameters and headers)"
  ],
  "evidence": [
   "the same calls the stage-1 service makes to the shop, proved by its business days",

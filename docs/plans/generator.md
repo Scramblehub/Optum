@@ -63,6 +63,43 @@ case's records:
 Each mapping carries how many cases support it, and any case that contradicts it. A mapping seen in
 fewer cases than a threshold, or contradicted once, is a question, not code.
 
+### Case kinds
+
+A case is what one unit of the work is about, and it differs by target: an order for the invoicing
+flow, a sign-up form response for the leads script. The plan says which kind it used and why
+(`case_choice`):
+
+- **Named:** `--case "SYSTEM RESOURCE"` (e.g. `--case "forms records"`).
+- **By evidence** (the default): of the record collections the target itself reads over HTTP, the
+  one whose records' unique values (an email, a name; never the record's own id, which a later call
+  using is a lookup) turn up in the target's later calls, for the most records. Only the
+  collection the target read counts (one table of a tool, not every table).
+- **Otherwise** the model's workflow case.
+
+Case records are found in the shapes common APIs answer with: a record is an object with its id
+under `id`, `Id` or `ID`; a row `{"id": 1, "fields": {...}}` is its fields; a list is a top-level
+array or an array wrapped in an object under `list`, `records`, `data`, `items` or `results` (paging
+beside it); records created in bulk pair the n-th sent with the n-th id returned. Query parameters
+are values like a body's (bracketed keys such as `where[0][value]` read as the structure they
+spell), and so are a request's own `x-` headers.
+
+Calls are then tied to cases as for orders, with two guards: a value ties a call to a case only once
+the case existed, and a number "mentioned" in text must be a word of it ("order 41"), not digits
+inside a token. A copy may be **trimmed and lower-cased** (an email normalised before use): said so,
+and only where some case's text needed it. Pseudonymised recordings can't show this one: the
+recorder normalises emails before it tokenises them.
+
+**Branches.** A path that is the main path without some writes, where the read before each skipped
+write (on the same system) found something in every case that skipped it and nothing in every case
+that made it, is one path with a decision: the write is made `only_if` that read found nothing
+("create the contact only if the search finds none"). Its cases count on the main path; the branch
+is still asked (a path question, answered with a decision) with its evidence.
+
+**Polling.** With no event recorded and nothing the work follows, the trigger is a question, and
+the plan says how the old component found its work (`observed_poll`: the collection it read, how
+often). An answer `{"poll": ...}` makes the generated service poll that collection, claim each new
+record by id, and keep a cursor that moves past a record only once it is done.
+
 ## The function store
 
 A library of functions that are known to work, kept with their evidence so the generator (and
@@ -106,6 +143,14 @@ A plan can cover a capability (`--capability`) instead of one component: its imp
 planned together, steps named by what they do, so the same work done by different old components
 lines up. The orders-lifecycle capability, one generated service in place of three old components,
 replays 26 of 26 recorded orders equivalent and ran live with every check green.
+
+## Other case kinds (done, first)
+
+The leads script (`py:leads_sync`, stage 2) works on sign-up form responses, not orders. Its plan
+picks `forms records` by evidence, ties the CRM search, the contact and the Leads row to each
+response by its email, and finds the branch (a contact only when the search finds none). Generated
+as a polling service (`testco/generated/leads`) and **replayed: 38 of 38 responses equivalent** at
+full coverage.
 
 ## Decisions
 
