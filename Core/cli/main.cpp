@@ -26,6 +26,7 @@
 #include "optum/replay.hpp"
 #include "optum/cost.hpp"
 #include "optum/proposal.hpp"
+#include "optum/answers.hpp"
 #include "optum/next.hpp"
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
@@ -689,6 +690,19 @@ int main(int argc, char** argv) {
   person_cmd->add_option("-f,--format", person_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   person_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string answers_file;
+  auto* answers_cmd = app.add_subcommand("answers", "Check a company answers file: interviews, facts and workflow edits (bridge, join, divide, merge), as declared evidence");
+  answers_cmd->add_option("file", answers_file, "The answers file (docs/answers.md)")->required();
+  std::string bridges_recordings, bridges_answers, bridges_format = "markdown";
+  long long bridges_min_pairs = 3;
+  auto* bridges_cmd = app.add_subcommand("bridges", "Where a process leaves the software: workflows joined by a key across systems, with the gap between");
+  bridges_cmd->footer("Example: optum bridges --recordings recordings/ --answers company-answers.json (see docs/answers.md)");
+  bridges_cmd->add_option("--recordings", bridges_recordings, "The recordings folder")->required();
+  bridges_cmd->add_option("--answers", bridges_answers, "The answers file: its workflow edits are checked against the recordings");
+  bridges_cmd->add_option("--min-pairs", bridges_min_pairs, "Pairs needed before a candidate is proposed")->capture_default_str();
+  bridges_cmd->add_option("-f,--format", bridges_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
+  bridges_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string next_label = "after the last stage", next_model, next_previous, next_format = "markdown";
   std::vector<std::string> next_plans;
   auto* next_cmd = app.add_subcommand("next", "The loop back: after a stage, the next round of waste, in what it built and what's left");
@@ -1098,6 +1112,32 @@ int main(int argc, char** argv) {
       const auto r = optum::build_proposal(pin);
       if (prop_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::proposal_markdown(r), out_path);
+    }
+    if (*answers_cmd || *bridges_cmd) {
+      auto load = [](const std::string& file) {
+        std::ifstream in(file);
+        if (!in) throw optum::IrError(file + ": cannot open");
+        try {
+          return nlohmann::json::parse(in);
+        } catch (const nlohmann::json::exception& e) {
+          throw optum::IrError(file + ": invalid JSON: " + e.what());
+        }
+      };
+      if (*answers_cmd) {
+        const auto a = load(answers_file);
+        for (const auto& w : optum::check_answers(a)) std::cerr << "warning: " << w << "\n";
+        std::cout << answers_file << ": ok (" << a.value("interviews", nlohmann::json::array()).size() << " interviews, "
+                  << a.value("facts", nlohmann::json::array()).size() << " facts, "
+                  << a.value("workflow_edits", nlohmann::json::array()).size() << " workflow edits)\n";
+        return 0;
+      }
+      optum::BridgeOptions bo;
+      bo.recordings = bridges_recordings;
+      bo.min_pairs = bridges_min_pairs;
+      if (!bridges_answers.empty()) bo.answers = load(bridges_answers);
+      const auto r = optum::find_bridges(bo);
+      if (bridges_format == "json") return write_text(r.dump(indent) + "\n", out_path);
+      return write_text(optum::bridges_markdown(r), out_path);
     }
     if (*person_cmd) {
       auto load = [](const std::string& file) {
