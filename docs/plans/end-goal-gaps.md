@@ -206,11 +206,25 @@ Each stays on its own list:
 5. **Operations and margins (5, 8),** shaped by the trial.
 6. **The segment (9),** from the trial and the first Audits.
 
-## Decisions for you
+## Decisions (2026-11-23)
 
-- **Hosting:** the customer's own infrastructure as the default, Optum-hosted as an option
-  (recommended), or the other way round?
-- **The Audit's price shape:** flat, priced against the small-end tools, or gain-share on the savings
-  found?
-- **Compliance spend:** when to start SOC 2 Type I and the insurance: now, or after the first paying
-  pilot?
+- **Hosting:**
+  - **The customer's own infrastructure is the default.**
+  - **Optum maintaining it is an option for a fee:** it costs Optum servers and people's hours, so
+    it's priced as its own service.
+  
+  This settles the open hosting question in [access-and-permissions.md](access-and-permissions.md).
+- **Pricing:** in proportion to the **complexity of the software** and the **size of the company.**
+  Complexity is measured by what Optum learns:
+  - the systems in scope, and those kept and integrated;
+  - the workflows and their cases;
+  - the services generated;
+  - the regulated data.
+  
+  Size is measured by employees, or by the people in the teams in scope. The pricing calculator (gap
+  3) works from those measures, so a quote has a basis like every other number. The ceiling stays
+  below what the company paid before.
+- **Compliance and becoming a business:** SOC 2, insurance and the like start **after the first paying
+  pilot.** Before Optum turns into a real business it needs **a team**. Until then, the compliance
+  floor (gap 6) is prepared on paper (the DPA template, the sub-processor list, the evidence SOC 2
+  will ask for), not bought.
