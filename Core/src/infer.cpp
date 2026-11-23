@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <unordered_map>
 #include <set>
 #include <optional>
 
@@ -338,6 +339,9 @@ ojson learn_spec(const std::vector<json>& records) {
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::vector<std::string>>>>> states;
   std::map<std::string, std::map<std::string, long long>> seen_statuses;  // resource -> status -> records
   std::map<std::string, std::set<std::string>> counted;                    // "resource|id" -> statuses counted
+  std::unordered_map<std::string, std::size_t> op_index;                    // operation -> its place in ops
+  std::unordered_map<std::string, std::size_t> state_index;                 // resource -> its place in states
+  std::unordered_map<std::string, std::unordered_map<std::string, std::size_t>> record_index;  // resource -> id -> place
 
   for (const json* rp : recs) {
     const json& r = *rp;
@@ -357,8 +361,12 @@ ojson learn_spec(const std::vector<json>& records) {
       resource = resource_of(path);
       if (method == "POST" || method == "PUT" || method == "PATCH") values = member(r.at("request"), "body");
     }
-    auto it = std::find_if(ops.begin(), ops.end(), [&](const auto& p) { return p.first == op; });
+    auto it = [&] {
+      const auto f = op_index.find(op);
+      return f == op_index.end() ? ops.end() : ops.begin() + static_cast<std::ptrdiff_t>(f->second);
+    }();
     if (it == ops.end()) {
+      op_index[op] = ops.size();
       Op o;
       o.first = member(r, "started");
       o.resource = resource;
@@ -421,17 +429,14 @@ ojson learn_spec(const std::vector<json>& records) {
     // Lifecycles: each record's lifecycle fields as sent or returned, over time.
     if (!call) {
       auto track = [&](const std::string& key_res, const std::string& id, const std::string& st) {
-        auto sit = std::find_if(states.begin(), states.end(), [&](const auto& p) { return p.first == key_res; });
-        if (sit == states.end()) {
-          states.emplace_back(key_res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
-          sit = std::prev(states.end());
-        }
-        auto iit = std::find_if(sit->second.begin(), sit->second.end(), [&](const auto& p) { return p.first == id; });
-        if (iit == sit->second.end()) {
-          sit->second.emplace_back(id, std::vector<std::string>{});
-          iit = std::prev(sit->second.end());
-        }
-        if (iit->second.empty() || iit->second.back() != st) iit->second.push_back(st);
+        // Indexed, not searched: a linear search per record made this quadratic in the records seen.
+        auto [rit, new_res] = state_index.try_emplace(key_res, states.size());
+        if (new_res) states.emplace_back(key_res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
+        auto& by_id = states[rit->second].second;
+        auto [iit_i, new_id] = record_index[key_res].try_emplace(id, by_id.size());
+        if (new_id) by_id.emplace_back(id, std::vector<std::string>{});
+        auto& seq = by_id[iit_i->second].second;
+        if (seq.empty() || seq.back() != st) seq.push_back(st);
         if (counted[key_res + "|" + id].insert(st).second) seen_statuses[key_res][st]++;  // each record once per status
       };
       const json& body = member(r.at("request"), "body");
