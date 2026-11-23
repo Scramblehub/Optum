@@ -12,8 +12,9 @@ answers, per tool, three questions:*
 The test company runs open-source stand-ins behind our own recorder, which is the easy case. Real
 SaaS runs its own logic (automations, scripts, scheduled jobs, AI features), talks to other SaaS
 directly, and limits what it exposes by plan tier and by its terms. A desk review of 15 popular tools
-lists where Optum would go blind. It was written from background knowledge, so its specifics need
-checking. Measuring one tool at a time turns that list into numbers, and into fixes that hold.
+lists where Optum would go blind, and grades how well each tool can be lived with when it's kept
+([the desk review](../notes/2026-11-22-saas-desk-review.md)). It was written from background
+knowledge, so its specifics need checking. Measuring one tool at a time turns that list into numbers, and into fixes that hold.
 
 ## Each round, per tool
 
@@ -51,7 +52,7 @@ checking. Measuring one tool at a time turns that list into numbers, and into fi
    | writes explained | each write attributed to a company call, to a named automation (linked to its definition), or **left unexplained** |
    | blind spots named | each thing Optum can't see is *reported* as unseen (an unexplained write, an AI feature, vendor-managed logic), not silently missed or guessed |
    | usage share | the scenario's use against what the tool offers |
-   | integration drills | for the tool kept: retries without double writes, catching up after missed webhooks, backing off under rate limits, noticing an API version change, replaying recorded days in the sandbox |
+   | integration drills | for the tool kept, the standard adapter drills (below) |
 
 6. **Fix at the right layer, prefer the general fix:**
    - **the layers:** the recorder, `optum infer`, the model, an adapter for an exported format, or
@@ -64,6 +65,24 @@ checking. Measuring one tool at a time turns that list into numbers, and into fi
 8. **Plateau.** A tool has plateaued when what's left is beyond reach: AI features, vendor-managed
    rules, logic with no export and no effect. Those must be *named in the output*, never guessed.
    Then the next tool.
+
+**The standard adapter drills,** for any tool that's kept. Each is run against the sandbox and must
+pass before an adapter is trusted:
+- **a retried write isn't doubled:** an idempotency key, or an external-id upsert;
+- **missed webhooks are caught up:** webhooks are dropped on purpose, and the scheduled "changed
+  since" pass must recover every change. Webhooks are hints, deduped by event id;
+- **rate limits are honoured:** the scenario is pushed past the limit, and the adapter backs off by
+  the tool's own headers without losing writes;
+- **no double processing:** a write by the owned service mustn't set off the tool's own automation a
+  second time (echo suppression, a bypass flag, or a filter on the integration user);
+- **compensation across objects:** a failure half way through a multi-object change is undone by
+  compensating actions, since no tool offers atomicity across objects;
+- **the token lifecycle:** a dedicated integration identity, never a person; tokens refreshed, and a
+  revoked token reported, not retried forever;
+- **a version change is noticed:** the API version is pinned, and a weekly schema check against the
+  sandbox flags a change before it breaks anything (deprecation headers, changelogs);
+- **replay from contracts:** recorded days replayed against the sandbox, with ids and tokens mapped,
+  not raw bytes.
 
 **Each tool's deliverable: an observability and terms profile,** used in engagement step 2:
 - what's visible, and on which plan tier;
