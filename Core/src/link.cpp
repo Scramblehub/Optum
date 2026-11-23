@@ -124,6 +124,9 @@ Phone phone_value(const json& v, const std::string& country) {
   if (v.is_string()) s = trim(v.get<std::string>());
   else if (v.is_number_unsigned() || v.is_number_integer()) s = v.dump();
   else return {};
+  // "+44 (0)7700 900123": the trunk prefix in brackets after a country code is dialled only at home.
+  if (!s.empty() && s[0] == '+')
+    if (const auto t = s.find("(0)"); t != std::string::npos) s.erase(t, 3);
   std::string digits;
   bool plus = false;
   for (std::size_t i = 0; i < s.size(); ++i) {
