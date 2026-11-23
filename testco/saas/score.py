@@ -58,7 +58,11 @@ def score(tool, run_dir):
                 if lo <= at <= hi:
                     out.write(line)
                     n += 1
-        r = subprocess.run([optum_binary(), "infer", rec, "-o", os.path.join(work, "specs"), "-q"], capture_output=True, text=True)
+        events = os.path.join(run_dir, "events.jsonl")
+        args = [optum_binary(), "infer", rec, "-o", os.path.join(work, "specs"), "-q"]
+        if os.path.exists(events):
+            args += ["--events", events]
+        r = subprocess.run(args, capture_output=True, text=True)
         if r.returncode:
             raise SystemExit(f"optum infer: {r.stderr.strip()[-400:]}")
         spec = json.load(open(os.path.join(work, "specs", f"{tool}.spec.json")))
@@ -72,7 +76,7 @@ def score(tool, run_dir):
 
     res_ok, res_wrong = 0, []
     for op in sorted(expected & found):
-        want, got = parent_resource(op), learned[op].get("resource")
+        want, got = key["operations"][op].get("resource") or parent_resource(op), learned[op].get("resource")
         if want == got:
             res_ok += 1
         else:
@@ -80,28 +84,56 @@ def score(tool, run_dir):
     resources = {"correct": res_ok, "of": len(expected & found), "wrong": res_wrong}
 
     want_status = {}
-    for obj in key["lifecycles"].values():
-        want_status.setdefault(LIFECYCLE_RESOURCE.get(obj["kind"], obj["kind"]), set()).add(obj["status"])
-    for inv in key["subscription"]["renewal_invoices"]:
-        want_status.setdefault("invoices", set()).add(inv["status"])
+    if "statuses" in key:  # answer key 0.2: by resource, from Stripe's answers
+        for res, sts in key["statuses"].items():
+            want_status.setdefault(res, set()).update(sts)
+    else:
+        for obj in key["lifecycles"].values():
+            want_status.setdefault(LIFECYCLE_RESOURCE.get(obj["kind"], obj["kind"]), set()).add(obj["status"])
+        for inv in key["subscription"]["renewal_invoices"]:
+            want_status.setdefault("invoices", set()).add(inv["status"])
     got_status = {}
-    for res, ts in (spec.get("status_changes") or {}).items():
-        for t in ts if isinstance(ts, list) else []:
-            for k in ("from", "to"):
-                if isinstance(t, dict) and t.get(k):
-                    got_status.setdefault(res, set()).add(t[k])
+    for res, ts in (spec.get("status_changes") or {}).items():  # {"draft -> open": n}
+        for t in ts:
+            for part in t.split(" -> "):
+                got_status.setdefault(res, set()).add(part)
+    for res, sts in (spec.get("statuses_seen") or {}).items():
+        got_status.setdefault(res, set()).update(sts)
+    for res, sts in ((spec.get("own_writes") or {}).get("statuses_seen_in_events") or {}).items():
+        got_status.setdefault(res, set()).update(sts)
     for op, o in learned.items():
-        for s in o.get("status_sent", []):
-            got_status.setdefault(o.get("resource"), set()).add(s)
+        for st in o.get("status_sent", []):
+            got_status.setdefault(o.get("resource"), set()).add(st)
     lc = {res: {"expected": sorted(v), "learned": sorted(got_status.get(res, set())), "found": len(v & got_status.get(res, set()))}
           for res, v in sorted(want_status.items())}
     lifecycles = {"statuses_expected": sum(len(v) for v in want_status.values()), "statuses_found": sum(x["found"] for x in lc.values()),
                   "by_resource": lc}
 
-    by_vendor = key["vendor_logic"]["writes_by_stripe_itself"] if tool == "stripe" else key["vendor_logic"]["writes_by_tool_itself"]
-    writes = {"by_the_tool_itself": by_vendor, "explained": 0, "named_as_unseen": 0, "silently_missed": by_vendor,
-              "why": "optum infer learns from the company's traffic only: the tool's event feed and audit log aren't read yet, and "
-                     "nothing in the output says writes happened that no call explains"}
+    v2 = key.get("answer_key_version") == "0.2"
+    tool_n = (lambda v: v["tool"]) if v2 else (lambda v: v["by_stripe"])
+    by_vendor = sum(tool_n(v) for v in key["events"]["by_type"].values())
+    own = spec.get("own_writes") or {}
+    outside = None
+    if own.get("observed") and v2:
+        want = sum(v["outside"] for v in key["events"]["by_type"].values())
+        got = sum((own["by_type"].get(t) or {}).get("by_a_call_not_recorded", 0) for t in key["events"]["by_type"])
+        setup = sum(v["setup"] for v in key["events"]["by_type"].values())
+        ours = sum((own["by_type"].get(t) or {}).get("by_optums_harness", 0) for t in key["events"]["by_type"])
+        outside = {"expected": want, "attributed_to_calls_not_recorded": got, "setup_expected": setup, "attributed_to_optums_harness": ours,
+                   "note": "" if got == want and ours == setup else
+                           f"{got} attributed to calls not recorded (expected {want}); {ours} to Optum's harness (expected {setup})"}
+    if own.get("observed"):
+        # Per event type: the tool's own writes Optum attributes to the tool, up to the answer key's count.
+        explained = sum(min(tool_n(v), (own["by_type"].get(t) or {}).get("by_the_tool_itself", 0))
+                        for t, v in key["events"]["by_type"].items())
+        writes = {"by_the_tool_itself": by_vendor, "explained": explained, "named_as_unseen": 0, "silently_missed": by_vendor - explained,
+                  "why": "read from the tool's event feed (--events) and attributed: a recorded call, another call, or the tool itself"}
+    elif own:
+        writes = {"by_the_tool_itself": by_vendor, "explained": 0, "named_as_unseen": by_vendor, "silently_missed": 0,
+                  "why": "no event feed: the output says the tool's own writes weren't observed (named, not counted)"}
+    else:
+        writes = {"by_the_tool_itself": by_vendor, "explained": 0, "named_as_unseen": 0, "silently_missed": by_vendor,
+                  "why": "optum infer learns from the company's traffic only, and says nothing of writes no call explains"}
 
     usage = None
     contract = os.path.join(TESTCO, "data", "contracts", f"{CONTRACT_FOR.get(tool, tool)}.json")
@@ -112,7 +144,8 @@ def score(tool, run_dir):
                  "share": round(100.0 * len(used) / len(offered), 1) if offered else None,
                  "unmatched": sorted(found - used)}
     return {"score_version": "0.1", "tool": tool, "run": key["run"], "recorded_lines": n,
-            "operations": ops, "resources": resources, "lifecycles": lifecycles, "writes_explained": writes, "usage": usage}
+            "operations": ops, "resources": resources, "lifecycles": lifecycles, "writes_explained": writes, "outside_calls": outside,
+            "usage": usage}
 
 
 def markdown(s):
@@ -124,6 +157,9 @@ def markdown(s):
           f"| lifecycles | {lc['statuses_found']} of {lc['statuses_expected']} statuses |",
           f"| writes explained | {w['explained']} of {w['by_the_tool_itself']} explained, {w['named_as_unseen']} named as unseen, "
           f"{w['silently_missed']} silently missed |"]
+    if s.get("outside_calls"):
+        oc = s["outside_calls"]
+        md.append(f"| calls around the recorder | {oc['attributed_to_calls_not_recorded']} events attributed, {oc['expected']} expected |")
     if u:
         md.append(f"| usage share | {u['matched_to_description']} of {u['offered']} offered operations ({u['share']}%) |")
     md += ["", "## What's wrong", ""]
@@ -131,6 +167,8 @@ def markdown(s):
     md += [f"- lifecycle, {res}: expected {v['expected']}, learnt {v['learned']}" for res, v in lc["by_resource"].items() if v["found"] < len(v["expected"])]
     md += [f"- operation missed: {x}" for x in o["missed"]] + [f"- operation extra: {x}" for x in o["extra"]]
     md += [f"- writes: {w['why']}"]
+    if s.get("outside_calls") and s["outside_calls"]["note"]:
+        md += [f"- outside calls: {s['outside_calls']['note']}"]
     if u and u["unmatched"]:
         md += [f"- usage: not matched to the published description: {', '.join(u['unmatched'])}"]
     return "\n".join(md) + "\n"

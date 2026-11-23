@@ -33,6 +33,10 @@ struct InferOptions {
   std::filesystem::path n8n;          // optional: the automation tool's exported flows
   std::set<std::string> tools;        // only these tools (empty: all)
   std::set<std::string> clients;      // only calls from these clients (empty: all)
+  // optional: the tools' event feeds, normalised by an adapter (JSON lines, one event each:
+  // {"tool", "at", "type", "resource", "record", "status", "request"}): the writes a tool makes by
+  // itself (renewals, retries, automations), which never show in the company's traffic
+  std::filesystem::path events;
 };
 
 struct InferResult {

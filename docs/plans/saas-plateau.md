@@ -115,6 +115,10 @@ round to `testco/data/saas/<tool>/rounds.jsonl`.
 | Tool | Round | Operations | Resources | Statuses | Tool's own writes explained or named | Usage share |
 |---|---|---|---|---|---|---|
 | Stripe | 0 (baseline, no fixes) | 16 of 16 (recall and precision 1.0) | 12 of 16 | 0 of 4 | 0 of 33 | 2.6% (16 of 612) |
+| Stripe | 1 (scenario A, no feed) | 16 of 16 | **16 of 16** | 3 of 4 | 0 explained, **33 named as unseen** | 2.6% |
+| Stripe | 1 (scenario A, with the event feed) | 16 of 16 | 16 of 16 | **4 of 4** | **33 of 33** | 2.6% |
+| Stripe | 2 (scenario B, held out, round 1's code unchanged) | 12 of 12 | 12 of 12 | 5 of 5 | 15 of 15; calls around the recorder: 4 attributed, 2 expected | 2.0% |
+| Stripe | 3 (both scenarios) | 16 of 16 and 12 of 12 | all | 4 of 4 and 5 of 5 | 33 of 33 and 15 of 15; calls around the recorder 2 of 2, Optum's own setup told apart | 2.6% and 2.0% |
 
 **Round 0's failures, by layer:**
 - **`optum infer`, resources:** action endpoints (`POST /invoices/{}/pay`, `/payment_intents/{}/confirm`)
@@ -126,6 +130,27 @@ round to `testco/data/saas/<tool>/rounds.jsonl`.
 - **The model, writes:** the tool's own writes (33: renewals, retries, the subscription going past
   due) can't be seen in traffic. The fix has two parts: read the event feed as a source, and until
   then, name what can't be explained rather than miss it silently.
+
+**Rounds 1 to 3, the fixes:**
+- **Round 1, `optum infer`, actions:** an operation on `/x/{id}/verb` that answers with that same
+  record (same id) is an action on `x`, noted as one. One answering with a new record stays a
+  sub-collection. The rule rests on the response, not a list of verbs.
+- **Round 1, `optum infer`, statuses:** every status a record type is seen in (`statuses_seen`), not
+  only transitions.
+- **Round 1, `optum infer --events`:** the tool's event feed, normalised by an adapter
+  (`testco/saas/stripe_events.py`). Each event is attributed to a recorded call, a call not recorded,
+  or the tool itself, and the statuses events carry count toward lifecycles. Without a feed, the spec
+  says the tool's own writes weren't observed.
+- **Round 2: scenario B,** held out from round 1. It has a sub-collection, other actions (cancel,
+  `DELETE`), an idempotent retry, calls made around the recorder, and a different piece of vendor
+  logic (a trial ending). Round 1's fixes held. One new failure: Optum's own setup calls were counted
+  as calls not recorded.
+- **Round 3:** the harness calls' request ids are kept, so their events are "Optum's own harness".
+
+**Where Stripe stands:** the learning side has plateaued on both scenarios. What's left for Stripe is
+the kept-service drills (`optum_platform.kept`) against the real API, and its profile. The round 0
+scorer also had a bug (it read transitions in the wrong format), checked and found not to change
+round 0's count.
 
 ## What it needs built first
 
