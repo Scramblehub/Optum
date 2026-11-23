@@ -251,6 +251,82 @@ std::string template_path(std::string_view path) {
   return out;
 }
 
+
+// ---------------------------------------------------------------------------- lifecycle fields
+//
+// A record's lifecycle is any field whose name says so (status, state, stage, phase, or a name ending
+// in one of them: dealstage, order_status, StageName, lifecycleState), at its top or inside the usual
+// wrappers (fields, properties, attributes, data.attributes), holding a short label or a small number.
+// "status" is the record's own lifecycle; any other is kept apart under its name.
+
+bool lifecycle_name(std::string n) {
+  for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  n.erase(std::remove(n.begin(), n.end(), '_'), n.end());
+  if (n == "statuscode" || n == "httpstatus" || n == "statuses" || n == "states" || n == "stages") return false;
+  for (const char* w : {"status", "state", "stage", "phase"}) {
+    const std::string s(w);
+    if (n == s || (n.size() > s.size() && n.compare(n.size() - s.size(), s.size(), s) == 0)) return true;
+  }
+  return false;
+}
+
+std::optional<std::string> lifecycle_value(const json& v) {
+  if (v.is_string()) {
+    const std::string& s = v.get_ref<const std::string&>();
+    if (s.empty() || s.size() > 40 || std::count(s.begin(), s.end(), ' ') > 3) return std::nullopt;
+    return s;
+  }
+  if (v.is_number_integer() && v.get<long long>() >= 0 && v.get<long long>() < 1000) return v.dump();
+  return std::nullopt;
+}
+
+// (field, value) for each lifecycle field of one record: "status" first.
+std::vector<std::pair<std::string, std::string>> lifecycle_fields(const json& rec) {
+  std::vector<std::pair<std::string, std::string>> out;
+  if (!rec.is_object()) return out;
+  auto scan = [&](const json& o, const std::string& prefix) {
+    if (!o.is_object()) return;
+    for (const auto& [k, v] : o.items())
+      if (lifecycle_name(k))
+        if (auto val = lifecycle_value(v)) out.emplace_back(prefix + k, *val);
+  };
+  scan(rec, "");
+  for (const char* w : {"fields", "properties", "attributes"}) scan(member(rec, w), std::string(w) + ".");
+  scan(member(member(rec, "data"), "attributes"), "data.attributes.");
+  std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return (a.first == "status") > (b.first == "status"); });
+  return out;
+}
+
+// A record's own id: id, Id, data.id.
+json record_id(const json& rec) {
+  if (!rec.is_object()) return json();
+  for (const char* k : {"id", "Id", "ID"})
+    if (rec.contains(k) && (rec[k].is_string() || rec[k].is_number_integer())) return rec[k];
+  const json& d = member(rec, "data");
+  if (d.is_object() && d.contains("id")) return d["id"];
+  return json();
+}
+
+// The records in an answer: the answer itself, or a list of them (bare, or under data, list, records,
+// results, items).
+std::vector<const json*> answered_records(const json& resp) {
+  std::vector<const json*> out;
+  const json* list = resp.is_array() ? &resp : nullptr;
+  if (!list && resp.is_object())
+    for (const char* k : {"data", "list", "records", "results", "items"})
+      if (resp.contains(k) && resp[k].is_array()) {
+        list = &resp[k];
+        break;
+      }
+  if (list) {
+    for (const auto& r : *list)
+      if (r.is_object()) out.push_back(&r);
+  } else if (resp.is_object()) {
+    out.push_back(&resp);
+  }
+  return out;
+}
+
 ojson learn_spec(const std::vector<json>& records) {
   std::vector<const json*> recs;
   for (const auto& r : records) recs.push_back(&r);
@@ -342,27 +418,43 @@ ojson learn_spec(const std::vector<json>& records) {
         for (const auto& [k, kinds] : f) resources[res][k].insert(kinds.begin(), kinds.end());
       }
     }
-    // Status changes: a record's status as it was sent or returned, over time.
+    // Lifecycles: each record's lifecycle fields as sent or returned, over time.
     if (!call) {
-      const json rid = resp.is_object() && resp.contains("id") ? resp["id"] : json();
-      const json& body = member(r.at("request"), "body");
-      const json& sent = member(body, "status");
-      const json status = truthy(sent) ? sent : (resp.is_object() ? member(resp, "status") : json());
-      if (!rid.is_null() && status.is_string()) {
-        auto sit = std::find_if(states.begin(), states.end(), [&](const auto& p) { return p.first == res; });
+      auto track = [&](const std::string& key_res, const std::string& id, const std::string& st) {
+        auto sit = std::find_if(states.begin(), states.end(), [&](const auto& p) { return p.first == key_res; });
         if (sit == states.end()) {
-          states.emplace_back(res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
+          states.emplace_back(key_res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
           sit = std::prev(states.end());
         }
-        const std::string key = text_of(rid);
-        auto iit = std::find_if(sit->second.begin(), sit->second.end(), [&](const auto& p) { return p.first == key; });
+        auto iit = std::find_if(sit->second.begin(), sit->second.end(), [&](const auto& p) { return p.first == id; });
         if (iit == sit->second.end()) {
-          sit->second.emplace_back(key, std::vector<std::string>{});
+          sit->second.emplace_back(id, std::vector<std::string>{});
           iit = std::prev(sit->second.end());
         }
-        const std::string st = status.get<std::string>();
         if (iit->second.empty() || iit->second.back() != st) iit->second.push_back(st);
-        if (counted[res + "|" + key].insert(st).second) seen_statuses[res][st]++;  // each record once per status
+        if (counted[key_res + "|" + id].insert(st).second) seen_statuses[key_res][st]++;  // each record once per status
+      };
+      const json& body = member(r.at("request"), "body");
+      const std::string raw_path = r.at("path").get<std::string>();
+      const std::string templ = template_path(raw_path);
+      std::string path_id;  // the record a PUT /orders/{id} names
+      if (templ.size() >= 3 && templ.compare(templ.size() - 3, 3, "/{}") == 0) path_id = raw_path.substr(raw_path.find_last_of('/') + 1);
+      auto key_for = [&](const std::string& field) { return field == "status" ? res : res + "." + field; };
+      // What was sent: the record named by the answer or the path.
+      const auto sent = lifecycle_fields(body);
+      json rid = record_id(resp);
+      std::string sent_id = !rid.is_null() ? text_of(rid) : path_id;
+      if (!sent_id.empty())
+        for (const auto& [f, v] : sent) track(key_for(f), sent_id, v);
+      // What was answered: every record in it, unless the request already set that field.
+      std::set<std::string> sent_fields;
+      for (const auto& [f, v] : sent) sent_fields.insert(f);
+      for (const json* rec : answered_records(resp)) {
+        const json id = record_id(*rec);
+        const std::string rid_text = !id.is_null() ? text_of(id) : (answered_records(resp).size() == 1 ? path_id : "");
+        if (rid_text.empty()) continue;
+        for (const auto& [f, v] : lifecycle_fields(*rec))
+          if (!(rid_text == sent_id && sent_fields.count(f))) track(key_for(f), rid_text, v);
       }
     }
   }

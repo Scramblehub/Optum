@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace optum {
@@ -47,6 +48,11 @@ struct InferResult {
 };
 
 // The recordings by tool, harness calls left out (counted in *harness) and the filters applied.
+// A record's lifecycle fields, (field, value), "status" first: status, state, stage, phase, or a name
+// ending in one of them, at its top or inside fields / properties / attributes / data.attributes;
+// a short label or a small number.
+std::vector<std::pair<std::string, std::string>> lifecycle_fields(const nlohmann::json& record);
+
 // Lines a recording file couldn't be read from (cut short, garbled): skipped, and said once on stderr.
 void note_skipped_lines(const std::filesystem::path& file, std::size_t skipped, std::size_t first);
 

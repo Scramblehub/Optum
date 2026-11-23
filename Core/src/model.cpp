@@ -515,6 +515,11 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
           action = (m == "write" ? "update " : m + " ") + resource;
           const json first = rest.is_array() && !rest.empty() ? rest[0] : json();
           own = id_text(first.is_array() && !first.empty() ? first[0] : first);
+          // A write that moves a lifecycle field (Odoo's state): a lifecycle step, like a status set over REST.
+          if (m == "write" && rest.is_array() && rest.size() >= 2) {
+            const auto lf = lifecycle_fields(rest[1]);
+            if (!lf.empty()) action = lf[0].first == "status" ? "set status " + lf[0].second : "set " + lf[0].first + " " + lf[0].second;
+          }
         }
       } else {
         if (method == "GET" || method == "HEAD" || method == "OPTIONS" || method.empty()) continue;
@@ -527,10 +532,11 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
         std::string res_path = path_has_id ? path.substr(0, path.size() - 3) : path;
         const auto cut = res_path.find_last_of('/');
         resource = cut == std::string::npos ? res_path : res_path.substr(cut + 1);
-        const json& status = body.is_object() && body.contains("status") ? body["status"] : json();
+        const auto lf = lifecycle_fields(body);  // status, state, stage, fields.Status...
         if (path_has_id) own = last_raw;
         else if (resp.is_object() && resp.contains("id")) own = id_text(resp["id"]);
-        if (status.is_string()) action = "set status " + status.get<std::string>();
+        else if (resp.is_object() && resp.contains("data") && resp["data"].is_object() && resp["data"].contains("id")) own = id_text(resp["data"]["id"]);  // JSON:API
+        if (!lf.empty()) action = lf[0].first == "status" ? "set status " + lf[0].second : "set " + lf[0].first + " " + lf[0].second;
         else if (method == "POST") action = own.empty() ? "send to " + resource : "create " + resource;
         else if (method == "DELETE") action = "delete " + resource;
         else action = "update " + resource;
@@ -545,7 +551,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       e.step = e.actor + ": " + action;
       e.resource_key = tool + "|" + resource;
       e.record = own.empty() ? "" : e.resource_key + "|" + own;
-      e.lifecycle = action.starts_with("set status");
+      e.lifecycle = action.starts_with("set ");  // set status, set state, set stage...
       if (action.starts_with("create ")) e.created = *fields;
       if (!own.empty()) {
         records[e.resource_key].insert(own);

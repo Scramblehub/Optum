@@ -86,3 +86,22 @@ TEST_CASE("infer: an id with a format extension is templated; the extension isn'
   CHECK(resource_name("/admin/api/2025-10/orders.json") == "orders");
   CHECK(template_path("/files/report.json") == "/files/report.json");  // a name, not an id
 }
+
+TEST_CASE("infer: lifecycles from any field named so: state, stage, fields.Status, order_status, numeric codes", "[infer]") {
+  auto patch = [](const char* t, const char* path, json body, json resp) {
+    return json{{"tool", "crm"}, {"started", t}, {"method", "PATCH"}, {"path", path}, {"client", "app"},
+                {"request", {{"body", body}}}, {"response", {{"status", 200}, {"body", resp}}}};
+  };
+  const auto spec = learn_spec({
+      patch("2026-11-20T10:00:00Z", "/deals/1", {{"dealstage", "qualified"}}, {{"id", 1}, {"dealstage", "qualified"}}),
+      patch("2026-11-20T10:01:00Z", "/deals/1", {{"dealstage", "won"}}, {{"id", 1}, {"dealstage", "won"}}),
+      patch("2026-11-20T10:02:00Z", "/rows/7", {{"fields", {{"Status", "Done"}}}}, {{"id", 7}, {"fields", {{"Status", "Done"}}}}),
+      patch("2026-11-20T10:03:00Z", "/moves/3", {{"state", "posted"}}, json::object()),  // no id in the answer: the path's
+      patch("2026-11-20T10:04:00Z", "/codes/5", {{"status", 3}}, {{"id", 5}, {"status", 3}}),
+  });
+  CHECK(spec["status_changes"]["deals.dealstage"] == nlohmann::ordered_json{{"qualified -> won", 1}});
+  CHECK(spec["statuses_seen"]["rows.fields.Status"] == nlohmann::ordered_json{{"Done", 1}});
+  CHECK(spec["statuses_seen"]["moves.state"] == nlohmann::ordered_json{{"posted", 1}});
+  CHECK(spec["statuses_seen"]["codes"] == nlohmann::ordered_json{{"3", 1}});
+  CHECK(lifecycle_fields(json{{"status_code", 200}, {"statuses", json::array()}}).empty());  // not lifecycles
+}
