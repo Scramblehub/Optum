@@ -50,7 +50,9 @@ struct {
   __type(value, __u8);
 } scope_cgroup SEC(".maps");
 
-// Reads in flight: the buffer (and for _ex, the length pointer) at entry, read at return.
+// Reads in flight: the buffer (and for _ex, the length pointer) at entry, read at return. TLS and
+// socket reads are kept apart: an SSL_read can make a socket read of its own underneath (a datagram
+// or custom BIO), which would otherwise overwrite the TLS read's entry and lose its plaintext.
 struct pending {
   __u64 buf, len_ptr, stream;
 };
@@ -59,7 +61,13 @@ struct {
   __uint(max_entries, 16384);
   __type(key, __u64);
   __type(value, struct pending);
-} reads SEC(".maps");
+} tls_reads SEC(".maps");
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 16384);
+  __type(key, __u64);
+  __type(value, struct pending);
+} sock_reads SEC(".maps");
 
 // Counters the loader reports: events dropped when the ring buffer was full, bytes not copied.
 struct {
@@ -136,17 +144,17 @@ int BPF_UPROBE(ssl_read_enter, void* ssl, void* buf) {
   if (!in_scope()) return 0;
   __u64 id = bpf_get_current_pid_tgid();
   struct pending p = {.buf = (__u64)buf, .len_ptr = 0, .stream = (__u64)ssl};
-  bpf_map_update_elem(&reads, &id, &p, BPF_ANY);
+  bpf_map_update_elem(&tls_reads, &id, &p, BPF_ANY);
   return 0;
 }
 
 SEC("uretprobe")
 int BPF_URETPROBE(ssl_read_exit, int ret) {
   __u64 id = bpf_get_current_pid_tgid();
-  struct pending* p = bpf_map_lookup_elem(&reads, &id);
+  struct pending* p = bpf_map_lookup_elem(&tls_reads, &id);
   if (!p) return 0;
   if (ret > 0) emit(K_TLS_READ, p->stream, (const void*)p->buf, (__u64)ret);
-  bpf_map_delete_elem(&reads, &id);
+  bpf_map_delete_elem(&tls_reads, &id);
   return 0;
 }
 
@@ -155,21 +163,21 @@ int BPF_UPROBE(ssl_read_ex_enter, void* ssl, void* buf, __u64 num, __u64* readby
   if (!in_scope()) return 0;
   __u64 id = bpf_get_current_pid_tgid();
   struct pending p = {.buf = (__u64)buf, .len_ptr = (__u64)readbytes, .stream = (__u64)ssl};
-  bpf_map_update_elem(&reads, &id, &p, BPF_ANY);
+  bpf_map_update_elem(&tls_reads, &id, &p, BPF_ANY);
   return 0;
 }
 
 SEC("uretprobe")
 int BPF_URETPROBE(ssl_read_ex_exit, int ret) {
   __u64 id = bpf_get_current_pid_tgid();
-  struct pending* p = bpf_map_lookup_elem(&reads, &id);
+  struct pending* p = bpf_map_lookup_elem(&tls_reads, &id);
   if (!p) return 0;
   if (ret == 1 && p->len_ptr) {
     __u64 n = 0;
     bpf_probe_read_user(&n, sizeof(n), (const void*)p->len_ptr);
     emit(K_TLS_READ, p->stream, (const void*)p->buf, n);
   }
-  bpf_map_delete_elem(&reads, &id);
+  bpf_map_delete_elem(&tls_reads, &id);
   return 0;
 }
 
@@ -187,17 +195,17 @@ int tp_recvfrom_enter(struct trace_event_raw_sys_enter* ctx) {
   if (!in_scope()) return 0;
   __u64 id = bpf_get_current_pid_tgid();
   struct pending p = {.buf = (__u64)ctx->args[1], .len_ptr = 0, .stream = (__u64)ctx->args[0]};
-  bpf_map_update_elem(&reads, &id, &p, BPF_ANY);
+  bpf_map_update_elem(&sock_reads, &id, &p, BPF_ANY);
   return 0;
 }
 
 SEC("tracepoint/syscalls/sys_exit_recvfrom")
 int tp_recvfrom_exit(struct trace_event_raw_sys_exit* ctx) {
   __u64 id = bpf_get_current_pid_tgid();
-  struct pending* p = bpf_map_lookup_elem(&reads, &id);
+  struct pending* p = bpf_map_lookup_elem(&sock_reads, &id);
   if (!p) return 0;
   if (ctx->ret > 0) emit(K_SOCK_RECV, p->stream, (const void*)p->buf, (__u64)ctx->ret);
-  bpf_map_delete_elem(&reads, &id);
+  bpf_map_delete_elem(&sock_reads, &id);
   return 0;
 }
 
