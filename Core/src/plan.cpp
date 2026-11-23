@@ -1193,9 +1193,24 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     std::set<std::string> poll_labels;
     for (const auto& e : poll_calls) poll_labels.insert(e.label);
     ojson polls = ojson::object(), untied = ojson::object();
-    for (const auto& [l, n] : unlinked) (poll_labels.empty() || poll_labels.count(l) ? polls : untied)[l] = n;
+    // Only the reads that found the work are "how it found work". Every other call the component made
+    // that no case explains is part of the work the plan doesn't hold (a call per line item, a lookup
+    // feeding a value, a write on another system), or unrelated. A person says which, before anything
+    // is generated: never dropped in silence.
+    for (const auto& [l, n] : unlinked) {
+      if (n <= 0) continue;
+      (poll_labels.count(l) ? polls : untied)[l] = n;
+    }
     if (!polls.empty()) trigger["old_found_work_by"] = polls;
-    if (!untied.empty()) trigger["calls_tied_to_no_case"] = untied;
+    if (!untied.empty()) {
+      trigger["calls_tied_to_no_case"] = untied;
+      for (const auto& [l, n] : untied.items())
+        questions.push_back({{"about", "untied: " + l},
+                             {"question", n.dump() + " calls of " + l + " by this component aren't tied to any " + singular +
+                                              ": part of the work this plan doesn't hold yet (a call per item, a lookup that feeds a "
+                                              "value, a write on another system), or unrelated? The plan can't generate them until "
+                                              "a person says"}});
+    }
   }
   if (!after.empty()) {
     trigger["work_follows"] = after;

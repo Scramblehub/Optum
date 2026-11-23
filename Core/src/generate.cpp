@@ -253,6 +253,12 @@ ojson generate_service(const GenerateInputs& in) {
     throw IrError("generate: the plan's questions need answers first:" + list);
   }
   if (ans.value("target", "") != target) throw IrError("generate: the answers are for " + ans.value("target", "?") + ", not " + target);
+  // A call the plan couldn't tie to a case, answered "part of the work", isn't in the plan's steps:
+  // generating without it would leave that work undone. Plan again with the step held.
+  for (const auto& [about, an] : ans["answers"].items())
+    if (about.rfind("untied: ", 0) == 0 && an.value("decision", "").find("unrelated") == std::string::npos)
+      throw IrError("generate: \"" + about.substr(8) + "\" is answered as part of the work, but the plan has no step for it: "
+                    "plan the service again with that call tied to the case (optum plan-service), then generate");
   for (const auto& [about, an] : ans["answers"].items()) {
     if (about.rfind("path: ", 0) == 0 && !an.contains("decision")) {
       throw IrError("generate: the answer to \"" + about + "\" needs a decision (what the replacement does on that path)");
@@ -295,6 +301,7 @@ ojson generate_service(const GenerateInputs& in) {
                          "# !! only: never run this for a real company; a real plan needs two people's approval.\n" : "")
      << "# Answers: " << sha16(ans.dump()) << "\n";
   for (const auto& [about, an] : ans["answers"].items()) {
+    if (about.rfind("untied: ", 0) == 0) py << "# Left out, answered unrelated: " << about.substr(8) << ": " << an.value("why", "") << "\n";
     if (about.rfind("path: ", 0) == 0) py << "# Path answered: " << about.substr(6) << "\n#   -> " << an["decision"].get<std::string>() << ": " << an.value("why", "") << "\n";
   }
   py

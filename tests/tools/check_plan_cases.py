@@ -77,14 +77,15 @@ for label, path in ((CONTACT, "query.where[0].value"), (CREATE, "body.emailAddre
 src, _ = source(plan, CREATE, "body.firstName")
 check(src and "normalised" not in src, "a copy that needed no normalising says none")
 about = sorted(q["about"] for q in plan["questions"])
-check(about == ["path: " + CONTACT + " → " + LEADS, "trigger"], f"only the branch and the trigger are questions: {about}")
+check(about == ["path: " + CONTACT + " → " + LEADS, "trigger", "untied: " + CONTACT],
+      f"the branch, the trigger, and the call tied to no case are questions: {about}")
 branch_q = [q["question"] for q in plan["questions"] if q["about"].startswith("path: ")]
 check(branch_q and "found something" in branch_q[0] and "In all 2" in branch_q[0], f"the branch's question gives its evidence: {branch_q}")
 check(plan["trigger"]["observed_poll"]["reads"] == 2 and plan["trigger"]["observed_poll"]["operation"] == "GET /api/v2/tables/{}/records",
       f"how the old component found its work: {plan['trigger'].get('observed_poll')}")
 check(any("checks first with step 1" in s and "body.emailAddress" in s for s in plan["standards"]),
       f"the contact is one per email, checked first by step 1: {plan['standards']}")
-# The other component's search (an email no response has) is tied to nothing.
+# The other component's search (an email no response has) is tied to nothing: a question, never dropped.
 check(plan["trigger"].get("calls_tied_to_no_case") == {CONTACT: 1} and
       plan["trigger"].get("old_found_work_by") == {"GET /api/v2/tables/{}/records": 2},
       f"the unrelated search stays untied, apart from the polls: {plan['trigger']}")
