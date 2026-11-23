@@ -74,6 +74,33 @@ it should be). You'd run the one privileged step: either `sudo` for the drill, o
 binary `CAP_BPF` and `CAP_PERFMON` once with `setcap`. `bpftrace` would speed up the first prototype
 (`sudo apt install bpftrace`). It isn't installed.
 
+## Prototype result (2026-11-23)
+
+Stripe scenario B, run under the process name `optumscenario`, with `tls_capture.bt`
+(`testco/observe/ebpf/`) probing OpenSSL's `SSL_write`/`SSL_read` and their `_ex` variants inside the
+process. It was scored against the egress proxy's recording of the same calls
+(`testco/observe/ebpf/score_tls.py`).
+
+| Measure | Result |
+|---|---|
+| calls the proxy recorded, seen by the probe in the same order | **36 of 36** |
+| the same status | **36 of 36** |
+| calls the probe saw that the proxy didn't | **2:** exactly the scenario's two calls made *around* the proxy (a customer edited, a price renamed: another integration, or a person going to the tool directly) |
+| processes copied out | **1:** the scoped process, nothing else on the machine |
+| secrets left in the redacted lines | **none:** the plaintext capture was turned into recording lines by the recorder's own rules, then deleted |
+
+So the probe sees what the proxy sees, the same calls in the same order with the same answers, plus
+what goes around the proxy. And it needs no certificate.
+
+**The prototype's limits:** bpftrace copies at most 200 bytes of each buffer, so request lines,
+headers and statuses are whole but bodies are cut. The C++ `optum observe` with a ring buffer is what
+carries whole bodies.
+
+**Next:**
+- `optum observe`: libbpf CO-RE, a ring buffer, whole bodies;
+- the test company's containers: plaintext HTTP via `sendmsg`, Postgres wire traffic;
+- process starts, for unlisted jobs.
+
 ## Limits to expect
 
 - **Statically linked TLS** (Go binaries, some Rust) needs probes on that binary's own functions,
