@@ -130,5 +130,28 @@ try:
 except Refused:
     pass
 
-print("platform: no email in the audit chain, forgotten people's references don't resolve; its audit chain verifies with optum audit; migrations need a way back; reverts are planned only for rows "
+# Kept services: backoff, limits, contracts, versions (docs/plans/kept-services.md).
+from optum_platform.kept import (RateLimited, call_with_backoff, contract_diff, near_limit, retry_after_seconds,  # noqa: E402
+                                 version_warnings)
+slept = []
+answers = iter([(429, {"Retry-After": "2"}, None), (503, {}, None), (200, {"X-Shopify-Shop-Api-Call-Limit": "39/40"}, {"ok": 1})])
+status, headers, body, waited = call_with_backoff(lambda: next(answers), base=0.5, sleep=slept.append, jitter=lambda: 0.0)
+assert status == 200 and body == {"ok": 1}, status
+assert slept == [2.0, 1.0, 0.5], slept  # asked 2 s; then exponential (0.5 * 2); then a pause near the limit
+try:
+    call_with_backoff(lambda: (429, {}, None), attempts=3, sleep=lambda s: None)
+    raise AssertionError("never gave up")
+except RateLimited:
+    pass
+assert retry_after_seconds({"x-ratelimit-reset": "110"}, now=100) == 10
+assert retry_after_seconds({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, now=1445412480 - 30) == 30
+assert near_limit({"X-RateLimit-Remaining": "0"}) and not near_limit({"X-RateLimit-Remaining": "50"})
+diff = contract_diff({"id": "number", "status": "string", "total": "string"},
+                     {"id": 7, "status": "on-hold", "total": 18.5, "currency": "GBP"}, statuses={"pending", "processing"})
+assert diff == ["type changed: total was string, now number", "new field: currency", "new status: on-hold"], diff
+assert contract_diff({"id": "number"}, {"id": 1}) == []
+warn = version_warnings({"X-Shopify-API-Version": "2025-01", "Sunset": "Sat, 1 Nov 2026 00:00:00 GMT"}, pinned="2025-10")
+assert len(warn) == 2 and "expired" in warn[1], warn
+
+print("platform: kept-service backoff, limits, contracts and versions; no email in the audit chain, forgotten people's references don't resolve; its audit chain verifies with optum audit; migrations need a way back; reverts are planned only for rows "
       "still as the audit left them; retention never plans regulated or platform tables")

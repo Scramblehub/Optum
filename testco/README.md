@@ -427,6 +427,19 @@ The drill:
    names them: the audits, the lists service's log, the recordings, and its own files. All were 0 on
    the last run.
 
+## Kept services: the adapter toolkit (`testco/kept_drills.py`)
+
+When a SaaS stays, Optum's services live beside it through `optum_platform.kept`
+([docs/plans/kept-services.md](../docs/plans/kept-services.md)). It provides:
+- webhooks deduped as hints, with a changed-since reconcile as the source of truth;
+- echo suppression that never skips a person's edit;
+- backoff by the vendor's own limit headers, and a daily budget;
+- sagas with compensation, and contract and version checks.
+
+```sh
+python3 testco/kept_drills.py   # inbox, reconcile, echo, budget, saga: on throwaway orders and a scratch database
+```
+
 ## What could go: `optum model`
 
 ```sh
