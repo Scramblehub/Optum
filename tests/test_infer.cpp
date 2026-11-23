@@ -78,3 +78,11 @@ TEST_CASE("infer: /x/{id}/verb answering with that same record is an action on x
   CHECK(spec["status_changes"]["invoices"] == nlohmann::ordered_json{{"draft -> open", 1}, {"open -> paid", 1}});
   CHECK(spec["statuses_seen"]["invoices"] == nlohmann::ordered_json{{"draft", 1}, {"open", 1}, {"paid", 1}});
 }
+
+TEST_CASE("infer: an id with a format extension is templated; the extension isn't part of the resource", "[infer]") {
+  CHECK(template_path("/admin/api/2025-10/orders/1023.json") == "/admin/api/2025-10/orders/{}.json");
+  CHECK(template_path("/admin/api/2025-10/orders.json") == "/admin/api/2025-10/orders.json");
+  CHECK(resource_name("/admin/api/2025-10/orders/{}.json") == "orders");
+  CHECK(resource_name("/admin/api/2025-10/orders.json") == "orders");
+  CHECK(template_path("/files/report.json") == "/files/report.json");  // a name, not an id
+}

@@ -142,6 +142,11 @@ std::string resource_of(const std::string& path) {
     if (end > start) segs.push_back(path.substr(start, end - start));
     start = end + 1;
   }
+  for (auto& sg : segs)  // orders.json, {}.json: the format extension isn't part of the name
+    for (const char* e : {".json", ".xml"}) {
+      const std::string ext = e;
+      if (sg.size() > ext.size() && sg.compare(sg.size() - ext.size(), ext.size(), ext) == 0) sg.resize(sg.size() - ext.size());
+    }
   for (std::size_t i = segs.size(); i-- > 0;) {
     if (segs[i] == "{}") continue;
     if (generic.count(segs[i]) && i > 0 && segs[i - 1] != "{}") return segs[i - 1];
@@ -231,7 +236,14 @@ std::string template_path(std::string_view path) {
   while (true) {
     const auto end = path.find('/', start);
     const std::string_view seg = path.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
-    out += id_segment(seg) ? "{}" : std::string(seg);
+    // An id with a format extension (Shopify's /orders/1.json): the id is templated, the extension kept.
+    std::string_view base = seg, ext;
+    for (std::string_view e : {".json", ".xml"})
+      if (seg.size() > e.size() && seg.substr(seg.size() - e.size()) == e) {
+        base = seg.substr(0, seg.size() - e.size());
+        ext = e;
+      }
+    out += id_segment(base) ? "{}" + std::string(ext) : std::string(seg);
     if (end == std::string_view::npos) break;
     out += '/';
     start = end + 1;
