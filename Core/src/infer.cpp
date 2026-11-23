@@ -1,6 +1,7 @@
 #include "optum/infer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <fstream>
 #include <map>
@@ -173,7 +174,39 @@ struct Op {
   json resource;
   std::string endpoint;               // method and templated path, also for RPC operations
   std::set<std::string> status_sent;  // the status values it sets: what a write does to a record
+  // An action on a record (POST /invoices/{id}/pay): the answer is the same record, same id.
+  long long action_same_id = 0, action_other = 0;
+  std::string action, parent;
 };
+
+// /invoices/{}/pay -> ("invoices", "pay", index of the id segment); empty when the path doesn't end
+// in "/{}/<name>".
+struct ActionShape {
+  std::string parent, verb;
+  std::size_t id_seg = 0;
+};
+std::optional<ActionShape> action_shape(const std::string& templated) {
+  std::vector<std::string> segs;
+  std::size_t start = 0;
+  while (start <= templated.size()) {
+    const auto end = std::min(templated.find('/', start), templated.size());
+    segs.push_back(templated.substr(start, end - start));
+    start = end + 1;
+  }
+  if (segs.size() < 3 || segs.back().empty() || segs.back() == "{}" || segs[segs.size() - 2] != "{}" || segs[segs.size() - 3] == "{}")
+    return std::nullopt;
+  return ActionShape{segs[segs.size() - 3], segs.back(), segs.size() - 2};
+}
+
+std::string path_segment(const std::string& path, std::size_t index) {
+  std::size_t start = 0, i = 0;
+  while (start <= path.size()) {
+    const auto end = std::min(path.find('/', start), path.size());
+    if (i++ == index) return path.substr(start, end - start);
+    start = end + 1;
+  }
+  return "";
+}
 
 ojson fmap(const FieldMap& m) {
   ojson out = ojson::object();
@@ -213,6 +246,8 @@ ojson learn_spec(const std::vector<json>& records) {
   std::map<std::string, FieldMap> resources;
   // resource -> record id -> statuses in order (first-seen order at both levels)
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::vector<std::string>>>>> states;
+  std::map<std::string, std::map<std::string, long long>> seen_statuses;  // resource -> status -> records
+  std::map<std::string, std::set<std::string>> counted;                    // "resource|id" -> statuses counted
 
   for (const json* rp : recs) {
     const json& r = *rp;
@@ -256,8 +291,25 @@ ojson learn_spec(const std::vector<json>& records) {
     }
     const json& sent_status = member(member(r.at("request"), "body"), "status");
     if (!call && sent_status.is_string()) o.status_sent.insert(sent_status.get<std::string>());
-    const bool has_resource = resource.is_string() && !resource.get<std::string>().empty();
-    const std::string res = has_resource ? resource.get<std::string>() : "";
+    bool has_resource = resource.is_string() && !resource.get<std::string>().empty();
+    std::string res = has_resource ? resource.get<std::string>() : "";
+    // An action on a record: the path ends in /{id}/<verb>, and the answer is that same record.
+    if (!call) {
+      const std::string templated = template_path(r.at("path").get<std::string>());
+      if (const auto shape = action_shape(templated)) {
+        const json& body = member(r.at("response"), "body");
+        const std::string raw_id = path_segment(r.at("path").get<std::string>(), shape->id_seg);
+        if (body.is_object() && body.contains("id") && text_of(body["id"]) == raw_id) {
+          ++o.action_same_id;
+          o.action = shape->verb;
+          o.parent = shape->parent;
+          res = shape->parent;  // its fields and statuses are the parent record's
+          has_resource = true;
+        } else if (r.at("response").at("status").get<long long>() < 300) {
+          ++o.action_other;
+        }
+      }
+    }
     if (!values.is_null()) {
       fields_of(values, "", o.request);
       if (has_resource) {
@@ -296,6 +348,7 @@ ojson learn_spec(const std::vector<json>& records) {
         }
         const std::string st = status.get<std::string>();
         if (iit->second.empty() || iit->second.back() != st) iit->second.push_back(st);
+        if (counted[res + "|" + key].insert(st).second) seen_statuses[res][st]++;  // each record once per status
       }
     }
   }
@@ -317,7 +370,13 @@ ojson learn_spec(const std::vector<json>& records) {
     e["statuses"] = statuses;
     e["first_seen"] = ojson::parse(o.first.dump());
     e["last_seen"] = ojson::parse(o.last.dump());
-    e["resource"] = ojson::parse(o.resource.dump());
+    // Every answer with a comparable id was the same record: an action on its parent.
+    if (o.action_same_id > 0 && o.action_other == 0) {
+      e["resource"] = o.parent;
+      e["action"] = o.action;
+    } else {
+      e["resource"] = ojson::parse(o.resource.dump());
+    }
     e["query"] = std::vector<std::string>(o.query.begin(), o.query.end());
     e["endpoint"] = o.endpoint;
     e["status_sent"] = std::vector<std::string>(o.status_sent.begin(), o.status_sent.end());
@@ -342,6 +401,13 @@ ojson learn_spec(const std::vector<json>& records) {
     transitions[name] = m;
   }
   spec["status_changes"] = transitions;
+  ojson seen = ojson::object();
+  for (const auto& [name, sts] : seen_statuses) {
+    ojson m = ojson::object();
+    for (const auto& [st, n] : sts) m[st] = n;
+    seen[name] = m;
+  }
+  spec["statuses_seen"] = seen;  // every status a record type was seen in, with how many records
   return spec;
 }
 
@@ -432,6 +498,23 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
   return by_tool;
 }
 
+// The request ids Optum's own harness calls were answered with (they're recorded, marked harness, and
+// left out of learning): their events are Optum's, not a person's in the tool's screens.
+static std::set<std::string> harness_requests(const std::filesystem::path& recordings, const std::string& tool) {
+  std::set<std::string> out;
+  std::ifstream in(recordings / (tool + ".jsonl"));
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.find("\"harness\"") == std::string::npos) continue;
+    json r = json::parse(line, nullptr, false);
+    if (r.is_discarded() || !truthy(member(r, "harness"))) continue;
+    const json& h = member(member(r, "response"), "headers");
+    for (const char* k : {"request-id", "x-request-id"})
+      if (member(h, k).is_string()) out.insert(h[k].get<std::string>());
+  }
+  return out;
+}
+
 InferResult infer(const InferOptions& opts) {
   InferResult result;
   const auto by_tool = load_recordings(opts, &result.harness);
@@ -454,10 +537,74 @@ InferResult infer(const InferOptions& opts) {
   md.push_back("Recorded from " + from + " to " + to + ": " + join(counts, ", ") + ". Left out: " +
                std::to_string(result.harness) + " calls from Optum's own harness (loading, checks).");
   md.push_back("");
+  // The event feeds, by tool.
+  std::map<std::string, std::vector<json>> events;
+  if (!opts.events.empty()) {
+    std::ifstream ein(opts.events);
+    if (!ein) throw IrError(opts.events.string() + ": cannot open");
+    std::string line;
+    for (int n = 1; std::getline(ein, line); ++n) {
+      if (line.empty()) continue;
+      try {
+        json e = json::parse(line);
+        events[member(e, "tool").is_string() ? e["tool"].get<std::string>() : "unknown"].push_back(std::move(e));
+      } catch (const json::exception& ex) {
+        throw IrError(opts.events.string() + ":" + std::to_string(n) + ": invalid JSON: " + ex.what());
+      }
+    }
+  }
   for (const auto& [tool, recs] : by_tool) {
     try {
       ojson spec = learn_spec(recs);
       spec["tool"] = tool;
+      // The tool's own writes: from its event feed, each attributed to a recorded call (its request
+      // id is one the recordings answered with), a call that wasn't recorded, or the tool itself.
+      if (const auto eit = events.find(tool); eit != events.end()) {
+        std::set<std::string> recorded_requests;
+        for (const auto& r : recs) {
+          const json& h = member(r.at("response"), "headers");
+          for (const char* k : {"request-id", "x-request-id"})
+            if (member(h, k).is_string()) recorded_requests.insert(h[k].get<std::string>());
+        }
+        const std::set<std::string> ours = harness_requests(opts.recordings, tool);
+        std::map<std::string, std::array<long long, 4>> by_type;  // type -> recorded call, other call, tool itself, Optum's harness
+        std::map<std::string, std::map<std::string, long long>> ev_statuses;
+        std::set<std::string> counted;
+        long long by_tool_itself = 0;
+        for (const auto& e : eit->second) {
+          const std::string req = member(e, "request").is_string() ? e["request"].get<std::string>() : "";
+          const int cause = req.empty() ? 2 : recorded_requests.count(req) ? 0 : ours.count(req) ? 3 : 1;
+          by_type[text_of(member(e, "type"))][cause]++;
+          if (cause == 2) ++by_tool_itself;
+          if (member(e, "status").is_string() && member(e, "resource").is_string()) {
+            const std::string res = e["resource"].get<std::string>(), st = e["status"].get<std::string>();
+            if (counted.insert(res + "|" + text_of(member(e, "record")) + "|" + st).second) ev_statuses[res][st]++;
+          }
+        }
+        ojson bt = ojson::object();
+        for (const auto& [t, c] : by_type)
+          bt[t] = {{"by_a_recorded_call", c[0]}, {"by_a_call_not_recorded", c[1]}, {"by_the_tool_itself", c[2]}, {"by_optums_harness", c[3]}};
+        ojson es = ojson::object();
+        for (const auto& [res, sts] : ev_statuses) {
+          ojson m = ojson::object();
+          for (const auto& [st, n] : sts) m[st] = n;
+          es[res] = m;
+        }
+        spec["own_writes"] = {{"observed", true},
+                              {"events", static_cast<long long>(eit->second.size())},
+                              {"by_the_tool_itself", by_tool_itself},
+                              {"by_type", bt},
+                              {"statuses_seen_in_events", es},
+                              {"rule", "from the tool's event feed: an event carrying the id of a request the recordings answered with was "
+                                       "caused by a recorded call; one of Optum's own harness calls, by Optum; another request id, by a call made outside the recorder (a person in "
+                                       "the tool's own screens, another integration); no request, by the tool itself (a renewal, a retry, "
+                                       "an automation)"}};
+      } else {
+        spec["own_writes"] = {{"observed", false},
+                              {"note", "no event feed given: writes the tool makes by itself (renewals, retries, automations, "
+                                       "scheduled jobs) never show in the company's traffic, so they aren't seen here. Give its "
+                                       "event feed or audit log (--events) to see them"}};
+      }
       md.insert(md.end(), {"## " + tool, "", "| Operation | Calls | By | Statuses |", "|---|---|---|---|"});
       for (const auto& [op, o] : spec["operations"].items()) {
         std::vector<std::string> by, st;
