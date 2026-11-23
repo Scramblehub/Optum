@@ -34,7 +34,12 @@ SECRETS = os.path.join(TESTCO, "secrets", "secrets.env")
 CA = os.path.join(TESTCO, "secrets", "mitmproxy", "mitmproxy-ca-cert.pem")
 PROXY = {"https": "http://127.0.0.1:8888"}
 HARNESS = {"X-Optum-Harness": "testco"}
-VERSION = "2025-10"  # pinned: Shopify answers with its oldest supported version when a pinned one expires
+VERSION = "2025-10"
+# The truth: the record type each operation acts on, as written by whoever wrote the calls (us).
+ACTS_ON = {"mutation productCreate": "Product", "mutation productUpdate": "Product", "mutation productVariantsBulkCreate": "ProductVariant",
+           "mutation tagsAdd": "Product", "query product": "Product", "query products": "Product", "mutation customerCreate": "Customer",
+           "mutation orderCreate": "Order", "mutation orderMarkAsPaid": "Order", "mutation refundCreate": "Refund",
+           "mutation orderCancel": "Order", "query order": "Order", "query orders": "Order"}  # pinned: Shopify answers with its oldest supported version when a pinned one expires
 
 
 def secret(name):
@@ -60,11 +65,27 @@ def root_fields(query):
             depth -= 1
             if depth < 0:
                 break
+        elif depth == 0 and body.startswith("...", i):  # a fragment spread: not a field
+            i += 3
+            while i < len(body) and (body[i].isalnum() or body[i] in "_ "):
+                i += 1
+            continue
         elif depth == 0 and (c.isalpha() or c == "_"):
             j = i
             while j < len(body) and (body[j].isalnum() or body[j] == "_"):
                 j += 1
-            fields.append(body[i:j])
+            name, k = body[i:j], j
+            while k < len(body) and body[k].isspace():
+                k += 1
+            if k < len(body) and body[k] == ":":  # alias: field
+                k += 1
+                while k < len(body) and body[k].isspace():
+                    k += 1
+                j = k
+                while j < len(body) and (body[j].isalnum() or body[j] == "_"):
+                    j += 1
+                name = body[k:j]
+            fields.append(name)
             i = j
             continue
         i += 1
@@ -88,6 +109,7 @@ class Shopify:
         r.raise_for_status()
         self.token = r.json()["access_token"]
         self.calls, self.version_answered = [], set()
+        self._waits, self.waited = 0, 0.0  # retries on "temporarily unavailable", and the seconds waited
 
     def gql(self, query, variables=None, purpose="", harness=False):
         headers = {"X-Shopify-Access-Token": self.token, "Content-Type": "application/json", **(HARNESS if harness else {})}
@@ -98,12 +120,22 @@ class Shopify:
         self.version_answered.add(r.headers.get("X-Shopify-API-Version"))
         if out.get("errors"):
             if any((e.get("extensions") or {}).get("code") == "ACCESS_DENIED" for e in out["errors"]):
+                if not harness:
+                    kind, fields = root_fields(query)
+                    self.calls += [{"operation": f"{kind} {f}", "purpose": purpose, "refused": True} for f in fields]
                 raise Denied(json.dumps(out["errors"])[:300])
             raise SystemExit(f"{purpose or 'setup'}: {json.dumps(out['errors'])[:400]}")
         data = out.get("data") or {}
         for f, v in data.items():
             if isinstance(v, dict) and v.get("userErrors"):
+                if any("temporarily unavailable" in (e.get("message") or "") for e in v["userErrors"]) and self._waits < 8:
+                    # Shopify finishes an order in the background: a mutation right after waits, then tries again.
+                    self._waits += 1
+                    self.waited += 2 ** self._waits * 0.5
+                    time.sleep(2 ** self._waits * 0.5)
+                    return self.gql(query, variables, purpose, harness)
                 raise SystemExit(f"{purpose}: {f}: {v['userErrors']}")
+        self._waits = 0
         if not harness:
             kind, fields = root_fields(query)
             for f in fields:
@@ -145,7 +177,6 @@ def main():
     except Denied as e:  # protected customer data: the app isn't approved for it
         denied.append({"what": "customers (protected customer data)", "answer": str(e)[:200]})
         customers = [None, None]
-        sh.calls = [c for c in sh.calls if c["operation"] != "mutation customerCreate"]
 
     def order(customer, variant, qty):
         o = {"lineItems": [{"variantId": variant, "quantity": qty}], "financialStatus": "PENDING", "tags": [tag], "currency": "USD"}
@@ -179,34 +210,32 @@ def main():
         sh.gql(READ_ORDERS, {"q": f"tag:{tag}"}, "list the run's orders")
     except Denied as e:
         denied.append({"what": "orders (protected customer data)", "answer": str(e)[:200]})
-        sh.calls = [c for c in sh.calls if c["operation"] != "mutation orderCreate"]
 
     # --- the answer key ----------------------------------------------------------------------------
     statuses, events = {}, {"by_company_call": 0, "by_shopify_itself": 0, "messages": []}
-    statuses["products"] = {"DRAFT", "ACTIVE", "ARCHIVED"}
+    statuses["Product"] = {"DRAFT", "ACTIVE", "ARCHIVED"}
     for o in orders:
         d = sh.gql(EVENTS, {"id": o["id"]}, harness=True)["order"]
-        statuses.setdefault("orders", set()).add(d["displayFinancialStatus"])
-        if d["cancelledAt"]:
-            statuses["orders"].add("CANCELLED")
+        statuses.setdefault("Order", set()).add(d["displayFinancialStatus"])
         for e in d["events"]["nodes"]:
             by_app = e.get("attributeToApp")
             events["by_company_call" if by_app else "by_shopify_itself"] += 1
             events["messages"].append({"action": e.get("action"), "by_app": by_app, "by_user": e.get("attributeToUser")})
     ops = {}
     for c in sh.calls:
-        o = ops.setdefault(c["operation"], {"calls": 0, "purposes": set()})
+        o = ops.setdefault(c["operation"], {"calls": 0, "purposes": set(), "refused": 0})
         o["calls"] += 1
+        o["refused"] += 1 if c.get("refused") else 0
         o["purposes"].add(c["purpose"])
     key = {"answer_key_version": "0.2", "tool": "shopify", "run": run, "mode": "development store", "api": "graphql",
            "api_version": {"pinned": VERSION, "answered": sorted(v for v in sh.version_answered if v)},
            "window": [datetime.datetime.fromtimestamp(t0, datetime.timezone.utc).isoformat(timespec="seconds"),
                       datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")],
-           "operations": {k: {"calls": v["calls"], "purposes": sorted(v["purposes"]),
-                              "resource": re.sub(r"(Create|Update|Delete|Cancel|MarkAsPaid|Add|Remove|sBulkCreate)$", "", k.split(" ", 1)[1])}
+           "operations": {k: {"calls": v["calls"], "purposes": sorted(v["purposes"]), "resource": ACTS_ON[k], "refused": v["refused"]}
                           for k, v in sorted(ops.items())},
            "statuses": {k: sorted(v) for k, v in statuses.items()},
            "denied": denied,
+           "waited_for_shopify_seconds": sh.waited,
            "events": {"order_events": events,
                       "rule": "an order event attributed to an app was caused by the company's call (our app); the rest Shopify wrote itself"}}
     out_dir = os.path.join(TESTCO, "data", "saas", "shopify", run)

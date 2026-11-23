@@ -119,6 +119,11 @@ round to `testco/data/saas/<tool>/rounds.jsonl`.
 | Stripe | 1 (scenario A, with the event feed) | 16 of 16 | 16 of 16 | **4 of 4** | **33 of 33** | 2.6% |
 | Stripe | 2 (scenario B, held out, round 1's code unchanged) | 12 of 12 | 12 of 12 | 5 of 5 | 15 of 15; calls around the recorder: 4 attributed, 2 expected | 2.0% |
 | Stripe | 3 (both scenarios) | 16 of 16 and 12 of 12 | all | 4 of 4 and 5 of 5 | 33 of 33 and 15 of 15; calls around the recorder 2 of 2, Optum's own setup told apart | 2.6% and 2.0% |
+| Shopify | 0 (products only: customers and orders need protected customer data access) | **0 of 6**: one opaque `POST …/graphql.json` | 0 of 6 | 0 of 3 | none in this scenario | no published description loaded |
+| Shopify | 1 (GraphQL fields as operations) | 6 of 6, precision 0.75 (the refused attempts) | 6 of 6 | 3 of 3 | | |
+| Shopify | 2 (refusals inside an HTTP 200; refused attempts in the key) | 8 of 8, precision 1.0; 2 of 2 refusals seen | 8 of 8 | 3 of 3 | | |
+| Shopify | 3 (scenario B, held out: aliases, two fields, a fragment, collections, metafields) | 8 of 8; 1 of 1 refusals | 7 of 8 (a refused mutation, typed from its name alone) | 2 of 2 | | |
+| Shopify | 4 (scenario A with orders, held out for orders; evidence-ranked types; `…Status` lifecycles) | 13 of 13 | 13 of 13 | 4 of 5 (`VOIDED` is set by Shopify's background job after the company's last read) | 7 of 11 order events by the company's calls, 4 by Shopify | |
 
 **Round 0's failures, by layer:**
 - **`optum infer`, resources:** action endpoints (`POST /invoices/{}/pay`, `/payment_intents/{}/confirm`)
@@ -151,6 +156,34 @@ round to `testco/data/saas/<tool>/rounds.jsonl`.
 the kept-service drills (`optum_platform.kept`) against the real API, and its profile. The round 0
 scorer also had a bug (it read transitions in the wrong format), checked and found not to change
 round 0's count.
+
+**Shopify rounds 1 to 4, the fixes:**
+- **Round 1, GraphQL:** a request whose body holds a `query` is read as its operation type and
+  top-level fields. Each field is an operation (`mutation productCreate`), with aliases, fragments
+  and several fields per request. Its resource is the record type Shopify's global ids carry
+  (`gid://shopify/Product/1`). Statuses come from any record with an id and a `status`.
+- **Round 2, refusals:** GraphQL refuses inside an HTTP 200, with the error in the body. Errors are
+  counted per operation, by code, and an operation always refused is flagged `always_refused`.
+- **Round 4, the record a mutation acts on, by its best evidence:**
+  1. an answer key named after the mutation (`refundCreate` → `refund`);
+  2. an id the call names (`orderCancel(orderId: …)`);
+  3. the first id in the answer;
+  4. the name alone.
+  
+  A later call with better evidence corrects the first. Fields ending in `Status`
+  (`displayFinancialStatus`) are lifecycles of their own.
+
+**What Shopify showed, for its profile:**
+- **Protected customer data:** customers and orders need an approval beyond the scopes.
+- **Bulk operations:** refused for a Dev Dashboard app's client-credentials token.
+- **A pinned API version (2025-10) silently answered by a newer one (2026-01):** exactly what the
+  version check is for.
+- **A mutation straight after `orderCreate` must wait:** Shopify finishes an order in the background.
+- **The access token is redacted** in the recording.
+
+**Next for Shopify:** read its published GraphQL schema (introspection). That types refused
+mutations properly (the round 3 miss), and gives Shopify a usage share. Then Shopify's event feed
+or webhooks, for writes like `VOIDED`.
 
 ## What it needs built first
 
