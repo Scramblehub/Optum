@@ -4,7 +4,9 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <iostream>
 #include <map>
+#include <set>
 #include <optional>
 
 #include "optum/ir.hpp"
@@ -457,6 +459,15 @@ std::string join(const std::vector<std::string>& parts, const std::string& sep) 
 
 }  // namespace
 
+void note_skipped_lines(const std::filesystem::path& file, std::size_t skipped, std::size_t first) {
+  static std::set<std::string> said;  // once per file and count: a model reads the recordings several times
+  if (!skipped) return;
+  const std::string key = file.string() + "|" + std::to_string(skipped);
+  if (!said.insert(key).second) return;
+  std::cerr << "warning: " << file.string() << ": " << skipped << " unreadable line" << (skipped == 1 ? "" : "s")
+            << " skipped (cut short or not a recording; the first at line " << first << ")\n";
+}
+
 std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opts, std::size_t* harness) {
   if (!std::filesystem::is_directory(opts.recordings)) {
     throw IrError(opts.recordings.string() + ": not a folder of recordings");
@@ -472,18 +483,15 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
     std::ifstream in(f);
     if (!in) throw IrError(f.string() + ": cannot open");
     std::string line;
-    std::size_t lineno = 0;
+    std::size_t lineno = 0, skipped = 0, first_skipped = 0;
     while (std::getline(in, line)) {
       ++lineno;
       if (line.find_first_not_of(" \t\r\n") == std::string::npos) continue;
-      json r;
-      try {
-        r = json::parse(line);
-      } catch (const json::exception& e) {
-        throw IrError(f.string() + ":" + std::to_string(lineno) + ": invalid JSON: " + e.what());
-      }
-      if (!r.is_object() || !member(r, "tool").is_string()) {
-        throw IrError(f.string() + ":" + std::to_string(lineno) + ": a recording needs a \"tool\"");
+      json r = json::parse(line, nullptr, false);
+      if (r.is_discarded() || !r.is_object() || !member(r, "tool").is_string()) {
+        // A line cut short (the recorder stopped mid-write) or garbled: skipped and counted, never fatal.
+        if (!skipped++) first_skipped = lineno;
+        continue;
       }
       if (truthy(member(r, "harness"))) {  // Optum's own loading and checking tools: not the company's behaviour
         if (harness) ++*harness;
@@ -493,7 +501,8 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
       if (!opts.tools.empty() && !opts.tools.count(tool)) continue;
       if (!opts.clients.empty() && !opts.clients.count(text_of(member(r, "client")))) continue;
       by_tool[tool].push_back(std::move(r));
-    }
+    }    note_skipped_lines(f, skipped, first_skipped);
+
   }
   return by_tool;
 }

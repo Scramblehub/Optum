@@ -47,6 +47,9 @@ struct InferResult {
 };
 
 // The recordings by tool, harness calls left out (counted in *harness) and the filters applied.
+// Lines a recording file couldn't be read from (cut short, garbled): skipped, and said once on stderr.
+void note_skipped_lines(const std::filesystem::path& file, std::size_t skipped, std::size_t first);
+
 std::map<std::string, std::vector<nlohmann::json>> load_recordings(const InferOptions& opts,
                                                                    std::size_t* harness = nullptr);
 
