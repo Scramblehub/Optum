@@ -127,6 +127,13 @@ round to `testco/data/saas/<tool>/rounds.jsonl`.
   due) can't be seen in traffic. The fix has two parts: read the event feed as a source, and until
   then, name what can't be explained rather than miss it silently.
 
+**Kept-service drills, Stripe (2026-11-23):** `python3 testco/saas/stripe_kept_drills.py` drills the
+adapter toolkit against the real test-mode API: all seven drills pass (idempotent write, inbox,
+reconcile over events, echo skip with an outside change handled, a real 429 burst through backoff,
+version contracts, sagas). Stripe's grade of A is confirmed for criteria 1 to 5 and 7; 6 and 8 weren't
+drilled. One gap found: a removed request parameter isn't caught by the response contract check. See
+[the Stripe profile](../notes/saas-profiles/stripe.md).
+
 ## What it needs built first
 
 | Piece | For |
