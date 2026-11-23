@@ -623,7 +623,7 @@ int main(int argc, char** argv) {
   replay_cmd->require_subcommand(1);
   replay_cmd->footer(
       "Example: optum replay prepare --model m.json --recordings testco/recordings --deployment testco/deployment.json \\\n"
-      "           --target n8n:orders-to-accounting -o mirror.json\n"
+      "           --plan plan.json -o mirror.json\n"
       "         optum replay run --service testco/generated/orders --mirror mirror.json\n"
       "Nothing is sent to any system: reads come from the recordings, writes are captured.");
   std::string rp_model, rp_recordings, rp_deployment, rp_target, rp_mirror, rp_service, rp_python = "python3", rp_format = "markdown";
@@ -637,6 +637,8 @@ int main(int argc, char** argv) {
   rp_prepare->add_option("--capability", rp_capability, "Or a capability in the model: its implementations");
   std::string rp_case;
   rp_prepare->add_option("--case", rp_case, "The case kind, as for plan-service (default: chosen by evidence)");
+  std::string rp_plan;
+  rp_prepare->add_option("--plan", rp_plan, "The plan being replayed: its target and case kind (recommended)");
   rp_prepare->add_option("-o,--out", out_path, "The mirror (JSON)");
   auto* rp_run = replay_cmd->add_subcommand("run", "Run a candidate on the mirror and compare, case by case");
   rp_run->add_option("--service", rp_service, "A generated service's folder")->required();
@@ -1064,6 +1066,13 @@ int main(int argc, char** argv) {
         pi.targets = rp_targets;
         pi.capability = rp_capability;
         pi.case_kind = rp_case;
+        if (!rp_plan.empty()) {
+          std::ifstream pl(rp_plan);
+          if (!pl) throw optum::IrError(rp_plan + ": cannot open");
+          optum::replay_follow_plan(pi, nlohmann::ordered_json::parse(pl));
+        } else if (rp_case.empty()) {
+          std::cerr << "replay prepare: no --plan or --case: the case kind is chosen by evidence, and may not be the plan's\n";
+        }
         return write_text(optum::replay_prepare(pi).dump() + "\n", out_path);
       }
       if (*rp_run) {

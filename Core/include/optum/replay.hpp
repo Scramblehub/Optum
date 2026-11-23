@@ -17,6 +17,10 @@ namespace optum {
 // The mirror for one target: plan_cases, as a file.
 nlohmann::ordered_json replay_prepare(const PlanInputs& in);
 
+// The plan's target and case kind into `in`, so a replay checks the same unit of work the plan was
+// made for (audit W5). A target or case kind already given must agree with the plan's; it throws if not.
+void replay_follow_plan(PlanInputs& in, const nlohmann::ordered_json& plan);
+
 // Runs the service (a generated Python service folder) on the mirror; returns its calls per case.
 nlohmann::json replay_run(const std::filesystem::path& service, const std::filesystem::path& mirror,
                           const std::string& python = "python3");
