@@ -106,6 +106,27 @@ pass before an adapter is trusted:
 Google Workspace (Apps Script), NetSuite (SuiteScript, paid sandbox), Make and Zapier follow once the
 first round shows which layers need the most work.
 
+## Rounds
+
+`python3 testco/saas/<tool>_scenario.py` runs a scenario and writes its answer key.
+`python3 testco/saas/score.py <tool>` scores what Optum learns from the recording, and appends the
+round to `testco/data/saas/<tool>/rounds.jsonl`.
+
+| Tool | Round | Operations | Resources | Statuses | Tool's own writes explained or named | Usage share |
+|---|---|---|---|---|---|---|
+| Stripe | 0 (baseline, no fixes) | 16 of 16 (recall and precision 1.0) | 12 of 16 | 0 of 4 | 0 of 33 | 2.6% (16 of 612) |
+
+**Round 0's failures, by layer:**
+- **`optum infer`, resources:** action endpoints (`POST /invoices/{}/pay`, `/payment_intents/{}/confirm`)
+  are read as resources named after the verb. They're actions on the parent record. REST APIs commonly
+  use this pattern (Shopify's `/orders/{id}/cancel`, GitHub's `/issues/{id}/lock`), so the fix is
+  general.
+- **`optum infer`, lifecycles:** only a status the *request* sets is learnt. Stripe sets statuses
+  itself and returns them in the *response*, as most SaaS do, so responses must count too.
+- **The model, writes:** the tool's own writes (33: renewals, retries, the subscription going past
+  due) can't be seen in traffic. The fix has two parts: read the event feed as a source, and until
+  then, name what can't be explained rather than miss it silently.
+
 ## What it needs built first
 
 | Piece | For |
