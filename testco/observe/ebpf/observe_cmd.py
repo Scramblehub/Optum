@@ -15,7 +15,10 @@ comms = [args[i + 1] for i, a in enumerate(args) if a == "--comm"] or ["optumsce
 containers = [a for i, a in enumerate(args) if a != "--comm" and (i == 0 or args[i - 1] != "--comm")] or ["owned-lists", "generated-lifecycle"]
 scope = []
 for c in containers:
-    cid = subprocess.run(["docker", "inspect", "-f", "{{.Id}}", f"testco-{c}-1"], capture_output=True, text=True).stdout.strip()
+    r = subprocess.run(["docker", "inspect", "-f", "{{.Id}}", f"testco-{c}-1"], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"{c}: docker inspect failed: {r.stderr.strip()[:200]}\n(no access to Docker? run this with sudo, or from a shell in the docker group)")
+    cid = r.stdout.strip()
     path = f"/sys/fs/cgroup/system.slice/docker-{cid}.scope"
     if not cid or not os.path.isdir(path):
         sys.exit(f"{c}: no cgroup at {path}")
