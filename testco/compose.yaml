@@ -295,6 +295,23 @@ services:
     ports: ["127.0.0.1:12111:12111", "127.0.0.1:8069:8069", "127.0.0.1:5678:5678", "127.0.0.1:8080:8080", "127.0.0.1:3000:3000", "127.0.0.1:7000:7000", "127.0.0.1:7101:7101", "127.0.0.1:7102:7102", "127.0.0.1:7103:7103", "127.0.0.1:8090:8090", "127.0.0.1:8484:8484", "127.0.0.1:8086:8086", "127.0.0.1:7200:7200"]
     volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro"]
 
+  observe-egress:
+    # Real SaaS on the internet (docs/plans/saas-plateau.md): a forward proxy the scenario sends its
+    # calls through. Only the hosts in allow_hosts are decrypted and recorded (EGRESS_TOOLS names
+    # each one's tool); everything else passes through untouched. Its certificate authority lives
+    # in the git-ignored testco/secrets/mitmproxy/, and only the scenario trusts it.
+    image: mitmproxy/mitmproxy:11.1.3
+    profiles: [egress]
+    command: >-
+      mitmdump --mode regular@8888 --set allow_hosts='^api\.stripe\.com(:443)?$$'
+      --set connection_strategy=lazy -s /observe/addon.py
+    environment:
+      RECORDINGS_DIR: /recordings
+      PSEUDONYM_KEY_FILE: /keys/pseudonym.key
+      EGRESS_TOOLS: api.stripe.com=stripe
+    ports: ["127.0.0.1:8888:8888"]
+    volumes: ["./observe:/observe:ro", "./recordings:/recordings", "./keys:/keys:ro", "./secrets/mitmproxy:/home/mitmproxy/.mitmproxy"]
+
 volumes:
   sheets-data:
   forms-data:

@@ -427,6 +427,22 @@ The drill:
    names them: the audits, the lists service's log, the recordings, and its own files. All were 0 on
    the last run.
 
+## Recording real SaaS: the egress recorder
+
+For the [SaaS plateau loop](../docs/plans/saas-plateau.md), calls to real SaaS on the internet go
+through a forward proxy, `observe-egress`:
+- **Only listed hosts are recorded:** those in `allow_hosts`, each named as a tool in `EGRESS_TOOLS`
+  (today `api.stripe.com` → `stripe`). They're decrypted, redacted and pseudonymised like every other
+  recording.
+- **Every other host passes through untouched,** never decrypted, never recorded.
+- **Its certificate authority** is generated in the git-ignored `testco/secrets/mitmproxy/`, and only
+  the scenario trusts it.
+
+```sh
+docker compose -f testco/compose.yaml --profile egress up -d observe-egress   # 127.0.0.1:8888
+# a client: proxy http://127.0.0.1:8888, trusting testco/secrets/mitmproxy/mitmproxy-ca-cert.pem
+```
+
 ## Kept services: the adapter toolkit (`testco/kept_drills.py`)
 
 When a SaaS stays, Optum's services live beside it through `optum_platform.kept`
