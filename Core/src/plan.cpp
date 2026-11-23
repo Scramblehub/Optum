@@ -34,6 +34,7 @@ struct Rec {
   json raw_query;  // as recorded
   json headers;    // the request's own x- headers (not credentials, not the recorder's)
   std::string case_id;
+  std::string program;  // the script that made the call, where the kernel observer recorded it
 };
 
 double seconds(const std::string& t) {
@@ -58,6 +59,7 @@ Rec parse(const std::string& tool, const json& r) {
   e.tool = tool;
   e.t = seconds(r.value("started", ""));
   e.client = at(r, "client").is_string() ? r["client"].get<std::string>() : "";
+  if (at(at(r, "process"), "program").is_string()) e.program = r["process"]["program"].get<std::string>();
   e.method = r.value("method", "");
   e.raw_path = r.value("path", "");
   e.path_t = template_path(e.raw_path);
@@ -426,7 +428,31 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       recorded.back().query = nest_query(recorded.back().raw_query);
     }
   }
-  auto is_target = [&](const Rec& e) { return clients.count(e.client) && target_ops.count(e.tool + "|" + e.op); };
+  // The component a script is ("/app/crm_sync.py" is py:crm_sync): its file's name, without the
+  // extension, against each component's name, without its kind ("py:") or extension.
+  std::map<std::string, std::string> component_by_stem;
+  auto stem = [](std::string x) {
+    if (x.starts_with("-m ")) x = x.substr(3), std::replace(x.begin(), x.end(), '.', '/');
+    x = x.substr(x.find_last_of('/') == std::string::npos ? 0 : x.find_last_of('/') + 1);
+    return x.substr(0, x.find('.'));
+  };
+  for (const auto& comp : m.value("components", ojson::array())) {
+    const std::string id = comp.value("id", "");
+    const auto colon = id.find(':');
+    if (colon != std::string::npos) component_by_stem[stem(id.substr(colon + 1))] = id;
+  }
+  auto program_component = [&](const Rec& e) -> std::string {
+    if (e.program.empty()) return "";
+    const auto it = component_by_stem.find(stem(e.program));
+    return it == component_by_stem.end() ? "" : it->second;
+  };
+  // A call is the target's when its client runs the target and it is one of the target's operations;
+  // and, where the observer recorded the script that made it, when that script is the target.
+  auto is_target = [&](const Rec& e) {
+    if (!clients.count(e.client) || !target_ops.count(e.tool + "|" + e.op)) return false;
+    const std::string pc = program_component(e);
+    return pc.empty() || std::find(targets.begin(), targets.end(), pc) != targets.end();
+  };
 
   // Other components run by the same client that make some of the same operations: the recordings
   // can't tell their calls from the target's (a client is a machine or container, not a program).
@@ -452,6 +478,15 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       if (target_ops.count(o["system"].get<std::string>() + "|" + o["operation"].get<std::string>()))
         both.push_back(o["system"].get<std::string>() + " " + o["operation"].get<std::string>());
     if (!both.empty()) sharing[id] = both;
+  }
+  // Every call by the target's client in its operations names the script that made it: the calls are
+  // told apart by process, so sharing a client is no question.
+  bool by_process = false;
+  {
+    long long candidates = 0, named = 0;
+    for (const auto& e : recorded)
+      if (clients.count(e.client) && target_ops.count(e.tool + "|" + e.op)) ++candidates, named += program_component(e).empty() ? 0 : 1;
+    by_process = candidates > 0 && named == candidates;
   }
 
   // The kind of case: what one unit of the target's work is about (docs/plans/generator.md, "Case
@@ -989,7 +1024,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   for (const auto& [c, v] : aligned) main_cases.push_back(c);
 
   ojson questions = ojson::array();
-  if (!sharing.empty()) {
+  if (!sharing.empty() && !by_process) {
     std::string who, ops;
     for (const auto& [id, both] : sharing.items()) {
       who += (who.empty() ? "" : ", ") + id;
@@ -1626,6 +1661,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   plan["steps"] = steps;
   plan["standards"] = standards;
   if (!sharing.empty()) plan["shares_its_client_with"] = sharing;
+  if (by_process) plan["calls_attributed_by"] = "the script that made each call, as the kernel observer recorded it";
   plan["questions"] = questions;
   plan["approval"] = "two people approve a plan before code is generated from it (docs/plans/generator.md)";
   if (cases_out) {

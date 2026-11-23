@@ -34,6 +34,7 @@
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -92,6 +93,35 @@ std::string iso(uint64_t ns) {
   return out;
 }
 
+// The script an interpreter runs ("python3 /app/crm_sync.py --since x" -> "/app/crm_sync.py"): its
+// first argument that names a file of code. Only that path is kept, never the rest of the command line
+// (it can hold passwords). Several components often share one interpreter and one container; the
+// script is what tells them apart.
+std::string program_of(uint32_t pid) {
+  std::ifstream f("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+  if (!f) return "";
+  std::string all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  std::vector<std::string> args;
+  for (size_t i = 0; i < all.size();) {
+    const size_t z = all.find('\0', i);
+    args.push_back(all.substr(i, z == std::string::npos ? std::string::npos : z - i));
+    if (z == std::string::npos) break;
+    i = z + 1;
+  }
+  static const char* kCode[] = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".php", ".pl", ".sh", ".jar"};
+  for (size_t i = 1; i < args.size(); ++i) {
+    const std::string& a = args[i];
+    if (a.empty() || a[0] == '-') {
+      if (a == "-m" && i + 1 < args.size()) return "-m " + args[i + 1];  // python -m package.module
+      continue;
+    }
+    for (const char* ext : kCode)
+      if (a.size() > std::strlen(ext) && a.compare(a.size() - std::strlen(ext), std::strlen(ext), ext) == 0) return a;
+    return "";  // the first argument isn't a file of code: nothing to tell
+  }
+  return "";
+}
+
 json process_of(const Event& e) {
   auto it = procs.find(e.pid);
   if (it != procs.end()) return it->second;
@@ -100,6 +130,7 @@ json process_of(const Event& e) {
   const std::string link = "/proc/" + std::to_string(e.pid) + "/exe";
   const ssize_t n = readlink(link.c_str(), exe, sizeof exe - 1);
   if (n > 0) p["exe"] = std::string(exe, static_cast<size_t>(n));
+  if (const std::string prog = program_of(e.pid); !prog.empty()) p["program"] = prog;
   if (auto c = cgroup_names.find(e.cgroup); c != cgroup_names.end()) p["container"] = c->second;
   p["uid"] = e.uid;
   procs[e.pid] = p;
