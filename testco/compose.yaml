@@ -194,6 +194,8 @@ services:
       MODE: shadow
       OWNED_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/owned
       PYTHONPATH: /platform
+      SHOP_PASSWORD: testcoShopApiPassword00  # fixed test credentials, passed in, never in the code
+      ACCOUNTING_PASSWORD: admin
     volumes: ["./company:/company:ro", "./owned:/owned:ro", "./data:/data", "../Core/platform/python:/platform:ro"]
 
   # The owned lists service (stage 2): replaces the spreadsheet and the forms tool, with their glue.
@@ -208,6 +210,8 @@ services:
       PORT: "7200"
       SERVICE_DSN: postgresql://owned:ownedTestPassword00@owned-db:5432/lists
       PYTHONPATH: /platform
+      SHOP_PASSWORD: testcoShopApiPassword00  # fixed test credentials, passed in, never in the code
+      CRM_PASSWORD: testcoCrmApiPassword00
     volumes: ["./company:/company:ro", "./owned:/owned:ro", "./data:/data", "../Core/platform/python:/platform:ro"]
 
   # Generated replacements (optum generate, from testco/generated/*.plan.json and the answers in
