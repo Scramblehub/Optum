@@ -1,0 +1,58 @@
+{
+ "about": "plan-ties fixture model",
+ "components": [
+  {
+   "id": "py:invoice_sync",
+   "trigger": "not in the code",
+   "operations": [
+    {
+     "system": "shop",
+     "operation": "GET /api/orders",
+     "access": "read",
+     "resource": "orders"
+    },
+    {
+     "system": "shop",
+     "operation": "GET /api/orders/{}",
+     "access": "read",
+     "resource": "orders"
+    },
+    {
+     "system": "accounting",
+     "operation": "GET /api/taxes",
+     "access": "read",
+     "resource": "taxes"
+    },
+    {
+     "system": "accounting",
+     "operation": "POST /api/invoices",
+     "access": "write",
+     "resource": "invoices"
+    },
+    {
+     "system": "accounting",
+     "operation": "POST /api/invoices/{}/lines",
+     "access": "write",
+     "resource": "lines"
+    },
+    {
+     "system": "crm",
+     "operation": "GET /api/contacts",
+     "access": "read",
+     "resource": "contacts"
+    },
+    {
+     "system": "accounting",
+     "operation": "POST /api/invoices/{}/discounts",
+     "access": "write",
+     "resource": "discounts"
+    }
+   ]
+  }
+ ],
+ "capabilities": [],
+ "workflows": {
+  "case": "shop orders",
+  "variants": []
+ }
+}
