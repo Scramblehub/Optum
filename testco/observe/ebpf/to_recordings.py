@@ -19,6 +19,7 @@ import json
 import os
 import signal
 import sys
+from urllib.parse import unquote_plus
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -75,7 +76,10 @@ def main():
             req, resp = e["request"], e["response"]
             host = (req["headers"].get("host") or "").split(":")[0]
             tool = tools.get(host, host or "unknown")
-            rec = make_record(tool, e["started"], e.get("duration_ms", 0.0), e["method"], e["path"], e.get("query") or {},
+            # The observer passes the query on as sent (percent-encoded); decoded here, as the proxy
+            # records it, before pseudonymising: an encoded email (a%40b.com) isn't recognised as one.
+            query = {unquote_plus(k): unquote_plus(v) if isinstance(v, str) else v for k, v in (e.get("query") or {}).items()}
+            rec = make_record(tool, e["started"], e.get("duration_ms", 0.0), e["method"], e["path"], query,
                               req["headers"], body_bytes(req.get("body")), req["headers"].get("content-type"), resp["status"],
                               resp["headers"], body_bytes(resp.get("body")), resp["headers"].get("content-type"), pseudo)
             rec["client"] = client
