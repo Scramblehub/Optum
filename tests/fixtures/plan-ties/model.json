@@ -48,6 +48,18 @@
      "resource": "discounts"
     }
    ]
+  },
+  {
+   "id": "py:contact_report",
+   "trigger": "not in the code",
+   "operations": [
+    {
+     "system": "crm",
+     "operation": "GET /api/contacts",
+     "access": "read",
+     "resource": "contacts"
+    }
+   ]
   }
  ],
  "capabilities": [],

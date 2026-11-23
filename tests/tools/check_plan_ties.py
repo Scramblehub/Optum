@@ -3,8 +3,9 @@
 shop orders become invoices with a tax lookup, one line per order line, and a discount only for VIP
 customers (decided by the CRM's answer).
 
-- the tax lookup is a step, tied by its answer's id being sent as tax_id; tax_id comes from it, not
-  "constant 7" (W4);
+- the tax lookup, made once and reused for every order, is a step of each, tied by its answer's id
+  being sent as tax_id; tax_id comes from it, not "constant 7" (W4);
+- another component on the same client making the same call is named, and asked about;
 - the lines are tied by the invoice id in their path, and are a loop over order.lines;
 - the discount is made only when the CRM answers tier = "vip": a branch on another system's value;
 - nothing is left untied; the generated service replays all five orders equivalent, and a service
@@ -45,6 +46,10 @@ def src(label, path):
 
 
 check(src(INV, "body.tax_id") == ("lookup", "step2.result.items[0].id"), f"W4: tax_id from the tax lookup: {src(INV, 'body.tax_id')}")
+check(plan["calls_tied_to_cases_by"].get("a lookup about no order in particular, its result used for each") == 5,
+      f"the tax, looked up once and reused, is each order's step: {plan['calls_tied_to_cases_by']}")
+check(plan.get("shares_its_client_with") == {"py:contact_report": ["crm GET /api/contacts"]} and "shared client" in [q["about"] for q in plan["questions"]],
+      f"another component on the same client, making the same call, is named and asked about: {plan.get('shares_its_client_with')}")
 check(steps.get(LINES, {}).get("for_each", {}).get("over") == "order.lines", f"the lines are a loop over order.lines: {steps.get(LINES)}")
 for path, frm in (("body.sku", "order.lines[*].sku"), ("body.qty", "order.lines[*].qty"), ("body.unit_price", "order.lines[*].price"),
                   ("path.p1", "step3.result.id"), ("body.tax_id", "step2.result.items[0].id")):

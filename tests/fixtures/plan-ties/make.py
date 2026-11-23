@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the plan-ties fixture (audit W3, W4): py:invoice_sync turns shop orders into invoices.
-Each order: a tax lookup shared by all orders (its id feeds the invoice), the invoice, one line call
+Each order: a tax lookup made once and reused for every order (its id feeds the invoice), the invoice, one line call
 per item, a CRM lookup by email, and a discount only for VIP customers (a condition on another
 system's answer). Run it to regenerate recordings/."""
 import json
@@ -30,7 +30,8 @@ inv, line_id = 900, 5000
 for i, o in enumerate(ORDERS):
     rec("shop", "GET", "/api/orders", {"status": "paid", "after": str(o["id"] - 1)}, resp=[{"id": o["id"]}])
     rec("shop", "GET", f"/api/orders/{o['id']}", resp=o)
-    rec("accounting", "GET", "/api/taxes", {"name": "VAT"}, resp={"items": [{"id": 7, "name": "VAT", "rate": "0.20"}]})
+    if i == 0:  # looked up once, and reused for every order of the run
+        rec("accounting", "GET", "/api/taxes", {"name": "VAT"}, resp={"items": [{"id": 7, "name": "VAT", "rate": "0.20"}]})
     inv += 1
     rec("accounting", "POST", "/api/invoices", body={"order_id": o["id"], "email": o["email"], "tax_id": 7, "total": o["total"]},
         status=201, resp={"id": inv, "order_id": o["id"], "status": "draft"})
@@ -50,6 +51,9 @@ json.dump({"about": "plan-ties fixture: the company's scripts run as \"company\"
 ops = [("shop", "GET /api/orders", "read", "orders"), ("shop", "GET /api/orders/{}", "read", "orders"), ("accounting", "GET /api/taxes", "read", "taxes"),
        ("accounting", "POST /api/invoices", "write", "invoices"), ("accounting", "POST /api/invoices/{}/lines", "write", "lines"),
        ("crm", "GET /api/contacts", "read", "contacts"), ("accounting", "POST /api/invoices/{}/discounts", "write", "discounts")]
+# Another script on the same machine looks contacts up too: the plan can't tell its calls apart, and says so.
 json.dump({"about": "plan-ties fixture model", "components": [{"id": "py:invoice_sync", "trigger": "not in the code",
-           "operations": [{"system": s, "operation": op, "access": a, "resource": r} for s, op, a, r in ops]}],
+           "operations": [{"system": s, "operation": op, "access": a, "resource": r} for s, op, a, r in ops]},
+           {"id": "py:contact_report", "trigger": "not in the code",
+            "operations": [{"system": "crm", "operation": "GET /api/contacts", "access": "read", "resource": "contacts"}]}],
            "capabilities": [], "workflows": {"case": "shop orders", "variants": []}}, open(os.path.join(HERE, "model.json"), "w"), indent=1)
