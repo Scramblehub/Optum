@@ -65,6 +65,7 @@ double wall_offset = 0;  // realtime - monotonic, so kernel times become wall ti
 std::map<uint64_t, std::string> cgroup_names;
 std::map<uint32_t, json> procs;  // pid -> {pid, name, exe, container}
 long long exchanges = 0, sql_messages = 0, desyncs = 0, events_seen = 0;
+std::string last_sql;  // for the self-test
 std::map<std::string, long long> by_kind;
 const char* kind_name(uint32_t k) {
   switch (k) {
@@ -244,6 +245,7 @@ struct Stream {
   std::string out, in;  // bytes written and read, not yet parsed
   std::deque<Message> requests;
   bool http = false, postgres = false, other = false, pg_started = false;
+  bool pg_asked_encryption = false;  // an SSL or GSSAPI request went first; the server's one-byte answer decides
   uint32_t expect_out = 0, expect_in = 0;  // the offset the next chunk must have (0: a new call)
 };
 
@@ -283,12 +285,30 @@ void emit_http(const Event& e, Message& req, Message& resp, bool tls) {
 // the backend's command tags ('C'). Bound values ('B') aren't copied out: only the statements' text.
 void postgres_frontend(const Event& e, Stream& s) {
   std::string& b = s.out;
-  if (!s.pg_started) {  // the startup message (or an SSL request) has no type byte
+  // The first messages have no type byte: an SSL or GSSAPI encryption request (8 bytes; libpq sends
+  // one first by default) and, once the server refuses it, the startup message. Taking the request
+  // for the startup message read the startup as a typed message and lost every query after it.
+  while (!s.pg_started) {
     if (b.size() < 8) return;
-    uint32_t len = ntohl(*reinterpret_cast<const uint32_t*>(b.data()));
+    const uint32_t len = ntohl(*reinterpret_cast<const uint32_t*>(b.data()));
+    const uint32_t code = ntohl(*reinterpret_cast<const uint32_t*>(b.data() + 4));
+    if (len < 8 || len > 65536) {
+      ++desyncs;
+      b.clear();
+      s.postgres = false, s.other = true;
+      return;
+    }
     if (b.size() < len) return;
     b.erase(0, len);
-    s.pg_started = true;
+    if (code == 80877103 || code == 80877104) {  // SSLRequest, GSSENCRequest
+      s.pg_asked_encryption = true;
+      continue;
+    }
+    if (code == 80877102) {  // CancelRequest: nothing follows on this connection
+      b.clear();
+      return;
+    }
+    s.pg_started = true;  // the startup message (protocol 3.0)
   }
   while (b.size() >= 5) {
     const char type = b[0];
@@ -306,11 +326,12 @@ void postgres_frontend(const Event& e, Stream& s) {
         const std::string rest = payload.substr(nul + 1);
         return rest.substr(0, rest.find('\0'));
       }();
-      std::cout << json({{"kind", "sql"}, {"process", process_of(e)}, {"started", iso(e.ts)}, {"message", type == 'Q' ? "query" : "parse"},
+      if (!selftest_mode) std::cout << json({{"kind", "sql"}, {"process", process_of(e)}, {"started", iso(e.ts)}, {"message", type == 'Q' ? "query" : "parse"},
                          {"query", q}})
                        .dump()
                 << "\n";
       ++sql_messages;
+      last_sql = q;
     }
     b.erase(0, 1 + len);
   }
@@ -338,12 +359,23 @@ void on_data(const Event& e) {
   if (!s.http && !s.postgres && !s.other) {
     if (write && looks_like_request(s.out)) s.http = true;
     else if (!tls && fd_port[{e.pid, e.stream}] == 5432) s.postgres = true;
-    else if (!tls && write && s.out.size() >= 8 && ntohl(*reinterpret_cast<const uint32_t*>(s.out.data() + 4)) == 196608) s.postgres = true;
+    else if (!tls && write && s.out.size() >= 8) {
+      // A startup message, or an encryption request, by its protocol code (any port).
+      const uint32_t code = ntohl(*reinterpret_cast<const uint32_t*>(s.out.data() + 4));
+      if (code == 196608 || ((code == 80877103 || code == 80877104) && ntohl(*reinterpret_cast<const uint32_t*>(s.out.data())) == 8)) s.postgres = true;
+      else if (s.out.size() + s.in.size() > 64) s.other = true;
+    }
     else if (s.out.size() + s.in.size() > 64) s.other = true;  // ciphertext under a TLS library, or a protocol not read
   }
   if (s.postgres) {
-    if (write) postgres_frontend(e, s);
-    else s.in.clear();  // the backend's rows aren't copied out
+    if (write) {
+      postgres_frontend(e, s);
+    } else {
+      // The answer to an encryption request: 'S' or 'G' and the rest is ciphertext here (read it
+      // through the TLS library's probes); 'N' and the startup message follows in the clear.
+      if (s.pg_asked_encryption && !s.pg_started && !s.in.empty() && (s.in[0] == 'S' || s.in[0] == 'G')) s.postgres = false, s.other = true;
+      s.in.clear();  // the backend's rows aren't copied out
+    }
     return;
   }
   if (!s.http) {
@@ -513,7 +545,7 @@ int main(int argc, char** argv) {
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     a.sin_port = 0;
     socklen_t alen = sizeof a;
-    if (srv < 0 || bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(srv, 1) != 0 ||
+    if (srv < 0 || bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(srv, 2) != 0 ||
         getsockname(srv, reinterpret_cast<sockaddr*>(&a), &alen) != 0) {
       std::cerr << "optum-observe --selftest: no local server: " << strerror(errno) << "\n";
       return 1;
@@ -538,6 +570,27 @@ int main(int argc, char** argv) {
       char buf[256];
       recv(t, buf, sizeof buf, 0);
       close(t);
+      // Then the Postgres wire protocol on an ordinary port, as libpq starts it: an SSL request, the
+      // server's refusal ('N'), the startup message, and one simple query.
+      int pg = socket(AF_INET, SOCK_STREAM, 0);
+      if (connect(pg, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) _exit(5);
+      auto put32 = [](std::string& o, uint32_t v) { v = htonl(v); o.append(reinterpret_cast<const char*>(&v), 4); };
+      std::string ssl;
+      put32(ssl, 8), put32(ssl, 80877103);
+      send(pg, ssl.data(), ssl.size(), 0);
+      recv(pg, buf, 1, 0);
+      const std::string params("user\0optum\0\0", 12);
+      std::string startup;
+      put32(startup, static_cast<uint32_t>(8 + params.size())), put32(startup, 196608);
+      startup += params;
+      send(pg, startup.data(), startup.size(), 0);
+      const std::string sql("select 42\0", 10);
+      std::string q("Q");
+      put32(q, static_cast<uint32_t>(4 + sql.size()));
+      q += sql;
+      send(pg, q.data(), q.size(), 0);
+      recv(pg, buf, sizeof buf, 0);
+      close(pg);
       _exit(u == t ? 0 : 4);  // 0: the descriptor was reused, the case being tested
     }
     int c = accept(srv, nullptr, nullptr);
@@ -546,20 +599,35 @@ int main(int argc, char** argv) {
     const char resp[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain\r\n\r\nok";
     send(c, resp, sizeof resp - 1, 0);
     close(c);
+    int pc = accept(srv, nullptr, nullptr);
+    char pbuf[256];
+    recv(pc, pbuf, 8, MSG_WAITALL);  // the SSL request
+    send(pc, "N", 1, 0);
+    size_t got = 0;
+    const size_t want = 8 + 12 + 1 + 4 + 10;  // the startup message and the query
+    while (got < want) {
+      const ssize_t n = recv(pc, pbuf, sizeof pbuf, 0);
+      if (n <= 0) break;
+      got += static_cast<size_t>(n);
+    }
+    send(pc, "Z", 1, 0);
+    close(pc);
     close(srv);
     int status = 0;
     waitpid(child, &status, 0);
-    for (int i = 0; i < 15 && exchanges == 0; ++i) ring_buffer__poll(rb, 200);
+    for (int i = 0; i < 15 && (exchanges == 0 || sql_messages == 0); ++i) ring_buffer__poll(rb, 200);
     const bool reused = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-    std::cerr << "optum-observe --selftest: " << (exchanges == 1 ? "ok" : "FAIL") << ": " << exchanges
+    const bool ok = exchanges == 1 && sql_messages == 1 && last_sql == "select 42";
+    std::cerr << "optum-observe --selftest: " << (ok ? "ok" : "FAIL") << ": " << exchanges
               << " HTTP exchange captured over plain sockets (want 1); the descriptor " << (reused ? "was" : "wasn't")
-              << " reused after a UDP send; events by kind:";
+              << " reused after a UDP send; " << sql_messages << " SQL statement after an SSL request was refused (want 1: \"select 42\", got \""
+              << last_sql << "\"); streams desynced: " << desyncs << "; events by kind:";
     for (const auto& [k, n] : by_kind) std::cerr << " " << k << "=" << n;
     std::cerr << "\n";
     ring_buffer__free(rb);
     for (auto* l : links) bpf_link__destroy(l);
     observe_bpf__destroy(skel);
-    return exchanges == 1 ? 0 : 1;
+    return ok ? 0 : 1;
   }
   signal(SIGINT, [](int) { stop = 1; });
   signal(SIGTERM, [](int) { stop = 1; });
