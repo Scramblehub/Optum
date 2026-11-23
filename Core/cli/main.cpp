@@ -691,14 +691,14 @@ int main(int argc, char** argv) {
   person_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
   std::string answers_file;
-  auto* answers_cmd = app.add_subcommand("answers", "Check a company answers file: interviews, facts and offline steps, as declared evidence");
+  auto* answers_cmd = app.add_subcommand("answers", "Check a company answers file: interviews, facts and workflow edits (bridge, join, divide, merge), as declared evidence");
   answers_cmd->add_option("file", answers_file, "The answers file (docs/answers.md)")->required();
   std::string bridges_recordings, bridges_answers, bridges_format = "markdown";
   long long bridges_min_pairs = 3;
   auto* bridges_cmd = app.add_subcommand("bridges", "Where a process leaves the software: workflows joined by a key across systems, with the gap between");
   bridges_cmd->footer("Example: optum bridges --recordings recordings/ --answers company-answers.json (see docs/answers.md)");
   bridges_cmd->add_option("--recordings", bridges_recordings, "The recordings folder")->required();
-  bridges_cmd->add_option("--answers", bridges_answers, "The answers file: its declared offline steps are checked against the recordings");
+  bridges_cmd->add_option("--answers", bridges_answers, "The answers file: its workflow edits are checked against the recordings");
   bridges_cmd->add_option("--min-pairs", bridges_min_pairs, "Pairs needed before a candidate is proposed")->capture_default_str();
   bridges_cmd->add_option("-f,--format", bridges_format, "markdown or json")->check(CLI::IsMember({"markdown", "json"}))->capture_default_str();
   bridges_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
@@ -1128,7 +1128,7 @@ int main(int argc, char** argv) {
         for (const auto& w : optum::check_answers(a)) std::cerr << "warning: " << w << "\n";
         std::cout << answers_file << ": ok (" << a.value("interviews", nlohmann::json::array()).size() << " interviews, "
                   << a.value("facts", nlohmann::json::array()).size() << " facts, "
-                  << a.value("offline_steps", nlohmann::json::array()).size() << " offline steps)\n";
+                  << a.value("workflow_edits", nlohmann::json::array()).size() << " workflow edits)\n";
         return 0;
       }
       optum::BridgeOptions bo;

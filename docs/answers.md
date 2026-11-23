@@ -19,11 +19,12 @@ optum bridges --recordings recordings/ --answers company-answers.json   # offlin
                               "a": "The shop floor fabricates it; QC gets the part number on the traveller.",
                               "topics": ["offline", "fabrication"]}]}],
  "facts": [{"id": "f1", "kind": "seasonal", "fact": "volume doubles in March", "source": "i1"}],
- "offline_steps": [{"id": "o1", "name": "fabrication",
-                    "from": {"system": "cad", "resource": "releases"},
-                    "to": {"system": "qc", "resource": "inspections"},
-                    "key": {"from": "part_number", "to": "part_number"},
-                    "typical": "about 2 days", "source": "i1"}]}
+ "workflow_edits": [{"id": "o1", "op": "bridge", "name": "fabrication",
+                     "from": {"system": "cad", "resource": "releases"},
+                     "to": {"system": "qc", "resource": "inspections"},
+                     "key": {"from": "part_number", "to": "part_number"},
+                     "typical": "about 2 days", "source": "i1",
+                     "marked_by": "Optum engineer", "status": "confirmed"}]}
 ```
 
 - **Interviews:**
@@ -31,12 +32,22 @@ optum bridges --recordings recordings/ --answers company-answers.json   # offlin
   - Answers stay in the company's environment, like everything else.
 - **Facts:** seasonal work, volumes, policies, anything Optum can't observe in the window. Each names
   its source.
-- **Offline steps:** a part of a process that happens off the software. Each names:
-  - the resource it starts after, and the resource created after it;
-  - the field carrying the same value on both sides (the key);
-  - its source.
-- **Every fact and step names its source:** an interview's id, or `document: <what>`. The check
-  refuses anything without one, an unknown source, a duplicate id, or a step without its key.
+- **Workflow edits:** how the Workshop should see the workflows, where the recordings alone get it
+  wrong. Each is `proposed` until a person makes it `confirmed`, and only a confirmed edit is applied:
+
+  | Op | Fields | When |
+  |---|---|---|
+  | **bridge** | `from`, `to`, `key`, `typical` | one process, with a step off the software between (fabrication between CAD and QC) |
+  | **join** | `from`, `to`, `key` | one process, linked in software by a key Optum didn't pick up |
+  | **divide** | `workflow`, `by` (`{"field": F}` or `{"actor": true}`), `parts` (`[{name, values}]`) | two processes recorded as one (wholesale and web orders, told apart by a field or by who does them) |
+  | **merge** | `workflows` (two or more), `name` | one process done in several places (phone orders in the CRM, web orders in the shop) |
+
+- **Every fact and edit names its source:** an interview's id, or `document: <what>`. The check
+  refuses:
+  - anything without a source, or with an unknown one;
+  - a duplicate id;
+  - an edit missing its fields;
+  - a value that falls in two parts of a divide.
 
 ## Where a process leaves the software
 
@@ -57,16 +68,47 @@ Each candidate reports the pairs, the share of the later records it joins, and t
 shortest and longest. The gap is the offline step's own time: how long fabrication takes, which no
 system records.
 
-**A candidate is a proposal, never a join.** A person confirms it by declaring it in the answers
-file, with its source. A declared step is checked against the recordings: "seen", with the cases it
-joins, or "not seen in this window". On the made-up fab shop in the tests, 5 of 6 inspections join
+**A candidate is a proposal, never a join.** A person confirms it as a `bridge` edit in the answers
+file, with its source.
+
+**Every edit is checked against the recordings** by `optum bridges --answers`, with what it would
+change, and a warning when the evidence fits another op better:
+- **bridge or join:** the cases it joins, and the gap. A "bridge" under a minute is software, so it's
+  a join; a "join" over an hour has something off the software in between, so it's a bridge.
+- **divide:** the records in each part, and how many fall in none.
+- **merge:** each workflow's records. One with none in the window is flagged, in case its system or
+  resource is wrong. On the made-up fab shop in the tests, 5 of 6 inspections join
 their releases by part number, and fabrication takes 2 days (median, 40 to 56 hours).
+
+## Where the edits come from: the set-up stage, and the Workshop's MCP tools
+
+Both produce the same edits in the same file. They're applied by one deterministic implementation, so
+there's one place to check and test them:
+
+- **Set-up and pre-process (engagement steps 0 to 2):**
+  - the interviews are processed into the answers file's JSON: questions, answers and topics;
+  - people add **markers** by hand on that JSON: an edit with `source` pointing at the answer that
+    justifies it, and `marked_by` with their role;
+  - `optum answers` checks the file, and `optum bridges --answers` shows each edit's effect on the
+    recordings before anyone confirms it.
+- **The Workshop's MCP tools** (to build, with `optum mcp`): `bridge`, `join`, `divide`, `merge`,
+  and `preview`. Each tool:
+  - writes a *proposed* edit, citing the answer it comes from;
+  - returns the same evidence and warnings;
+  - leaves confirming to a person.
+  
+  These tools belong to the Workshop's set-up session, **before generation**, because an edit changes
+  what gets generated. In the polish session after the gate, nothing goes back to the generator
+  ([polish-layer.md](plans/polish-layer.md)). An edit found there becomes a finding for a second round,
+  or a feature service.
 
 ## Next
 
-- **The model reads the answers file:**
-  - a declared offline step joins its two workflows into one process, with the offline time as a step
-    of its own (how long fabrication takes is often where the time goes);
+- **The model reads the answers file and applies the confirmed edits:**
+  - a bridge joins two workflows into one process, with the offline time as a step of its own (how
+    long fabrication takes is often where the time goes);
+  - a join links them without one;
+  - a divide makes two processes of one, a merge one of several;
   - facts appear in the evidence as declared, beside what's observed.
 - **Optum Suite** shows the joined process in Flows, the offline step drawn as off the software.
 - **Seasonal facts** feed the plans' questions on what never ran in the window.

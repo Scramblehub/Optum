@@ -71,7 +71,19 @@ struct Rec {
   std::string system, resource, id;
   double first = 0, last = 0;
   std::vector<std::pair<std::string, std::string>> keys;  // field -> value, from its writes
+  std::map<std::string, std::string> fields;              // every scalar field's last written value
+  std::set<std::string> actors;                           // the clients that wrote it
 };
+
+void scalars(const json& v, const std::string& prefix, std::map<std::string, std::string>& out, int depth = 0) {
+  if (depth > 4) return;
+  if (v.is_object()) {
+    for (const auto& [k, x] : v.items()) scalars(x, prefix.empty() ? k : prefix + "." + k, out, depth + 1);
+    return;
+  }
+  if (v.is_string()) out[prefix] = v.get<std::string>();
+  else if (v.is_number() || v.is_boolean()) out[prefix] = v.dump();
+}
 
 std::map<std::string, Rec> records_of(const std::map<std::string, std::vector<json>>& by_tool) {
   std::map<std::string, Rec> recs;  // "system|resource|id"
@@ -123,6 +135,8 @@ std::map<std::string, Rec> records_of(const std::map<std::string, std::vector<js
       rec.first = std::min(rec.first, *at);
       rec.last = std::max(rec.last, *at);
       key_values(*fields, "", rec.keys);
+      scalars(*fields, "", rec.fields);
+      if (r.contains("client") && r["client"].is_string()) rec.actors.insert(r["client"].get<std::string>());
       if (resp.is_object() && !resp.contains("result")) key_values(resp, "", rec.keys);  // ids a create answers with
     }
   }
@@ -216,15 +230,43 @@ std::vector<std::string> check_answers(const json& a) {
     if (str(f, "fact").empty()) problems.push_back("fact " + id + ": no \"fact\"");
     check_source(f, "fact " + id);
   }
-  for (const auto& o : a.value("offline_steps", json::array())) {
-    const std::string id = take_id(o, "offline step");
-    for (const char* side : {"from", "to"})
-      if (str(o.value(side, json::object()), "system").empty() || str(o.value(side, json::object()), "resource").empty())
-        problems.push_back("offline step " + id + ": \"" + side + "\" needs a system and a resource");
-    const json key = o.value("key", json::object());
-    if (str(key, "from").empty() || str(key, "to").empty())
-      problems.push_back("offline step " + id + ": \"key\" needs the field on each side ({\"from\": ..., \"to\": ...})");
-    check_source(o, "offline step " + id);
+  auto workflow_ok = [](const json& w) { return !str(w, "system").empty() && !str(w, "resource").empty(); };
+  for (const auto& o : a.value("workflow_edits", json::array())) {
+    const std::string op = str(o, "op");
+    const std::string id = take_id(o, "workflow edit");
+    const std::string where = op + " " + id;
+    const std::string status = o.contains("status") ? str(o, "status") : "proposed";
+    if (status != "proposed" && status != "confirmed") problems.push_back(where + ": status is proposed or confirmed");
+    if (op == "bridge" || op == "join") {
+      for (const char* side : {"from", "to"})
+        if (!workflow_ok(o.value(side, json::object()))) problems.push_back(where + ": \"" + side + "\" needs a system and a resource");
+      const json key = o.value("key", json::object());
+      if (str(key, "from").empty() || str(key, "to").empty())
+        problems.push_back(where + ": \"key\" needs the field on each side ({\"from\": ..., \"to\": ...})");
+    } else if (op == "divide") {
+      if (!workflow_ok(o.value("workflow", json::object()))) problems.push_back(where + ": \"workflow\" needs a system and a resource");
+      const json by = o.value("by", json::object());
+      if (str(by, "field").empty() && !by.value("actor", false)) problems.push_back(where + ": \"by\" is {\"field\": F} or {\"actor\": true}");
+      const json parts = o.value("parts", json::array());
+      if (!parts.is_array() || parts.size() < 2) problems.push_back(where + ": \"parts\" needs two or more");
+      std::set<std::string> seen;
+      for (const auto& p : parts) {
+        if (str(p, "name").empty() || !p.contains("values") || !p["values"].is_array() || p["values"].empty())
+          problems.push_back(where + ": each part needs a \"name\" and its \"values\"");
+        for (const auto& v : p.value("values", json::array()))
+          if (v.is_string() && !seen.insert(v.get<std::string>()).second)
+            problems.push_back(where + ": the value \"" + v.get<std::string>() + "\" is in two parts");
+      }
+    } else if (op == "merge") {
+      const json ws = o.value("workflows", json::array());
+      if (!ws.is_array() || ws.size() < 2) problems.push_back(where + ": \"workflows\" needs two or more");
+      for (const auto& w : ws)
+        if (!workflow_ok(w)) problems.push_back(where + ": each workflow needs a system and a resource");
+      if (str(o, "name").empty()) problems.push_back(where + ": a merge needs the process's \"name\"");
+    } else {
+      problems.push_back("workflow edit " + id + ": op is bridge, join, divide or merge, got \"" + op + "\"");
+    }
+    check_source(o, where);
   }
   if (!problems.empty()) {
     std::string msg = "answers: " + std::to_string(problems.size()) + " problem(s):";
@@ -276,28 +318,86 @@ ojson find_bridges(const BridgeOptions& opt) {
     candidates.push_back(c);
   }
 
-  // Declared offline steps, checked against the recordings.
+  // The workflow edits (from the pre-process markers or the MCP tools), each checked against the
+  // recordings: what it would change, in how many cases, and whether the evidence fits the op.
   ojson declared = ojson::array();
   std::set<std::string> declared_keys;
   if (opt.answers)
-    for (const auto& o : opt.answers->value("offline_steps", json::array())) {
-      const std::string a = str(o["from"], "system") + "|" + str(o["from"], "resource");
-      const std::string b = str(o["to"], "system") + "|" + str(o["to"], "resource");
-      declared_keys.insert(a + ">" + b);
-      const Pairing p = pair_up(recs, a, b, str(o["key"], "from"), str(o["key"], "to"));
-      ojson d = describe(p, a, b, str(o["key"], "from"), str(o["key"], "to"));
-      ojson out = {{"id", str(o, "id")}, {"name", str(o, "name")}, {"source", str(o, "source")}};
-      if (!str(o, "typical").empty()) out["typical"] = str(o, "typical");
-      for (const auto& [k, v] : d.items())
-        if (!out.contains(k)) out[k] = v;
-      out["status"] = p.gaps.empty() ? "declared, not seen in this window: no records joined by the key"
-                                     : "declared, and seen: " + std::to_string(p.gaps.size()) + " cases joined by the key";
+    for (const auto& o : opt.answers->value("workflow_edits", json::array())) {
+      const std::string op = str(o, "op");
+      ojson out = {{"id", str(o, "id")}, {"op", op}, {"name", str(o, "name")}, {"source", str(o, "source")},
+                   {"confirmed", str(o, "status") == "confirmed"}};
+      if (!str(o, "marked_by").empty()) out["marked_by"] = str(o, "marked_by");
+      std::string evidence, warning;
+      if (op == "bridge" || op == "join") {
+        const std::string a = str(o["from"], "system") + "|" + str(o["from"], "resource");
+        const std::string b = str(o["to"], "system") + "|" + str(o["to"], "resource");
+        declared_keys.insert(a + ">" + b);
+        const Pairing p = pair_up(recs, a, b, str(o["key"], "from"), str(o["key"], "to"));
+        if (!str(o, "typical").empty()) out["typical"] = str(o, "typical");
+        const ojson d = describe(p, a, b, str(o["key"], "from"), str(o["key"], "to"));  // kept: items() is a view of it
+        for (const auto& [k, v] : d.items()) out[k] = v;
+        evidence = p.gaps.empty() ? "not seen in this window: no records joined by the key"
+                                  : std::to_string(p.gaps.size()) + " cases joined by the key";
+        if (!p.gaps.empty()) {
+          const double m = median(p.gaps);
+          if (op == "bridge" && m < opt.min_gap_seconds) warning = "the gap is under a minute: software joins these, so it's a join, not a bridge";
+          if (op == "join" && m > 3600) warning = "the gap is over an hour: something happens off the software between, so it's a bridge";
+        }
+      } else if (op == "divide") {
+        const std::string wk = str(o["workflow"], "system") + "|" + str(o["workflow"], "resource");
+        const std::string field = str(o["by"], "field");
+        std::map<std::string, std::string> part_of;
+        for (const auto& p : o["parts"])
+          for (const auto& v : p["values"]) part_of[v.is_string() ? v.get<std::string>() : v.dump()] = str(p, "name");
+        std::map<std::string, long long> counts;
+        long long none = 0, records = 0;
+        for (const auto& [k, r] : recs) {
+          if (r.system + "|" + r.resource != wk) continue;
+          ++records;
+          std::set<std::string> parts;
+          if (!field.empty()) {
+            const auto it = r.fields.find(field);
+            if (it != r.fields.end() && part_of.count(it->second)) parts.insert(part_of[it->second]);
+          } else {
+            for (const auto& a : r.actors)
+              if (part_of.count(a)) parts.insert(part_of[a]);
+          }
+          if (parts.size() == 1) ++counts[*parts.begin()];
+          else ++none;  // no part, or (by actor) more than one
+        }
+        ojson split = ojson::object();
+        for (const auto& [n, c] : counts) split[n] = c;
+        out["workflow"] = o["workflow"];
+        out["by"] = o["by"];
+        out["records"] = records;
+        out["parts"] = split;
+        out["in_no_part"] = none;
+        evidence = records ? std::to_string(records - none) + " of " + std::to_string(records) + " records fall in a part" : "no records of it in this window";
+        if (counts.size() < 2 && records) warning = "only one part has records: nothing to divide in this window";
+      } else if (op == "merge") {
+        ojson per = ojson::array();
+        long long empty = 0;
+        for (const auto& w : o["workflows"]) {
+          long long n = 0;
+          for (const auto& [k, r] : recs)
+            if (r.system == str(w, "system") && r.resource == str(w, "resource")) ++n;
+          per.push_back({{"system", str(w, "system")}, {"resource", str(w, "resource")}, {"records", n}});
+          if (!n) ++empty;
+        }
+        out["workflows"] = per;
+        evidence = std::to_string(per.size() - empty) + " of " + std::to_string(per.size()) + " workflows have records in this window";
+        if (empty) warning = "a workflow to merge has no records here: check its system and resource";
+      }
+      out["evidence"] = evidence;
+      if (!warning.empty()) out["warning"] = warning;
+      out["status"] = std::string(out["confirmed"].get<bool>() ? "confirmed" : "proposed") + ": " + evidence;
       declared.push_back(out);
     }
   for (auto& c : candidates)
     if (declared_keys.count(c["from"]["system"].get<std::string>() + "|" + c["from"]["resource"].get<std::string>() + ">" +
                             c["to"]["system"].get<std::string>() + "|" + c["to"]["resource"].get<std::string>()))
-      c["status"] = "declared in the answers file (see declared)";
+      c["status"] = "in the answers file (see edits)";
   return {{"bridges_version", "0.1"},
           {"rules", "a candidate joins records of one resource to records created later in another system, one to one, by a field "
                     "with the same value in both (an id or a code: not a status, a date, an email or a small number); at least " +
@@ -305,7 +405,7 @@ ojson find_bridges(const BridgeOptions& opt) {
                         " s (closer, and software joins them already). A candidate is a proposal: a person confirms it by declaring it "
                         "in the answers file, with its source"},
           {"candidates", candidates},
-          {"declared", declared}};
+          {"edits", declared}};
 }
 
 std::string bridges_markdown(const ojson& r) {
@@ -316,14 +416,21 @@ std::string bridges_markdown(const ojson& r) {
        << b["from"]["field"].get<std::string>() << "`) → **" << b["to"]["system"].get<std::string>() << " "
        << b["to"]["resource"].get<std::string>() << "** (`" << b["to"]["field"].get<std::string>() << "`): " << b["pairs"] << " cases, "
        << b["share_of_later_joined"] << "% of the later records";
-    if (b.contains("gap")) md << "; the step off the software takes " << b["gap"]["median"].get<std::string>() << " (median)";
+    if (b.contains("gap"))
+      md << (b.value("op", "") == "join" ? "; the later record follows after " : "; the step off the software takes ")
+         << b["gap"]["median"].get<std::string>() << " (median)";
     md << ". *" << b["status"].get<std::string>() << "*\n";
   };
-  md << "\n## Declared\n\n";
-  if (r["declared"].empty()) md << "None declared.\n";
-  for (const auto& d : r["declared"]) {
-    md << "**" << d["name"].get<std::string>() << "** (" << d["id"].get<std::string>() << ", from " << d["source"].get<std::string>() << "):\n";
-    line(d);
+  md << "\n## Workflow edits (the answers file)\n\n";
+  if (r["edits"].empty()) md << "None.\n";
+  for (const auto& d : r["edits"]) {
+    md << "**" << d["op"].get<std::string>() << " " << d["id"].get<std::string>()
+       << (d["name"].get<std::string>().empty() ? "" : ": " + d["name"].get<std::string>()) << "** (from " << d["source"].get<std::string>()
+       << (d.contains("marked_by") ? ", marked by " + d["marked_by"].get<std::string>() : "") << ")\n";
+    if (d.contains("from")) line(d);
+    else md << "- *" << d["status"].get<std::string>() << "*\n";
+    if (d.contains("warning")) md << "- **Check:** " << d["warning"].get<std::string>() << "\n";
+    md << "\n";
   }
   md << "\n## Found in the recordings\n\n";
   if (r["candidates"].empty()) md << "None.\n";

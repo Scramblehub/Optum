@@ -45,6 +45,18 @@ next time Optum generated over them. So generation is done when the polish start
   product goes in at the beginning as the company's software. The result is a new version that goes
   through its own gate and polish, never an overwrite of the old one.
 
+## 0. Before generation: the Workshop's set-up session
+
+The Workshop has an MCP session of its own *before* anything is generated, separate from the polish
+session after it. Its tools shape how the workflows are seen:
+- `bridge`, `join`, `divide` and `merge`, each writing a proposed edit to the company answers file,
+  citing the interview answer it comes from;
+- `preview`, the edit's effect on the recordings ([answers.md](../answers.md)).
+
+The same edits are marked by hand on the processed Q&A in the set-up stage. A person confirms each
+one, and only confirmed edits shape the plans and the generated stack. Edits belong here, not in the
+polish session, because they change what's generated.
+
 ## 1. The gate: our checks, before any model sees it
 
 Automated, deterministic, and all ours. A failure sends the stack back to Optum with the failure

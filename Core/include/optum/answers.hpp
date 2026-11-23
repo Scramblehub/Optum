@@ -7,11 +7,17 @@
 //   {"answers_version": "0.1",
 //    "interviews": [{"id", "who" (a role, not a name), "when", "answers": [{"q", "a", "topics": [...]}]}],
 //    "facts": [{"id", "kind", "fact", "source"}],
-//    "offline_steps": [{"id", "name",
-//                       "from": {"system", "resource"}, "to": {"system", "resource"},
-//                       "key": {"from": FIELD, "to": FIELD}, "typical", "source"}]}
+//    "workflow_edits": [{"id", "op", "source", "marked_by", "status": "proposed"|"confirmed", ...}]}
 //
-// Every fact and offline step names its source: an interview's id, or "document: <what>".
+// Workflow edits change how the Workshop sees the workflows, before anything is generated. They're
+// marked by hand on the processed Q&A in the set-up stage, or made with the Workshop's MCP tools,
+// and only a confirmed one is applied:
+//   bridge  {from, to, key, typical}: one process with a step off the software between (fabrication)
+//   join    {from, to, key}: one process the software links by a key Optum didn't see
+//   divide  {workflow, by: {field} | {actor: true}, parts: [{name, values}]}: two processes in one
+//   merge   {workflows: [...], name}: one process done in several places (phone orders, web orders)
+//
+// Every fact and edit names its source: an interview's id, or "document: <what>".
 //
 // Bridges: Optum also looks for offline steps itself. When records of one resource (CAD releases)
 // and records later created in another system (QC inspections) carry the same value in a field
@@ -35,12 +41,13 @@ std::vector<std::string> check_answers(const nlohmann::json& answers);
 
 struct BridgeOptions {
   std::filesystem::path recordings;
-  std::optional<nlohmann::json> answers;  // declared offline steps, checked against the recordings
+  std::optional<nlohmann::json> answers;  // its workflow edits, checked against the recordings
   long long min_pairs = 3;                // pairs needed before a candidate is proposed
   double min_gap_seconds = 60.0;          // closer than this: software already joins them
 };
 
-// {"candidates": [...], "declared": [...], "rules"}. Each with the pairs found, the share of the
+// {"candidates": [...], "edits": [...], "rules"}: each edit with its evidence and any warning that
+// the evidence fits another op better. Each with the pairs found, the share of the
 // later records joined, and the gap's median and range.
 nlohmann::ordered_json find_bridges(const BridgeOptions& opt);
 std::string bridges_markdown(const nlohmann::ordered_json& report);
