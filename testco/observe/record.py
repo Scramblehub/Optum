@@ -226,6 +226,16 @@ def body_value(raw, content_type, tool=None, pseudo=NO_KEY):
     return pseudo.text(text), truncated
 
 
+def egress_tool(host, spec):
+    """The tool a host is, in egress mode: spec is "api.stripe.com=stripe,api.hubspot.com=hubspot"
+    (EGRESS_TOOLS). A host not listed is None: not recorded (default-deny)."""
+    for pair in (spec or "").split(","):
+        h, _, tool = pair.strip().partition("=")
+        if h and tool and host.lower() == h.lower():
+            return tool
+    return None
+
+
 def make_record(tool, started, duration_ms, method, path, query, req_headers, req_body, req_ct,
                 status, resp_headers, resp_body, resp_ct, pseudo=NO_KEY):
     req_value, req_cut = body_value(req_body, req_ct, tool, pseudo)

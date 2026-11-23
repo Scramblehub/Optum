@@ -80,6 +80,11 @@ print("observe: secrets redacted, the rest readable; HAR import in the same form
 
 # Personal data: keyed tokens, stable, email-shaped; fail closed without a key.
 from record import WITHHELD, Pseudonymiser, is_personal_key  # noqa: E402
+from record import egress_tool  # noqa: E402
+assert egress_tool("api.stripe.com", "api.stripe.com=stripe, api.hubapi.com=hubspot") == "stripe"
+assert egress_tool("API.Stripe.com", "api.stripe.com=stripe") == "stripe"
+assert egress_tool("files.stripe.com", "api.stripe.com=stripe") is None  # default-deny: not listed, not recorded
+assert egress_tool("api.stripe.com", "") is None
 P = Pseudonymiser(b"k" * 32)
 for k in ["email", "receipt_email", "billing_email", "phone", "first_name", "lastName", "address_1", "postcode",
           "postal_code", "street", "username", "login", "user_login", "displayName"]:

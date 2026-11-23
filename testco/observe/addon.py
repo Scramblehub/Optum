@@ -3,6 +3,10 @@
 The proxy runs in reverse mode, one port per tool (compose.yaml); the tool is the upstream's host
 name (payments, accounting, automation...). Lines go to $RECORDINGS_DIR/<tool>.jsonl.
 
+Egress mode (the observe-egress service): a forward proxy for real SaaS on the internet. With
+$EGRESS_TOOLS set ("api.stripe.com=stripe"), only the hosts listed are recorded, under their tool's
+name; the proxy's allow_hosts option passes every other host through untouched, never decrypted.
+
 Personal data is pseudonymised with the key in $PSEUDONYM_KEY_FILE (held by the company, never
 next to the recordings); without one, personal values are withheld.
 """
@@ -13,10 +17,16 @@ import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from record import Pseudonymiser, client_label, load_key, make_record  # noqa: E402
+# mitmproxy reloads this script when it changes, but Python keeps the record module it imported
+# first: a new name in record.py then fails to import and recording stops. Reload it with the script.
+import importlib  # noqa: E402
+import record  # noqa: E402
+importlib.reload(record)
+from record import Pseudonymiser, client_label, egress_tool, load_key, make_record  # noqa: E402
 
 DIR = os.environ.get("RECORDINGS_DIR", "/recordings")
 PSEUDO = Pseudonymiser(load_key(os.environ.get("PSEUDONYM_KEY_FILE", "/keys/pseudonym.key")))
+EGRESS = os.environ.get("EGRESS_TOOLS")  # set only on the egress instance
 
 
 class Recorder:
@@ -47,7 +57,9 @@ class Recorder:
         req, resp = flow.request, flow.response
         if resp is None:
             return
-        tool = req.host  # the upstream in reverse mode: the compose service name
+        tool = egress_tool(req.pretty_host, EGRESS) if EGRESS else req.host  # reverse mode: the compose service name
+        if tool is None:
+            return  # egress: a host not in scope is never recorded
         start = flow.request.timestamp_start
         end = resp.timestamp_end or resp.timestamp_start or start
         started = datetime.datetime.fromtimestamp(start, datetime.timezone.utc).isoformat(timespec="milliseconds")
