@@ -604,15 +604,28 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
           const std::string id = id_text(v);
           if (case_ids.count(id)) by_field.insert(id);
         } else if (v.is_string()) {
+          // A number in text names the case only when the case's own word comes right before it
+          // ("order 41", "Order #41", "order: 41"): "batch 7" or "ref 2026-11" never does.
           const auto& str = v.get_ref<const std::string&>();
           if (std::none_of(str.begin(), str.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); })) continue;
           std::string tok;
+          std::size_t tok_start = 0;
           for (std::size_t k = 0; k <= str.size(); ++k) {
-            if (k < str.size() && std::isdigit(static_cast<unsigned char>(str[k]))) tok += str[k];
-            else {
-              if (!tok.empty() && case_ids.count(tok)) by_text.insert(tok);
-              tok.clear();
+            if (k < str.size() && std::isdigit(static_cast<unsigned char>(str[k]))) {
+              if (tok.empty()) tok_start = k;
+              tok += str[k];
+              continue;
             }
+            if (!tok.empty() && case_ids.count(tok) && (k == str.size() || !std::isalnum(static_cast<unsigned char>(str[k])))) {
+              std::size_t b = tok_start;
+              while (b > 0 && (str[b - 1] == ' ' || str[b - 1] == '#' || str[b - 1] == ':' || str[b - 1] == '-' || str[b - 1] == '.')) --b;
+              std::size_t w = b;
+              while (w > 0 && std::isalpha(static_cast<unsigned char>(str[w - 1]))) --w;
+              std::string word = str.substr(w, b - w);
+              for (auto& ch : word) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+              if (b < tok_start && (word == singular || word == singular + "s" || word == case_resource)) by_text.insert(tok);
+            }
+            tok.clear();
           }
         }
       }
