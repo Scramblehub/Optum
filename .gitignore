@@ -21,3 +21,5 @@ build/
 .claude/settings.local.json
 out/
 *.dot.svg
+# SaaS sandbox credentials for the SaaS plateau loop (docs/plans/saas-plateau.md): never committed
+testco/secrets/
