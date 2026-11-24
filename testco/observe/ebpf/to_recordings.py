@@ -8,6 +8,7 @@ secrets redacted, personal data pseudonymised, before anything is written.
   OUT_DIR/<tool>.jsonl        HTTP exchanges, as the proxy records them, with "process" and "via"
   OUT_DIR/sql.jsonl           Postgres statements each process sent (their text; bound values never)
   OUT_DIR/processes.jsonl     connections and program starts
+  OUT_DIR/files.jsonl         files read, written, renamed and deleted (paths only, pseudonymised)
   OUT_DIR/stats.json          the observer's counts (drops, bytes not copied, streams desynced)
 
 The tool is the Host header's: from --tool, or the deployment's hosts; otherwise the host itself. The
@@ -38,6 +39,19 @@ def body_bytes(b):
     return b""  # not decoded (an encoding the observer doesn't inflate): nothing to keep
 
 
+def pseudo_path(pseudo, path):
+    """A path with any personal data in it pseudonymised, its extensions kept (.csv.part stays): the
+    kind of file is what tells an export from a report, and names no one."""
+    head, base = os.path.split(path)
+    exts = ""
+    for _ in range(2):
+        stem, ext = os.path.splitext(base)
+        if not ext or len(ext) > 6 or not ext[1:].isalnum():
+            break
+        exts, base = ext + exts, stem
+    return os.path.join(pseudo.text(head), pseudo.text(base) + exts) if head else pseudo.text(base) + exts
+
+
 def main():
     # Ctrl-C in the terminal reaches the whole pipe: ignore it here, so the observer's last lines
     # (its counts) still arrive, and this ends when the observer does.
@@ -57,7 +71,7 @@ def main():
         h, _, name = t.partition("=")
         tools[h] = name
     pseudo = Pseudonymiser(load_key(os.path.join(TESTCO, "keys", "pseudonym.key")))
-    files, counts = {}, {"http": 0, "sql": 0, "process": 0}
+    files, counts = {}, {"http": 0, "sql": 0, "process": 0, "file": 0}
 
     def out(name):
         if name not in files:
@@ -93,6 +107,13 @@ def main():
             out("sql.jsonl").write(json.dumps({"started": e["started"], "client": client, "process": proc, "message": e.get("message"),
                                                "query": pseudo.text(e.get("query", ""))}, ensure_ascii=False) + "\n")
             counts["sql"] += 1
+        elif kind == "file":
+            # Paths only (never contents); a path can name a person (an export named after a customer).
+            f = {"at": e["at"], "client": client, "process": proc, "op": e["op"], "path": pseudo_path(pseudo, e["path"])}
+            if "to" in e:
+                f["to"] = pseudo_path(pseudo, e["to"])
+            out("files.jsonl").write(json.dumps(f, ensure_ascii=False) + "\n")
+            counts["file"] += 1
         elif kind in ("connect", "exec"):
             out("processes.jsonl").write(json.dumps({**e, "client": client}, ensure_ascii=False) + "\n")
             counts["process"] += 1

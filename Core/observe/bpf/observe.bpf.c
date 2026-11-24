@@ -8,6 +8,7 @@
 //   sockets    sendto/recvfrom: plaintext protocols (HTTP, the Postgres wire protocol)
 //   connect    where each process connects (IPv4/IPv6 address and port)
 //   exec       every program started in scope: what runs, from where, by whom
+//   files      files opened (read or written), renamed and deleted: their paths, never their contents
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
@@ -19,7 +20,9 @@ char LICENSE[] SEC("license") = "GPL";
 #define MAX_CHUNKS 16    // up to 256 KB copied of one call; the rest is counted, not copied
 #define COMM_LEN 16
 
-enum kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6 };
+enum kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6,
+            K_OPEN = 7, K_RENAME = 8, K_UNLINK = 9 };
+#define PATH_MAX_COPY 2048  // a path; a rename's second path starts here
 
 struct event {
   __u32 kind, pid, tid, uid;
@@ -68,6 +71,17 @@ struct {
   __type(key, __u64);
   __type(value, struct pending);
 } sock_reads SEC(".maps");
+// Opens in flight: the path and flags at entry, emitted at return with the descriptor (failed opens
+// aren't work done).
+struct pending_open {
+  __u64 path, flags, dfd;
+};
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 16384);
+  __type(key, __u64);
+  __type(value, struct pending_open);
+} opens SEC(".maps");
 
 // Counters the loader reports: events dropped when the ring buffer was full, bytes not copied.
 struct {
@@ -275,3 +289,88 @@ int tp_exec(struct trace_event_raw_sched_process_exec* ctx) {
   bpf_ringbuf_submit(e, 0);
   return 0;
 }
+
+// ---------------------------------------------------------------------------------------- files
+
+static __always_inline struct event* file_event(__u32 kind) {
+  struct event* e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count(0, 1);
+    return 0;
+  }
+  __u64 id = bpf_get_current_pid_tgid();
+  e->kind = kind;
+  e->pid = id >> 32;
+  e->tid = (__u32)id;
+  e->uid = (__u32)bpf_get_current_uid_gid();
+  e->ts = bpf_ktime_get_ns();
+  e->cgroup = bpf_get_current_cgroup_id();
+  e->stream = 0;
+  e->total = e->offset = e->len = 0;
+  e->family = e->port = 0;
+  bpf_get_current_comm(&e->comm, sizeof(e->comm));
+  return e;
+}
+
+SEC("tracepoint/syscalls/sys_enter_openat")
+int tp_openat_enter(struct trace_event_raw_sys_enter* ctx) {
+  if (!in_scope()) return 0;
+  __u64 id = bpf_get_current_pid_tgid();
+  struct pending_open p = {.path = (__u64)ctx->args[1], .flags = (__u64)ctx->args[2], .dfd = (__u64)ctx->args[0]};
+  bpf_map_update_elem(&opens, &id, &p, BPF_ANY);
+  return 0;
+}
+
+SEC("tracepoint/syscalls/sys_exit_openat")
+int tp_openat_exit(struct trace_event_raw_sys_exit* ctx) {
+  __u64 id = bpf_get_current_pid_tgid();
+  struct pending_open* p = bpf_map_lookup_elem(&opens, &id);
+  if (!p) return 0;
+  if (ctx->ret >= 0) {
+    struct event* e = file_event(K_OPEN);
+    if (e) {
+      e->stream = p->flags;  // O_WRONLY, O_CREAT...: read or written
+      e->total = (__u32)ctx->ret;  // the descriptor
+      e->offset = (__u32)p->dfd;   // AT_FDCWD: a relative path is from the working directory
+      long n = bpf_probe_read_user_str(e->data, PATH_MAX_COPY, (const char*)p->path);
+      e->len = n > 0 ? (__u32)n : 0;
+      bpf_ringbuf_submit(e, 0);
+    }
+  }
+  bpf_map_delete_elem(&opens, &id);
+  return 0;
+}
+
+static __always_inline int renamed(const char* from, const char* to) {
+  if (!in_scope()) return 0;
+  struct event* e = file_event(K_RENAME);
+  if (!e) return 0;
+  long a = bpf_probe_read_user_str(e->data, PATH_MAX_COPY, from);
+  long b = bpf_probe_read_user_str(e->data + PATH_MAX_COPY, PATH_MAX_COPY, to);
+  e->len = a > 0 ? (__u32)a : 0;
+  e->total = b > 0 ? (__u32)b : 0;
+  bpf_ringbuf_submit(e, 0);
+  return 0;
+}
+
+static __always_inline int deleted(const char* path) {
+  if (!in_scope()) return 0;
+  struct event* e = file_event(K_UNLINK);
+  if (!e) return 0;
+  long n = bpf_probe_read_user_str(e->data, PATH_MAX_COPY, path);
+  e->len = n > 0 ? (__u32)n : 0;
+  bpf_ringbuf_submit(e, 0);
+  return 0;
+}
+
+// rename and unlink: the old calls (glibc's rename() and unlink() on x86-64) and the *at ones.
+SEC("tracepoint/syscalls/sys_enter_rename")
+int tp_rename(struct trace_event_raw_sys_enter* ctx) { return renamed((const char*)ctx->args[0], (const char*)ctx->args[1]); }
+SEC("tracepoint/syscalls/sys_enter_renameat")
+int tp_renameat(struct trace_event_raw_sys_enter* ctx) { return renamed((const char*)ctx->args[1], (const char*)ctx->args[3]); }
+SEC("tracepoint/syscalls/sys_enter_renameat2")
+int tp_renameat2(struct trace_event_raw_sys_enter* ctx) { return renamed((const char*)ctx->args[1], (const char*)ctx->args[3]); }
+SEC("tracepoint/syscalls/sys_enter_unlink")
+int tp_unlink(struct trace_event_raw_sys_enter* ctx) { return deleted((const char*)ctx->args[0]); }
+SEC("tracepoint/syscalls/sys_enter_unlinkat")
+int tp_unlinkat(struct trace_event_raw_sys_enter* ctx) { return deleted((const char*)ctx->args[1]); }

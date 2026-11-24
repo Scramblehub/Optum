@@ -49,7 +49,8 @@ namespace {
 using json = nlohmann::ordered_json;
 
 constexpr int kChunk = 16384;
-enum Kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6 };
+enum Kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6, K_OPEN = 7, K_RENAME = 8, K_UNLINK = 9 };
+constexpr size_t kPathCopy = 2048;  // as the kernel side's PATH_MAX_COPY
 
 struct Event {  // as observe.bpf.c lays it out
   uint32_t kind, pid, tid, uid;
@@ -67,6 +68,7 @@ std::map<uint64_t, std::string> cgroup_names;
 std::map<uint32_t, json> procs;  // pid -> {pid, name, exe, container}
 long long exchanges = 0, sql_messages = 0, desyncs = 0, events_seen = 0;
 std::string last_sql;  // for the self-test
+std::vector<std::string> last_file_ops;  // for the self-test
 std::map<std::string, long long> by_kind;
 const char* kind_name(uint32_t k) {
   switch (k) {
@@ -76,6 +78,9 @@ const char* kind_name(uint32_t k) {
     case K_SOCK_RECV: return "socket_recv";
     case K_CONNECT: return "connect";
     case K_EXEC: return "exec";
+    case K_OPEN: return "file_open";
+    case K_RENAME: return "file_rename";
+    case K_UNLINK: return "file_delete";
   }
   return "other";
 }
@@ -425,6 +430,66 @@ void on_data(const Event& e) {
       }
 }
 
+// ---------------------------------------------------------------------------------------- files
+//
+// The files a process reads, writes, renames and deletes: a CSV exported and uploaded, a report
+// written each night, a drop folder. Paths only, never contents. The system's own files (libraries,
+// /proc, a language's caches) are left out; each process's read or write of a path is reported once.
+
+long long file_events = 0;
+std::set<std::tuple<uint32_t, std::string, std::string>> files_seen;  // (pid, op, path)
+
+bool system_file(const std::string& p) {
+  for (const char* pre : {"/proc/", "/sys/", "/dev/", "/usr/", "/lib/", "/lib64/", "/bin/", "/sbin/", "/etc/", "/run/", "/var/lib/",
+                          "/var/cache/", "/snap/"})
+    if (p.starts_with(pre)) return true;
+  for (const char* in : {"/site-packages/", "/dist-packages/", "/__pycache__/", "/node_modules/", "/.cache/"})
+    if (p.find(in) != std::string::npos) return true;
+  for (const char* ext : {".pyc", ".so", ".py", ".js", ".mjs", ".pth"})
+    if (p.size() > std::strlen(ext) && p.compare(p.size() - std::strlen(ext), std::strlen(ext), ext) == 0) return true;
+  return p == "/" || p == "." || p.empty();
+}
+
+std::string path_of(const Event& e, const char* raw, size_t max, bool relative_to_cwd) {
+  std::string p(raw, strnlen(raw, max));
+  if (!p.empty() && p[0] != '/' && relative_to_cwd) {  // relative: from the process's working directory
+    char cwd[1024];
+    const ssize_t n = readlink(("/proc/" + std::to_string(e.pid) + "/cwd").c_str(), cwd, sizeof cwd - 1);
+    if (n > 0) p = std::string(cwd, static_cast<size_t>(n)) + "/" + p;
+  }
+  return p;
+}
+
+void on_file(const Event& e) {
+  const char* d = reinterpret_cast<const char*>(e.data);
+  json line = {{"kind", "file"}, {"process", process_of(e)}, {"at", iso(e.ts)}};
+  if (e.kind == K_OPEN) {
+    const uint64_t flags = e.stream;
+    if (flags & 0200000) return;  // O_DIRECTORY: a listing, not a file
+    const bool write = (flags & 3) != 0 || (flags & (0100 | 01000 | 02000));  // O_WRONLY/O_RDWR, O_CREAT, O_TRUNC, O_APPEND
+    const std::string path = path_of(e, d, kPathCopy, e.offset == static_cast<uint32_t>(-100));  // AT_FDCWD
+    if (system_file(path)) return;
+    const std::string op = write ? "write" : "read";
+    if (!files_seen.insert({e.pid, op, path}).second) return;
+    line["op"] = op;
+    line["path"] = path;
+  } else if (e.kind == K_RENAME) {
+    const std::string from = path_of(e, d, kPathCopy, true), to = path_of(e, d + kPathCopy, kPathCopy, true);
+    if (system_file(from) && system_file(to)) return;
+    line["op"] = "rename";
+    line["path"] = from;
+    line["to"] = to;
+  } else {
+    const std::string path = path_of(e, d, kPathCopy, true);
+    if (system_file(path)) return;
+    line["op"] = "delete";
+    line["path"] = path;
+  }
+  ++file_events;
+  last_file_ops.push_back(line["op"].get<std::string>());
+  if (!selftest_mode) std::cout << line.dump() << "\n";
+}
+
 int on_event(void*, void* data, size_t) {
   const Event& e = *static_cast<const Event*>(data);
   ++events_seen;
@@ -446,6 +511,11 @@ int on_event(void*, void* data, size_t) {
                          {"file", std::string(reinterpret_cast<const char*>(e.data), strnlen(reinterpret_cast<const char*>(e.data), e.len))}})
                        .dump()
                 << "\n";
+      break;
+    case K_OPEN:
+    case K_RENAME:
+    case K_UNLINK:
+      on_file(e);
       break;
     default:
       on_data(e);
@@ -541,6 +611,10 @@ int main(int argc, char** argv) {
   attach_tp(skel->progs.tp_recvfrom_exit);
   attach_tp(skel->progs.tp_connect);
   attach_tp(skel->progs.tp_exec);
+  attach_tp(skel->progs.tp_openat_enter);
+  attach_tp(skel->progs.tp_openat_exit);
+  for (bpf_program* p : {skel->progs.tp_rename, skel->progs.tp_renameat, skel->progs.tp_renameat2, skel->progs.tp_unlink, skel->progs.tp_unlinkat})
+    attach_tp(p);
   int tls_attached = 0;
   for (const auto& lib : libssl) {
     struct Probe {
@@ -622,6 +696,12 @@ int main(int argc, char** argv) {
       send(pg, q.data(), q.size(), 0);
       recv(pg, buf, sizeof buf, 0);
       close(pg);
+      // Then a file, as an export is written: created, renamed into place, deleted.
+      const std::string tmp = "/tmp/optum-selftest-" + std::to_string(getpid()) + ".csv.part";
+      const std::string done = "/tmp/optum-selftest-" + std::to_string(getpid()) + ".csv";
+      if (FILE* f = fopen(tmp.c_str(), "w")) fputs("id,total\n1,10\n", f), fclose(f);
+      rename(tmp.c_str(), done.c_str());
+      unlink(done.c_str());
       _exit(u == t ? 0 : 4);  // 0: the descriptor was reused, the case being tested
     }
     int c = accept(srv, nullptr, nullptr);
@@ -646,13 +726,16 @@ int main(int argc, char** argv) {
     close(srv);
     int status = 0;
     waitpid(child, &status, 0);
-    for (int i = 0; i < 15 && (exchanges == 0 || sql_messages == 0); ++i) ring_buffer__poll(rb, 200);
+    for (int i = 0; i < 15 && (exchanges == 0 || sql_messages == 0 || file_events < 3); ++i) ring_buffer__poll(rb, 200);
     const bool reused = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-    const bool ok = exchanges == 1 && sql_messages == 1 && last_sql == "select 42";
+    const bool files_ok = last_file_ops == std::vector<std::string>{"write", "rename", "delete"};
+    const bool ok = exchanges == 1 && sql_messages == 1 && last_sql == "select 42" && files_ok;
     std::cerr << "optum-observe --selftest: " << (ok ? "ok" : "FAIL") << ": " << exchanges
               << " HTTP exchange captured over plain sockets (want 1); the descriptor " << (reused ? "was" : "wasn't")
               << " reused after a UDP send; " << sql_messages << " SQL statement after an SSL request was refused (want 1: \"select 42\", got \""
-              << last_sql << "\"); streams desynced: " << desyncs << "; events by kind:";
+              << last_sql << "\"); files: ";
+    for (const auto& op : last_file_ops) std::cerr << op << " ";
+    std::cerr << "(want write rename delete); streams desynced: " << desyncs << "; events by kind:";
     for (const auto& [k, n] : by_kind) std::cerr << " " << k << "=" << n;
     std::cerr << "\n";
     ring_buffer__free(rb);
@@ -684,7 +767,7 @@ int main(int argc, char** argv) {
   json kinds = json::object();
   for (const auto& [k, n] : by_kind) kinds[k] = n;
   const json stats = {{"kind", "stats"}, {"events", events_seen}, {"events_by_kind", kinds}, {"http_exchanges", exchanges},
-                      {"sql_messages", sql_messages}, {"events_dropped_ring_full", dropped}, {"bytes_not_copied", not_copied},
+                      {"sql_messages", sql_messages}, {"file_events", file_events}, {"events_dropped_ring_full", dropped}, {"bytes_not_copied", not_copied},
                       {"streams_desynced", desyncs}};
   if (!selftest_mode) std::cout << stats.dump() << std::endl;
   std::cerr << "optum-observe: " << stats.dump() << "\n";  // also here, so stopping the pipe can't lose it
