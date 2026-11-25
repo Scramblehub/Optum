@@ -8,7 +8,12 @@ comparisons read both the same way:
   recorded, in the bytecode compiled from the same source by the same Python);
 - class bodies aren't calls; `<...>` code (genexpr, lambda) counts as its enclosing function;
 - `Cls()` is a call to the class (the type of self), unless the line is `super().__init__(...)` or
-  an explicit `X.__init__(...)`.
+  an explicit `X.__init__(...)`; a metaclass's `__new__` stays itself.
+
+One rule differs from the tracer, on purpose: a generator (or coroutine) function's call is counted
+where it is made (its frame starts, to make the generator), and its resumptions are not calls. The
+tracer counts resumptions made at a call instruction (list(gen), next(g)) and misses the call itself
+(`for x in gen()`), or gives it to whoever consumes the generator.
 
     python3 py_calls_to_trace.py calls.json --root DIR -o trace.json
 
@@ -117,7 +122,7 @@ def main():
         return ins[k].opname.startswith("CALL") and not ins[k].opname.startswith("CALL_INTRINSIC"), ins[k].positions.lineno
 
     # The classes under the root, by name: a constructor's self type named by tp_name -> its node id.
-    classes = {}
+    classes, class_bases, classes_by_qual = {}, {}, {}
     for dirpath, _, names in os.walk(root):
         for n in names:
             if n.endswith(".py"):
@@ -128,9 +133,16 @@ def main():
                     continue
 
                 def walk(node, prefix):
+                    # Every class, however deep (inside a loop or an if in a function, too).
                     for ch in ast.iter_child_nodes(node):
+                        if not isinstance(ch, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                            walk(ch, prefix)
+                            continue
                         if isinstance(ch, ast.ClassDef):
                             classes.setdefault(ch.name, set()).add(node_id(p, prefix + ch.name))
+                            classes_by_qual.setdefault(prefix + ch.name, set()).add(node_id(p, prefix + ch.name))
+                            class_bases.setdefault(ch.name, set()).update(
+                                b.id if isinstance(b, ast.Name) else b.attr for b in ch.bases if isinstance(b, (ast.Name, ast.Attribute)))
                             walk(ch, prefix + ch.name + ".")
                         elif isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)):
                             walk(ch, prefix + ch.name + ".<locals>.")
@@ -138,9 +150,17 @@ def main():
                 walk(tree, "")
 
     full = len(m.get("@calls", {})) >= int(os.environ.get("BPFTRACE_MAX_MAP_KEYS", "0") or 0) > 0
-    calls, stats = {}, {"map_full": full, "hits": 0, "under_root": 0, "not_a_call_site": 0, "no_bytecode": 0, "class_body": 0, "names_missing": 0}
+    metaclasses = {"type", "ABCMeta"}
+    changed = True
+    while changed:
+        changed = False
+        for cname, bases in class_bases.items():
+            if cname not in metaclasses and bases & metaclasses:
+                metaclasses.add(cname)
+                changed = True
+    calls, stats = {}, {"map_full": full, "generator_resumed": 0, "hits": 0, "under_root": 0, "not_a_call_site": 0, "no_bytecode": 0, "class_body": 0, "names_missing": 0}
     for key, n in m.get("@calls", {}).items():
-        pcode, pline, offset, code, line, tp, fromc = key.split(",")
+        pcode, pline, offset, code, line, tp, start = key.split(",")
         stats["hits"] += n
         pf, pq = files.get(f"{pcode},{pline}"), quals.get(f"{pcode},{pline}")
         cf, cq = files.get(f"{code},{line}"), quals.get(f"{code},{line}")
@@ -153,8 +173,12 @@ def main():
         stats["under_root"] += n
         if cq.split(".")[-1].startswith("<"):
             continue  # the tracer skips <...> code as a callee
-        if not flags.get(f"{code},{line}", 0) & CO_OPTIMIZED:
+        cflags = flags.get(f"{code},{line}", 0)
+        if not cflags & CO_OPTIMIZED:
             stats["class_body"] += n
+            continue
+        if cflags & (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR) and start != "1":
+            stats["generator_resumed"] += n  # not a call: its call made it (counted when it started)
             continue
         pcode_obj = code_of(pf, pq, int(pline))
         if pcode_obj is None:
@@ -169,10 +193,20 @@ def main():
         if name in ("__init__", "__new__"):
             src = linecache.getline(pf, call_line or 0)
             if "super(" not in src and "." + name + "(" not in src:
-                t = tpname.get(tp, "")
-                cands = classes.get(t.split(".")[-1], set())
-                if len(cands) == 1:
-                    callee = next(iter(cands))
+                tq = tpname.get(tp, "")  # the class's qualified name (or its name, for a built-in type)
+                t = tq.split(".")[-1]
+                cands = classes_by_qual.get(tq) or classes.get(t, set())
+                if name == "__new__" and t in metaclasses:
+                    pass  # a metaclass building a class: kept as its __new__, as the tracer does
+                elif cands:
+                    # The class by its name; where several share it (a vendored copy, a local class
+                    # per function), the one defined in the calling function, then in the module that
+                    # defines the constructor, then in the caller's module.
+                    mod_of = lambda i: i.rsplit(".", 1)[0]
+                    ctor_mod = "py:" + module_of(cf)
+                    ranked = sorted(cands, key=lambda c: (not c.startswith(caller + "."), mod_of(c) != ctor_mod and not c.startswith(ctor_mod + "."),
+                                                          not c.startswith("py:" + module_of(pf) + "."), c))
+                    callee = ranked[0]
                 elif name == "__init__":
                     callee = callee[: -len(".__init__")]
         if callee == caller:
@@ -181,8 +215,7 @@ def main():
         rec[0] += n
         if call_line and len(rec[1]) < 20:
             rec[1].add(call_line)
-        if fromc == "1":
-            rec[2] += n
+
     json.dump({"trace_version": "0.1", "source": root, "language": "python", "observed_by": "eBPF (py_calls.bt), no tracer in the process",
                "stats": stats,
                "calls": [dict({"from": x, "to": y, "count": c, "lines": sorted(ls)}, **({"from_c": fc} if fc else {}))

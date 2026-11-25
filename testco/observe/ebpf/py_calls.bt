@@ -15,7 +15,8 @@
 //
 // Offsets (CPython 3.12, measured with /proc/self/mem): PyThreadState cframe 56, _PyCFrame
 // current_frame 0; _PyInterpreterFrame f_code 0, prev_instr 56, localsplus 72; PyCodeObject co_flags 48, co_firstlineno 68,
-// co_name 120, co_filename 112, co_qualname 128, co_code_adaptive 192; a str's length at 16; a compact ASCII str's text at 40; a
+// co_name 120, co_filename 112, co_qualname 128, co_code_adaptive 192; a str's length at 16;
+// PyTypeObject tp_name 24, tp_flags 168 (Py_TPFLAGS_HEAPTYPE 0x200), PyHeapTypeObject ht_qualname 872; a compact ASCII str's text at 40; a
 // type's tp_name at 24.
 
 uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
@@ -57,11 +58,19 @@ uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
     $first = *(uint64*)($f + 72);
     if ($first != 0 && *(uint64*)($nm + 16) == 8 && $word == 0x5f5f74696e695f5f) {
       $tp = *(uint64*)($first + 8);
-      if (@tpname[$tp] == "") { @tpname[$tp] = str(*(uint64*)($tp + 24)); }
+      // Its qualified name for a class defined in Python (heap type: ht_qualname, which a renamed
+      // class keeps), else tp_name. Always written: a class made per call can reuse a freed one's address.
+      if (*(uint64*)($tp + 168) & 0x200) { @tpname[$tp] = str(*(uint64*)($tp + 872) + 40); }
+      else { @tpname[$tp] = str(*(uint64*)($tp + 24)); }
     } else if ($first != 0 && *(uint64*)($nm + 16) == 7 && $word == 0x005f5f77656e5f5f) {
       $tp = $first;
-      if (@tpname[$tp] == "") { @tpname[$tp] = str(*(uint64*)($tp + 24)); }
+      if (*(uint64*)($tp + 168) & 0x200) { @tpname[$tp] = str(*(uint64*)($tp + 872) + 40); }
+      else { @tpname[$tp] = str(*(uint64*)($tp + 24)); }
     }
-    @calls[$pcode, $pline, (int64)(*(uint64*)($prev + 56) - ($pcode + 192)), $code, $line, $tp, $fromc] = count();
+    // A frame starting (its instruction pointer just before its first instruction), or a generator or
+    // coroutine resuming: a generator function's call runs its frame once, to make the generator,
+    // and that is the call in the source; resumptions are the consumer's next(), not calls to it.
+    $start = *(uint64*)($f + 56) == $code + 192 - 2 ? 1 : 0;
+    @calls[$pcode, $pline, (int64)(*(uint64*)($prev + 56) - ($pcode + 192)), $code, $line, $tp, $start] = count();
   }
 }
