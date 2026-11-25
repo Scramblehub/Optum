@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -70,6 +71,58 @@ inline std::string elf_build_id(const std::string& path) {
     elf_end(e);
   }
   ::close(fd);
+  return out;
+}
+
+// Whether an ELF file's dynamic symbols define `name` (Node and Electron export OpenSSL's SSL_write
+// from their own binary).
+inline bool exports_symbol(const std::string& path, const char* name) {
+  if (elf_version(EV_CURRENT) == EV_NONE) return false;
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  bool found = false;
+  if (Elf* e = elf_begin(fd, ELF_C_READ, nullptr)) {
+    Elf_Scn* scn = nullptr;
+    while (!found && (scn = elf_nextscn(e, scn)) != nullptr) {
+      GElf_Shdr sh;
+      if (!gelf_getshdr(scn, &sh) || sh.sh_type != SHT_DYNSYM) continue;
+      Elf_Data* d = elf_getdata(scn, nullptr);
+      const size_t n = sh.sh_entsize ? sh.sh_size / sh.sh_entsize : 0;
+      for (size_t i = 0; d && i < n && !found; ++i) {
+        GElf_Sym sym;
+        if (!gelf_getsym(d, static_cast<int>(i), &sym) || sym.st_shndx == SHN_UNDEF) continue;
+        const char* nm = elf_strptr(e, sh.sh_link, sym.st_name);
+        found = nm && std::strcmp(nm, name) == 0;
+      }
+    }
+    elf_end(e);
+  }
+  ::close(fd);
+  return found;
+}
+
+// The files in a process that hold OpenSSL's SSL_write: each libssl it has mapped, and its own
+// executable when that exports it. As paths through the process's root, so a container's own copy is
+// the one probed.
+inline std::vector<std::string> tls_files_of(pid_t pid) {
+  std::vector<std::string> out;
+  const std::string proc = "/proc/" + std::to_string(pid);
+  std::ifstream maps(proc + "/maps");
+  std::set<std::string> seen;
+  for (std::string line; std::getline(maps, line);) {
+    const auto slash = line.find('/');
+    if (slash == std::string::npos) continue;
+    std::string path = line.substr(slash);
+    if (path.ends_with(" (deleted)")) continue;
+    const std::string base = path.substr(path.rfind('/') + 1);
+    if (base.starts_with("libssl.so") && seen.insert(path).second) out.push_back(proc + "/root" + path);
+  }
+  char exe[1024];
+  const ssize_t n = ::readlink((proc + "/exe").c_str(), exe, sizeof exe - 1);
+  if (n > 0) {
+    const std::string path = proc + "/root" + std::string(exe, static_cast<size_t>(n));
+    if (exports_symbol(path, "SSL_write")) out.push_back(path);
+  }
   return out;
 }
 

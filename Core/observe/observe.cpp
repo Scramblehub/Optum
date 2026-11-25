@@ -29,10 +29,13 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -129,9 +132,12 @@ std::string program_of(uint32_t pid) {
   return "";
 }
 
+std::function<void(pid_t)> probe_tls_of;  // set in main: attach the TLS probes to a process's OpenSSL
+
 json process_of(const Event& e) {
   auto it = procs.find(e.pid);
   if (it != procs.end()) return it->second;
+  if (probe_tls_of) probe_tls_of(static_cast<pid_t>(e.pid));  // first seen: its own OpenSSL (a container's, Node's)
   json p = {{"pid", e.pid}, {"name", std::string(e.comm, strnlen(e.comm, sizeof e.comm))}};
   char exe[512];
   const std::string link = "/proc/" + std::to_string(e.pid) + "/exe";
@@ -407,6 +413,9 @@ void on_data(const Event& e) {
     if (r == optum_observe::HelloRead::need_more && !s.out.empty()) return;
     if (r == optum_observe::HelloRead::ok) {
       ++tls_hellos;
+      // Its TLS library is loaded by now, if it wasn't when the process was first seen (a library
+      // imported late): probe it, for the connections after this one.
+      if (probe_tls_of) probe_tls_of(static_cast<pid_t>(e.pid));
       last_server_name = hello.server_name;
       json line = {{"kind", "tls_hello"}, {"process", process_of(e)}, {"at", iso(e.ts)}, {"server_name", hello.server_name}};
       if (!hello.alpn.empty()) line["alpn"] = hello.alpn;
@@ -533,7 +542,7 @@ int on_event(void*, void* data, size_t) {
       break;
     }
     case K_EXEC:
-      procs.erase(e.pid);  // a new program in this pid
+      procs.erase(e.pid);  // a new program in this pid (process_of probes its OpenSSL)
       std::cout << json({{"kind", "exec"}, {"process", process_of(e)}, {"at", iso(e.ts)},
                          {"file", std::string(reinterpret_cast<const char*>(e.data), strnlen(reinterpret_cast<const char*>(e.data), e.len))}})
                        .dump()
@@ -587,6 +596,11 @@ int main(int argc, char** argv) {
       json out = optum_observe::identity_of(pid, prog);
       if (!prog.empty()) out["program"] = prog;
       std::cout << out.dump() << "\n";
+      return 0;
+    }
+    if (a == "--tls-files" && i + 1 < argc) {
+      // The files of a process the TLS probes would go on (no eBPF, no privileges, for its own user's processes).
+      std::cout << json(optum_observe::tls_files_of(static_cast<pid_t>(std::stol(argv[i + 1])))).dump() << "\n";
       return 0;
     }
     if (a == "--read-hello") {
@@ -665,24 +679,54 @@ int main(int argc, char** argv) {
   for (bpf_program* p : {skel->progs.tp_rename, skel->progs.tp_renameat, skel->progs.tp_renameat2, skel->progs.tp_unlink, skel->progs.tp_unlinkat})
     attach_tp(p);
   int tls_attached = 0;
-  for (const auto& lib : libssl) {
-    struct Probe {
+  std::set<std::pair<dev_t, ino_t>> tls_files;  // each file probed once, whatever path reaches it
+  auto attach_tls = [&](const std::string& lib, bool quiet) {
+    struct stat st {};
+    if (::stat(lib.c_str(), &st) != 0) {
+      if (!quiet) std::cerr << "optum-observe: no TLS library at " << lib << "\n";
+      return;
+    }
+    if (!tls_files.insert({st.st_dev, st.st_ino}).second) return;
+    struct P {
       bpf_program* prog;
       const char* func;
       bool ret;
     };
-    const Probe probes[] = {{skel->progs.ssl_write, "SSL_write", false},          {skel->progs.ssl_write_ex, "SSL_write_ex", false},
-                            {skel->progs.ssl_read_enter, "SSL_read", false},      {skel->progs.ssl_read_exit, "SSL_read", true},
-                            {skel->progs.ssl_read_ex_enter, "SSL_read_ex", false}, {skel->progs.ssl_read_ex_exit, "SSL_read_ex", true}};
+    const P probes[] = {{skel->progs.ssl_write, "SSL_write", false},           {skel->progs.ssl_write_ex, "SSL_write_ex", false},
+                        {skel->progs.ssl_read_enter, "SSL_read", false},      {skel->progs.ssl_read_exit, "SSL_read", true},
+                        {skel->progs.ssl_read_ex_enter, "SSL_read_ex", false}, {skel->progs.ssl_read_ex_exit, "SSL_read_ex", true}};
+    int here = 0;
     for (const auto& p : probes) {
       LIBBPF_OPTS(bpf_uprobe_opts, o, .retprobe = p.ret, .func_name = p.func);
       bpf_link* l = bpf_program__attach_uprobe_opts(p.prog, -1, lib.c_str(), 0, &o);
-      if (!l) {
-        std::cerr << "optum-observe: couldn't probe " << p.func << " in " << lib << "\n";
-        continue;
-      }
+      if (!l) continue;  // an older OpenSSL has no _ex: the others still count
       links.push_back(l);
-      ++tls_attached;
+      ++tls_attached, ++here;
+    }
+    if (here == 0 && !quiet) std::cerr << "optum-observe: couldn't probe OpenSSL in " << lib << "\n";
+    if (here > 0) std::cerr << "optum-observe: TLS probes on " << lib << "\n";
+  };
+  for (const auto& lib : libssl) attach_tls(lib, false);
+  probe_tls_of = [&](pid_t pid) {
+    for (const auto& f : optum_observe::tls_files_of(pid)) attach_tls(f, true);
+  };
+  // Processes in scope already running: their OpenSSL now, before they next send.
+  {
+    std::set<uint64_t> cg_ids;
+    for (const auto& [id, name] : cgroup_names) cg_ids.insert(id);
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc", ec)) {
+      const std::string name = entry.path().filename().string();
+      if (name.empty() || !std::all_of(name.begin(), name.end(), ::isdigit)) continue;
+      const pid_t pid = static_cast<pid_t>(std::stol(name));
+      const std::string comm = optum_observe::stat_of(pid).comm;
+      bool in = std::find(comms.begin(), comms.end(), comm) != comms.end();
+      if (!in && !cg_ids.empty()) {
+        const std::string cg = optum_observe::started_in(pid).value("cgroup", "");
+        struct stat st {};
+        in = !cg.empty() && ::stat(("/sys/fs/cgroup" + cg).c_str(), &st) == 0 && cg_ids.count(st.st_ino);
+      }
+      if (in) probe_tls_of(pid);
     }
   }
   ring_buffer* rb = ring_buffer__new(bpf_map__fd(skel->maps.events), on_event, nullptr, nullptr);
