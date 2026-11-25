@@ -669,18 +669,11 @@ int main(int argc, char** argv) {
     if (!l) std::cerr << "optum-observe: couldn't attach " << bpf_program__name(p) << "\n";
     else links.push_back(l);
   };
-  attach_tp(skel->progs.tp_sendto);
-  attach_tp(skel->progs.tp_recvfrom_enter);
-  attach_tp(skel->progs.tp_recvfrom_exit);
-  attach_tp(skel->progs.tp_connect);
+  // Every syscall through the generic entry and exit (dispatched by number in the kernel side), and
+  // program starts.
+  attach_tp(skel->progs.sys_enter_all);
+  attach_tp(skel->progs.sys_exit_all);
   attach_tp(skel->progs.tp_exec);
-  for (bpf_program* p : {skel->progs.tp_accept4_enter, skel->progs.tp_accept_enter, skel->progs.tp_accept4_exit, skel->progs.tp_accept_exit,
-                         skel->progs.tp_close, skel->progs.tp_write, skel->progs.tp_writev, skel->progs.tp_read_enter, skel->progs.tp_read_exit})
-    attach_tp(p);
-  attach_tp(skel->progs.tp_openat_enter);
-  attach_tp(skel->progs.tp_openat_exit);
-  for (bpf_program* p : {skel->progs.tp_rename, skel->progs.tp_renameat, skel->progs.tp_renameat2, skel->progs.tp_unlink, skel->progs.tp_unlinkat})
-    attach_tp(p);
   int tls_attached = 0;
   std::set<std::pair<dev_t, ino_t>> tls_files;  // each file probed once, whatever path reaches it
   auto attach_tls = [&](const std::string& lib, bool quiet) {
@@ -861,6 +854,16 @@ int main(int argc, char** argv) {
               << "\" (want \"selftest.example\"); streams desynced: " << desyncs << "; events by kind:";
     for (const auto& [k, n] : by_kind) std::cerr << " " << k << "=" << n;
     std::cerr << "\n";
+    {
+      static const char* what[] = {"dropped (ring full)", "bytes not copied", "opens in scope", "their returns", "opens emitted",
+                                   "writes in scope", "writes on a known socket", "sockets noted at connect"};
+      std::cerr << "optum-observe --selftest: in the kernel:";
+      for (uint32_t k = 0; k < 8; ++k) {
+        uint64_t v = 0;
+        bpf_map__lookup_elem(skel->maps.stats, &k, sizeof k, &v, sizeof v, 0);
+        std::cerr << " " << what[k] << "=" << v << (k < 7 ? ";" : "\n");
+      }
+    }
     ring_buffer__free(rb);
     for (auto* l : links) bpf_link__destroy(l);
     observe_bpf__destroy(skel);

@@ -207,6 +207,7 @@ inline nlohmann::json identity_of(pid_t pid, const std::string& program) {
   static std::map<std::pair<dev_t, ino_t>, nlohmann::json> by_file;  // a file hashed once, however many processes run it
   nlohmann::json id = nlohmann::json::object();
   const std::string proc = "/proc/" + std::to_string(pid);
+  if (::access(proc.c_str(), F_OK) != 0) return {{"gone", "the process ended before it could be identified"}};
   struct stat st {};
   if (::stat((proc + "/exe").c_str(), &st) == 0) {
     auto [it, fresh] = by_file.try_emplace({st.st_dev, st.st_ino});

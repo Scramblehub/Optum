@@ -5,6 +5,9 @@
 //
 //   TLS        uprobes on OpenSSL's SSL_write/SSL_read and their _ex variants: plaintext, before
 //              encryption and after decryption
+//   syscalls   all through two programs on the generic syscall entry and exit (tp_btf sys_enter and
+//              sys_exit), dispatched by number: the per-syscall tracepoints don't all reach BPF on
+//              every kernel (on 7.0, sys_enter_write and sys_enter_openat mostly don't)
 //   sockets    sendto/recvfrom, and write/writev/read on descriptors known to be sockets (connected or
 //              accepted in scope): plaintext protocols (HTTP, Postgres), and the hello that opens a
 //              TLS connection (its server name), whatever library or runtime encrypts it
@@ -105,7 +108,7 @@ struct {
 // Counters the loader reports: events dropped when the ring buffer was full, bytes not copied.
 struct {
   __uint(type, BPF_MAP_TYPE_ARRAY);
-  __uint(max_entries, 2);
+  __uint(max_entries, 16);  // 0 dropped, 1 bytes not copied; 2.. how far each hook got, for --selftest
   __type(key, __u32);
   __type(value, __u64);
 } stats SEC(".maps");
@@ -216,39 +219,35 @@ int BPF_URETPROBE(ssl_read_ex_exit, int ret) {
 
 // -------------------------------------------------------------------------------------- sockets
 
-SEC("tracepoint/syscalls/sys_enter_sendto")
-int tp_sendto(struct trace_event_raw_sys_enter* ctx) {
+static __always_inline int tp_sendto(const __u64* args) {
   if (!in_scope()) return 0;
-  emit(K_SOCK_SEND, (__u64)ctx->args[0], (const void*)ctx->args[1], (__u64)ctx->args[2]);
+  emit(K_SOCK_SEND, (__u64)args[0], (const void*)args[1], (__u64)args[2]);
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_recvfrom")
-int tp_recvfrom_enter(struct trace_event_raw_sys_enter* ctx) {
+static __always_inline int tp_recvfrom_enter(const __u64* args) {
   if (!in_scope()) return 0;
   __u64 id = bpf_get_current_pid_tgid();
-  struct pending p = {.buf = (__u64)ctx->args[1], .len_ptr = 0, .stream = (__u64)ctx->args[0]};
+  struct pending p = {.buf = (__u64)args[1], .len_ptr = 0, .stream = (__u64)args[0]};
   bpf_map_update_elem(&sock_reads, &id, &p, BPF_ANY);
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_exit_recvfrom")
-int tp_recvfrom_exit(struct trace_event_raw_sys_exit* ctx) {
+static __always_inline int tp_recvfrom_exit(long ret) {
   __u64 id = bpf_get_current_pid_tgid();
   struct pending* p = bpf_map_lookup_elem(&sock_reads, &id);
   if (!p) return 0;
-  if (ctx->ret > 0) emit(K_SOCK_RECV, p->stream, (const void*)p->buf, (__u64)ctx->ret);
+  if (ret > 0) emit(K_SOCK_RECV, p->stream, (const void*)p->buf, (__u64)ret);
   bpf_map_delete_elem(&sock_reads, &id);
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_connect")
-int tp_connect(struct trace_event_raw_sys_enter* ctx) {
+static __always_inline int tp_connect(const __u64* args) {
   if (!in_scope()) return 0;
   {
-    __u64 k = fd_key((__u64)ctx->args[0]);
+    __u64 k = fd_key((__u64)args[0]);
     __u8 one = 1;
-    bpf_map_update_elem(&sock_fds, &k, &one, BPF_ANY);
+    if (bpf_map_update_elem(&sock_fds, &k, &one, BPF_ANY) == 0) count(7, 1);  // a socket noted
   }
   struct event* e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
   if (!e) {
@@ -262,11 +261,11 @@ int tp_connect(struct trace_event_raw_sys_enter* ctx) {
   e->uid = (__u32)bpf_get_current_uid_gid();
   e->ts = bpf_ktime_get_ns();
   e->cgroup = bpf_get_current_cgroup_id();
-  e->stream = (__u64)ctx->args[0];
+  e->stream = (__u64)args[0];
   e->total = e->offset = e->len = 0;
   bpf_get_current_comm(&e->comm, sizeof(e->comm));
   __u16 family = 0;
-  const void* sa = (const void*)ctx->args[1];
+  const void* sa = (const void*)args[1];
   bpf_probe_read_user(&family, sizeof(family), sa);
   e->family = family;
   e->port = 0;
@@ -336,25 +335,26 @@ static __always_inline struct event* file_event(__u32 kind) {
   return e;
 }
 
-SEC("tracepoint/syscalls/sys_enter_openat")
-int tp_openat_enter(struct trace_event_raw_sys_enter* ctx) {
+static __always_inline int tp_openat_enter(const __u64* args) {
   if (!in_scope()) return 0;
+  count(2, 1);  // an open in scope
   __u64 id = bpf_get_current_pid_tgid();
-  struct pending_open p = {.path = (__u64)ctx->args[1], .flags = (__u64)ctx->args[2], .dfd = (__u64)ctx->args[0]};
+  struct pending_open p = {.path = (__u64)args[1], .flags = (__u64)args[2], .dfd = (__u64)args[0]};
   bpf_map_update_elem(&opens, &id, &p, BPF_ANY);
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_exit_openat")
-int tp_openat_exit(struct trace_event_raw_sys_exit* ctx) {
+static __always_inline int tp_openat_exit(long ret) {
   __u64 id = bpf_get_current_pid_tgid();
   struct pending_open* p = bpf_map_lookup_elem(&opens, &id);
   if (!p) return 0;
-  if (ctx->ret >= 0) {
+  count(3, 1);  // its return
+  if (ret >= 0) {
     struct event* e = file_event(K_OPEN);
     if (e) {
+      count(4, 1);  // emitted
       e->stream = p->flags;  // O_WRONLY, O_CREAT...: read or written
-      e->total = (__u32)ctx->ret;  // the descriptor
+      e->total = (__u32)ret;  // the descriptor
       e->offset = (__u32)p->dfd;   // AT_FDCWD: a relative path is from the working directory
       long n = bpf_probe_read_user_str(e->data, PATH_MAX_COPY, (const char*)p->path);
       e->len = n > 0 ? (__u32)n : 0;
@@ -388,16 +388,11 @@ static __always_inline int deleted(const char* path) {
 }
 
 // rename and unlink: the old calls (glibc's rename() and unlink() on x86-64) and the *at ones.
-SEC("tracepoint/syscalls/sys_enter_rename")
-int tp_rename(struct trace_event_raw_sys_enter* ctx) { return renamed((const char*)ctx->args[0], (const char*)ctx->args[1]); }
-SEC("tracepoint/syscalls/sys_enter_renameat")
-int tp_renameat(struct trace_event_raw_sys_enter* ctx) { return renamed((const char*)ctx->args[1], (const char*)ctx->args[3]); }
-SEC("tracepoint/syscalls/sys_enter_renameat2")
-int tp_renameat2(struct trace_event_raw_sys_enter* ctx) { return renamed((const char*)ctx->args[1], (const char*)ctx->args[3]); }
-SEC("tracepoint/syscalls/sys_enter_unlink")
-int tp_unlink(struct trace_event_raw_sys_enter* ctx) { return deleted((const char*)ctx->args[0]); }
-SEC("tracepoint/syscalls/sys_enter_unlinkat")
-int tp_unlinkat(struct trace_event_raw_sys_enter* ctx) { return deleted((const char*)ctx->args[1]); }
+static __always_inline int tp_rename(const __u64* args) { return renamed((const char*)args[0], (const char*)args[1]); }
+static __always_inline int tp_renameat(const __u64* args) { return renamed((const char*)args[1], (const char*)args[3]); }
+static __always_inline int tp_renameat2(const __u64* args) { return renamed((const char*)args[1], (const char*)args[3]); }
+static __always_inline int tp_unlink(const __u64* args) { return deleted((const char*)args[0]); }
+static __always_inline int tp_unlinkat(const __u64* args) { return deleted((const char*)args[1]); }
 
 // ------------------------------------------------------------------- sockets through write and read
 
@@ -420,18 +415,13 @@ static __always_inline int accept_exit(long ret) {
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_accept4")
-int tp_accept4_enter(struct trace_event_raw_sys_enter* ctx) { return accept_enter(); }
-SEC("tracepoint/syscalls/sys_enter_accept")
-int tp_accept_enter(struct trace_event_raw_sys_enter* ctx) { return accept_enter(); }
-SEC("tracepoint/syscalls/sys_exit_accept4")
-int tp_accept4_exit(struct trace_event_raw_sys_exit* ctx) { return accept_exit(ctx->ret); }
-SEC("tracepoint/syscalls/sys_exit_accept")
-int tp_accept_exit(struct trace_event_raw_sys_exit* ctx) { return accept_exit(ctx->ret); }
+static __always_inline int tp_accept4_enter(const __u64* args) { return accept_enter(); }
+static __always_inline int tp_accept_enter(const __u64* args) { return accept_enter(); }
+static __always_inline int tp_accept4_exit(long ret) { return accept_exit(ret); }
+static __always_inline int tp_accept_exit(long ret) { return accept_exit(ret); }
 
-SEC("tracepoint/syscalls/sys_enter_close")
-int tp_close(struct trace_event_raw_sys_enter* ctx) {
-  __u64 k = fd_key((__u64)ctx->args[0]);
+static __always_inline int tp_close(const __u64* args) {
+  __u64 k = fd_key((__u64)args[0]);
   bpf_map_delete_elem(&sock_fds, &k);
   return 0;
 }
@@ -441,10 +431,13 @@ static __always_inline int is_sock(__u64 fd) {
   return bpf_map_lookup_elem(&sock_fds, &k) != 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_write")
-int tp_write(struct trace_event_raw_sys_enter* ctx) {
-  if (!is_sock((__u64)ctx->args[0]) || !in_scope()) return 0;
-  emit(K_SOCK_SEND, (__u64)ctx->args[0], (const void*)ctx->args[1], (__u64)ctx->args[2]);
+static __always_inline int tp_write(const __u64* args) {
+  if (in_scope()) {
+    count(5, 1);  // a write in scope
+    if (is_sock((__u64)args[0])) count(6, 1);  // ...on a known socket
+  }
+  if (!is_sock((__u64)args[0]) || !in_scope()) return 0;
+  emit(K_SOCK_SEND, (__u64)args[0], (const void*)args[1], (__u64)args[2]);
   return 0;
 }
 
@@ -452,35 +445,101 @@ struct iov {
   __u64 base, len;
 };
 
-SEC("tracepoint/syscalls/sys_enter_writev")
-int tp_writev(struct trace_event_raw_sys_enter* ctx) {
-  if (!is_sock((__u64)ctx->args[0]) || !in_scope()) return 0;
-  const struct iov* v = (const struct iov*)ctx->args[1];
-  __u64 n = (__u64)ctx->args[2];
+static __always_inline int tp_writev(const __u64* args) {
+  if (!is_sock((__u64)args[0]) || !in_scope()) return 0;
+  const struct iov* v = (const struct iov*)args[1];
+  __u64 n = (__u64)args[2];
   for (int i = 0; i < 4; i++) {  // the first buffers of a gathered write (headers, then body)
     if ((__u64)i >= n) break;
     struct iov one = {};
     if (bpf_probe_read_user(&one, sizeof(one), &v[i]) != 0) break;
-    emit(K_SOCK_SEND, (__u64)ctx->args[0], (const void*)one.base, one.len);
+    emit(K_SOCK_SEND, (__u64)args[0], (const void*)one.base, one.len);
   }
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_read")
-int tp_read_enter(struct trace_event_raw_sys_enter* ctx) {
-  if (!is_sock((__u64)ctx->args[0]) || !in_scope()) return 0;
+static __always_inline int tp_read_enter(const __u64* args) {
+  if (!is_sock((__u64)args[0]) || !in_scope()) return 0;
   __u64 id = bpf_get_current_pid_tgid();
-  struct pending p = {.buf = (__u64)ctx->args[1], .len_ptr = 0, .stream = (__u64)ctx->args[0]};
+  struct pending p = {.buf = (__u64)args[1], .len_ptr = 0, .stream = (__u64)args[0]};
   bpf_map_update_elem(&sock_reads, &id, &p, BPF_ANY);
   return 0;
 }
 
-SEC("tracepoint/syscalls/sys_exit_read")
-int tp_read_exit(struct trace_event_raw_sys_exit* ctx) {
+static __always_inline int tp_read_exit(long ret) {
   __u64 id = bpf_get_current_pid_tgid();
   struct pending* p = bpf_map_lookup_elem(&sock_reads, &id);
   if (!p) return 0;
-  if (ctx->ret > 0) emit(K_SOCK_RECV, p->stream, (const void*)p->buf, (__u64)ctx->ret);
+  if (ret > 0) emit(K_SOCK_RECV, p->stream, (const void*)p->buf, (__u64)ret);
   bpf_map_delete_elem(&sock_reads, &id);
+  return 0;
+}
+
+// ------------------------------------------------------------------------------ syscall dispatch
+//
+// x86-64 syscall numbers. Most syscalls stop at the switch: one comparison, then in_scope only for
+// the ones handled.
+#define NR_read 0
+#define NR_write 1
+#define NR_close 3
+#define NR_writev 20
+#define NR_connect 42
+#define NR_accept 43
+#define NR_sendto 44
+#define NR_recvfrom 45
+#define NR_rename 82
+#define NR_unlink 87
+#define NR_openat 257
+#define NR_unlinkat 263
+#define NR_renameat 264
+#define NR_accept4 288
+#define NR_renameat2 316
+
+SEC("tp_btf/sys_enter")
+int BPF_PROG(sys_enter_all, struct pt_regs* regs, long id) {
+  switch (id) {
+    case NR_read: case NR_write: case NR_close: case NR_writev: case NR_connect: case NR_accept: case NR_sendto: case NR_recvfrom:
+    case NR_rename: case NR_unlink: case NR_openat: case NR_unlinkat: case NR_renameat: case NR_accept4: case NR_renameat2:
+      break;
+    default:
+      return 0;
+  }
+  __u64 args[6];
+  args[0] = BPF_CORE_READ(regs, di);
+  args[1] = BPF_CORE_READ(regs, si);
+  args[2] = BPF_CORE_READ(regs, dx);
+  args[3] = BPF_CORE_READ(regs, r10);
+  args[4] = BPF_CORE_READ(regs, r8);
+  args[5] = BPF_CORE_READ(regs, r9);
+  switch (id) {
+    case NR_read: return tp_read_enter(args);
+    case NR_write: return tp_write(args);
+    case NR_close: return tp_close(args);
+    case NR_writev: return tp_writev(args);
+    case NR_connect: return tp_connect(args);
+    case NR_accept: return tp_accept_enter(args);
+    case NR_accept4: return tp_accept4_enter(args);
+    case NR_sendto: return tp_sendto(args);
+    case NR_recvfrom: return tp_recvfrom_enter(args);
+    case NR_rename: return tp_rename(args);
+    case NR_renameat: return tp_renameat(args);
+    case NR_renameat2: return tp_renameat2(args);
+    case NR_unlink: return tp_unlink(args);
+    case NR_unlinkat: return tp_unlinkat(args);
+    case NR_openat: return tp_openat_enter(args);
+  }
+  return 0;
+}
+
+SEC("tp_btf/sys_exit")
+int BPF_PROG(sys_exit_all, struct pt_regs* regs, long ret) {
+  const long id = BPF_CORE_READ(regs, orig_ax);
+  switch (id) {
+    case NR_read: return tp_read_exit(ret);
+    case NR_recvfrom: return tp_recvfrom_exit(ret);
+    case NR_openat: return tp_openat_exit(ret);
+    case NR_accept: return tp_accept_exit(ret);
+    case NR_accept4: return tp_accept4_exit(ret);
+  }
   return 0;
 }

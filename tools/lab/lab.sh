@@ -76,9 +76,10 @@ EOF
   sync)
     cd "$REPO"
     # Tracked and new files, never ignored ones; submodules as their checked-out files.
-    { git ls-files -z --cached --others --exclude-standard; git submodule foreach --quiet --recursive \
+    # .claude/ (local tooling, agent worktrees) never goes in.
+    { git ls-files -z --cached --others --exclude-standard -- . ':!:.claude'; git submodule foreach --quiet --recursive \
         'git ls-files -z --cached | sed -z "s|^|$displaypath/|"'; } |
-      tar --null -T - --no-recursion -czf - |
+      tar --no-recursion --null -T - -czf - |
       "${SSH[@]}" 'mkdir -p ~/optum && tar -xzf - -C ~/optum'
     "${SSH[@]}" 'mkdir -p ~/optum/testco/keys && [ -f ~/optum/testco/keys/pseudonym.key ] ||
                  python3 -c "import secrets; print(secrets.token_hex(32))" > ~/optum/testco/keys/pseudonym.key'  # the VM'"'"'s own throwaway key
