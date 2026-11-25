@@ -12,7 +12,11 @@ wins). The caller is the function whose range holds the return address; one outs
 Node ids as Optum's C frontend names them: c:<file relative to the root>#<function> (--prefix for
 other languages). Names are demangled (C++, Rust).
 
-    python3 native_calls_to_trace.py calls.json --binary libfoo.so.1 --root SRC -o trace.json
+    python3 native_calls_to_trace.py calls.json --binary libfoo.so.1 [--binary bar ...] --root SRC -o trace.json
+
+Each count names the binary it was probed in (its place in the --binary list, as native_probe.sh
+numbered them). A caller in another binary than its callee (a test program calling the library) is
+counted apart, as outside the binary.
 """
 import argparse
 import bisect
@@ -47,15 +51,16 @@ def symbols(binary):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("calls")
-    ap.add_argument("--binary", required=True)
+    ap.add_argument("--binary", required=True, action="append")
     ap.add_argument("--root", required=True)
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--prefix", default="c", help="the node id prefix: Optum's frontend for the language (c, cpp, go, rust)")
     a = ap.parse_args()
     root = os.path.realpath(a.root)
-    syms = symbols(a.binary)
-    starts = [s[0] for s in syms]
-    by_start = {s[0]: s for s in syms}
+    tables = []
+    for b in a.binary:
+        syms = symbols(b)
+        tables.append((syms, [s[0] for s in syms], {s[0]: s for s in syms}))
     counts = {}
     for line in open(a.calls):
         line = line.strip()
@@ -64,16 +69,15 @@ def main():
             if d.get("type") == "map":
                 counts.update(d["data"].get("@calls", {}))
 
-    def candidates(ip):
-        return [ip - s for s in starts if ip - s >= 0 and (ip - s) % 4096 == 0]  # 0: a non-PIE executable (Go)
+    def candidates(b, ip):
+        return [ip - s for s in tables[b][1] if ip - s >= 0 and (ip - s) % 4096 == 0]  # 0: a non-PIE executable (Go)
 
     # Each process's load offset: the one most calls agree on.
     votes = collections.Counter()
     for key, n in counts.items():
-        _, ip, _ = key.split(",")
-        for b in candidates(int(ip)):
-            votes[b] += n
-    biases = {b for b, v in votes.items() if v > 0}
+        b, ip, _ = key.split(",")
+        for off in candidates(int(b), int(ip)):
+            votes[(int(b), off)] += n
 
     def name_of(sym):
         start, size, name, file = sym
@@ -81,7 +85,8 @@ def main():
         rel = os.path.relpath(f, root) if f.startswith(root + os.sep) else None
         return f"{a.prefix}:{rel}#{name}" if rel else None
 
-    def containing(addr):
+    def containing(b, addr):
+        syms, starts, _ = tables[b]
         k = bisect.bisect_right(starts, addr) - 1
         if k >= 0 and syms[k][0] <= addr < syms[k][0] + max(syms[k][1], 1):
             return syms[k]
@@ -90,16 +95,19 @@ def main():
     calls = collections.Counter()
     stats = collections.Counter()
     for key, n in counts.items():
-        _, ip, ret = key.split(",")
-        ip, ret = int(ip), int(ret)
-        cands = sorted(candidates(ip), key=lambda b: -votes[b])
+        b, ip, ret = key.split(",")
+        b, ip, ret = int(b), int(ip), int(ret)
+        cands = sorted(candidates(b, ip), key=lambda off: -votes[(b, off)])
         stats["calls"] += n
         if not cands:
             stats["no_load_offset"] += n
             continue
         bias = cands[0]
-        callee = by_start.get(ip - bias)
-        caller = containing(ret - bias)
+        callee = tables[b][2].get(ip - bias)
+        # ret - 1: the call instruction's own last byte. A call to a function that never returns
+        # (an error that longjmps, abort) can be its caller's last instruction, so the return
+        # address itself is the next function's first byte (unwinders look up ret - 1 for this).
+        caller = containing(b, ret - 1 - bias)
         if caller is None:
             stats["caller_outside_binary"] += n
             continue

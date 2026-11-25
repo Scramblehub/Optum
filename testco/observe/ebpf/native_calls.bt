@@ -5,7 +5,8 @@
 // of them; native_calls_to_trace.py maps return addresses to their functions with the binary's own
 // symbols and debug information.
 //
-//   sed 's#BINARY#/path/libfoo.so.1#' testco/observe/ebpf/native_calls.bt > /tmp/native.bt
+//   tools/lab/native_probe.sh /path/libfoo.so.1 [/path/bar ...] > /tmp/native.bt   (one block per binary,
+//   BINARY and IDX filled in: IDX is the binary's place in the converter's --binary list)
 //   sudo BPFTRACE_MAX_MAP_KEYS=1000000 bpftrace -f json -o calls.json /tmp/native.bt &   # then run the
 //   tests, then stop it with SIGINT. Not with -c: bpftrace then limits uprobes to that one process.
 //
@@ -16,5 +17,5 @@
 
 uprobe:BINARY:*
 {
-  @calls[func, reg("ip"), *(uint64*)reg("sp")] = count();
+  @calls[IDX, reg("ip"), *(uint64*)reg("sp")] = count();
 }

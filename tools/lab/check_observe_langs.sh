@@ -13,7 +13,7 @@ rustc -C opt-level=0 -C debuginfo=2 -o "$W/rust" "$W/prog.rs"
 status=0
 for l in cpp go rust; do
   B="$W/$l"; [[ $l == go ]] && B="$W/go_prog"
-  sed "s#BINARY#$B#" testco/observe/ebpf/native_calls.bt > "$W/$l.bt"
+  tools/lab/native_probe.sh "$B" > "$W/$l.bt"
   sudo BPFTRACE_MAX_MAP_KEYS=1000000 bpftrace -q -f json -o "$W/$l.json" "$W/$l.bt" -c "$B" > /dev/null
   python3 testco/observe/ebpf/native_calls_to_trace.py "$W/$l.json" --binary "$B" --root "$W" --prefix "$l" -o "$W/$l.trace.json" 2>/dev/null
   python3 - "$W/$l.trace.json" "$FIX/expected.json" "$l" <<'PY' || status=1
