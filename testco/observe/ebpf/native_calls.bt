@@ -1,0 +1,20 @@
+// Calls between the functions of a native binary (C, C++, Rust, Go, Zig...), from the kernel: a
+// prototype for replacing per-language call tracers with the observer. Every native language calls
+// the same way: on entry to a function, the caller's return address is on top of the stack. So one
+// probe on every function of a binary, keyed by (function, return address), gives call edges for all
+// of them; native_calls_to_trace.py maps return addresses to their functions with the binary's own
+// symbols and debug information.
+//
+//   sed 's#BINARY#/path/libfoo.so.1#' testco/observe/ebpf/native_calls.bt > /tmp/native.bt
+//   sudo BPFTRACE_MAX_MAP_KEYS=1000000 bpftrace -f json -o calls.json /tmp/native.bt &   # then run the
+//   tests, then stop it with SIGINT. Not with -c: bpftrace then limits uprobes to that one process.
+//
+// Calls are counted in the kernel; every process that runs the binary is seen (a library's tests
+// run as many processes). Seen as compiled: a call the compiler inlined or turned into a jump has no
+// entry of its own (build with -O0 -fno-inline for a reference run; in production, what runs is what
+// is seen). The return address is read at the function's first instruction, before it moves the stack.
+
+uprobe:BINARY:*
+{
+  @calls[func, reg("ip"), *(uint64*)reg("sp")] = count();
+}
