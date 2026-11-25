@@ -64,6 +64,13 @@ if node:
     got = tls_files([node, "-e", "setTimeout(() => {}, 5000)"])
     check(got and got[0].endswith(os.path.realpath(node)), f"Node: its own binary: {got}")
 
+# The options parse: --selftest and a scope reach loading the eBPF programs (which needs root), never
+# the usage text; an unknown option gets it.
+for args in (["--selftest"], ["--comm", "x"]):
+    r = subprocess.run([OBS, *args], capture_output=True, text=True, timeout=30)
+    check("usage:" not in r.stderr, f"{args} parses: {r.stderr[:200]}")
+check("usage:" in subprocess.run([OBS, "--bogus"], capture_output=True, text=True).stderr, "an unknown option gets the usage")
+
 if fails:
     print("FAIL:\n  " + "\n  ".join(fails))
     sys.exit(1)

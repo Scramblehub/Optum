@@ -588,7 +588,10 @@ int main(int argc, char** argv) {
       }
       return argv[++i];
     };
-    if (a == "--selftest") selftest_mode = true;
+    if (a == "--selftest") {
+      selftest_mode = true;
+      continue;
+    }
     if (a == "--identify" && i + 1 < argc) {
       // A process's identity, as the observer records it: no eBPF, no privileges (for its own user's processes).
       const pid_t pid = static_cast<pid_t>(std::stol(argv[i + 1]));
@@ -613,7 +616,7 @@ int main(int argc, char** argv) {
                          {"server_name", h.server_name}, {"alpn", h.alpn}}).dump() << "\n";
       return 0;
     }
-    else if (a == "--comm") comms.push_back(next());
+    if (a == "--comm") comms.push_back(next());
     else if (a == "--libssl") libssl.push_back(next());
     else if (a == "--seconds") seconds = std::stod(next());
     else if (a == "--cgroup") {
