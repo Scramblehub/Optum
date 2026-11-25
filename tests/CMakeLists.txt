@@ -254,6 +254,7 @@ if(Python3_FOUND)
   # optum-observe (optional: needs clang, bpftool, libbpf): its TLS hello reader, without privileges.
   if(TARGET optum-observe)
     add_test(NAME observe_tls_hello COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_tls_hello.py $<TARGET_FILE:optum-observe>)
+    add_test(NAME observe_identity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_observe_identity.py $<TARGET_FILE:optum-observe>)
   endif()
   # plan, generate and replay where the cases are another kind of record (form responses, sheet rows).
   add_test(NAME testco_plan_cases COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_cases.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})

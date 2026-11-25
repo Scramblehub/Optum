@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "observe.skel.h"
+#include "identity.hpp"
 #include "tls_hello.hpp"
 
 namespace {
@@ -136,7 +137,9 @@ json process_of(const Event& e) {
   const std::string link = "/proc/" + std::to_string(e.pid) + "/exe";
   const ssize_t n = readlink(link.c_str(), exe, sizeof exe - 1);
   if (n > 0) p["exe"] = std::string(exe, static_cast<size_t>(n));
-  if (const std::string prog = program_of(e.pid); !prog.empty()) p["program"] = prog;
+  const std::string prog = program_of(e.pid);
+  if (!prog.empty()) p["program"] = prog;
+  p["identity"] = optum_observe::identity_of(static_cast<pid_t>(e.pid), prog);
   if (auto c = cgroup_names.find(e.cgroup); c != cgroup_names.end()) p["container"] = c->second;
   p["uid"] = e.uid;
   procs[e.pid] = p;
@@ -577,6 +580,15 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--selftest") selftest_mode = true;
+    if (a == "--identify" && i + 1 < argc) {
+      // A process's identity, as the observer records it: no eBPF, no privileges (for its own user's processes).
+      const pid_t pid = static_cast<pid_t>(std::stol(argv[i + 1]));
+      const std::string prog = program_of(static_cast<uint32_t>(pid));
+      json out = optum_observe::identity_of(pid, prog);
+      if (!prog.empty()) out["program"] = prog;
+      std::cout << out.dump() << "\n";
+      return 0;
+    }
     if (a == "--read-hello") {
       // A connection's first written bytes on standard input: its TLS hello, read as the observer does.
       // No eBPF, no privileges: for testing the reader against hellos real TLS libraries make.

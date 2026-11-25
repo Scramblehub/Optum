@@ -132,7 +132,7 @@ def main():
                               req["headers"], body_bytes(req.get("body")), req["headers"].get("content-type"), resp["status"],
                               resp["headers"], body_bytes(resp.get("body")), resp["headers"].get("content-type"), pseudo)
             rec["client"] = client
-            rec["process"] = {k: proc[k] for k in ("pid", "name", "exe", "program", "container") if k in proc}
+            rec["process"] = {k: proc[k] for k in ("pid", "name", "exe", "program", "container", "identity") if k in proc}
             rec["via"] = "eBPF: " + ("TLS library, before encryption" if e.get("via") == "tls" else "socket calls")
             if req["headers"].get("x-optum-harness"):
                 rec["harness"] = req["headers"]["x-optum-harness"]
