@@ -1,0 +1,67 @@
+// Python function calls seen from the kernel, no tracer in the process: a prototype for replacing the
+// per-language tracers (Core/tracers/python_trace.py) with the observer. CPython 3.12 only (its frame
+// and code layouts, measured on Ubuntu's 3.12.3 build).
+//
+// The program runs with PYTHONPERFSUPPORT=1 (a runtime switch, no code change): then every Python
+// function call goes through _PyEval_EvalFrameDefault, where this probe reads the new frame's code
+// and its caller's. Calls are counted in the kernel, by (caller, call site, callee), so a whole test
+// suite costs no per-call events. py_calls_to_trace.py turns the counts into an Optum trace, with
+// the tracer's own rules.
+//
+//   sudo BPFTRACE_MAX_STRLEN=80 BPFTRACE_MAP_KEYS_MAX=1000000 bpftrace -f json -o calls.json \
+//        testco/observe/ebpf/py_calls.bt -c 'env PYTHONPERFSUPPORT=1 python -m pytest ...'
+//
+// Every call is counted; the converter keeps the ones under the root (the tracer's --root).
+//
+// Offsets (CPython 3.12, measured with /proc/self/mem): PyThreadState cframe 56, _PyCFrame
+// current_frame 0; _PyInterpreterFrame f_code 0, prev_instr 56, localsplus 72; PyCodeObject co_flags 48, co_firstlineno 68,
+// co_name 120, co_filename 112, co_qualname 128, co_code_adaptive 192; a str's length at 16; a compact ASCII str's text at 40; a
+// type's tp_name at 24.
+
+uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
+/pid == cpid/
+{
+  $f = arg1;
+  $code = *(uint64*)$f;
+  // The caller: the thread's current frame (tstate->cframe->current_frame), not frame->previous,
+  // which _PyEval_EvalFrameDefault only sets after it starts. Through C (sorted(key=f)) it is the
+  // Python frame that called the C function, as the tracer counts it.
+  $prev = *(uint64*)(*(uint64*)(arg0 + 56));
+  $fromc = 0;
+  if ($prev != 0) {
+    $pcode = *(uint64*)$prev;
+    $line = *(int32*)($code + 68);
+    // Each code object's names, once per (address, first line); the counts are by address, so a
+    // whole test suite keeps a few strings per function, not per call. An address reused by another
+    // code object with the same first line would be mistaken for it (rare; measured by the converter).
+    if (@seen[$code, $line] == 0) {
+      @seen[$code, $line] = 1;
+      @file[$code, $line] = str(*(uint64*)($code + 112) + 40);
+      @qual[$code, $line] = str(*(uint64*)($code + 128) + 40);
+      @flags[$code, $line] = *(uint32*)($code + 48);
+    }
+    $pline = *(int32*)($pcode + 68);
+    if (@seen[$pcode, $pline] == 0) {
+      @seen[$pcode, $pline] = 1;
+      @file[$pcode, $pline] = str(*(uint64*)($pcode + 112) + 40);
+      @qual[$pcode, $pline] = str(*(uint64*)($pcode + 128) + 40);
+      @flags[$pcode, $pline] = *(uint32*)($pcode + 48);
+    }
+    // A constructor (co_name __init__ or __new__, compared as 8 bytes of its text: "__init__", and
+    // "__new__" with its terminating NUL): the type being built, by its first argument (self's type,
+    // or the class for __new__). Other calls key on no object at all: keying every call by self
+    // would fill the map with one key per object.
+    $nm = *(uint64*)($code + 120);
+    $word = *(uint64*)($nm + 40);
+    $tp = (uint64)0;
+    $first = *(uint64*)($f + 72);
+    if ($first != 0 && *(uint64*)($nm + 16) == 8 && $word == 0x5f5f74696e695f5f) {
+      $tp = *(uint64*)($first + 8);
+      if (@tpname[$tp] == "") { @tpname[$tp] = str(*(uint64*)($tp + 24)); }
+    } else if ($first != 0 && *(uint64*)($nm + 16) == 7 && $word == 0x005f5f77656e5f5f) {
+      $tp = $first;
+      if (@tpname[$tp] == "") { @tpname[$tp] = str(*(uint64*)($tp + 24)); }
+    }
+    @calls[$pcode, $pline, (int64)(*(uint64*)($prev + 56) - ($pcode + 192)), $code, $line, $tp, $fromc] = count();
+  }
+}
