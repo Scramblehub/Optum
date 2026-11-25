@@ -5,7 +5,9 @@
 //
 //   TLS        uprobes on OpenSSL's SSL_write/SSL_read and their _ex variants: plaintext, before
 //              encryption and after decryption
-//   sockets    sendto/recvfrom: plaintext protocols (HTTP, the Postgres wire protocol)
+//   sockets    sendto/recvfrom, and write/writev/read on descriptors known to be sockets (connected or
+//              accepted in scope): plaintext protocols (HTTP, Postgres), and the hello that opens a
+//              TLS connection (its server name), whatever library or runtime encrypts it
 //   connect    where each process connects (IPv4/IPv6 address and port)
 //   exec       every program started in scope: what runs, from where, by whom
 //   files      files opened (read or written), renamed and deleted: their paths, never their contents
@@ -71,6 +73,23 @@ struct {
   __type(key, __u64);
   __type(value, struct pending);
 } sock_reads SEC(".maps");
+// Descriptors known to be sockets, per process: set by connect and accept, cleared by close. write and
+// read are copied only for these, never for files or pipes.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);  // pid << 32 | fd
+  __type(value, __u8);
+} sock_fds SEC(".maps");
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 16384);
+  __type(key, __u64);
+  __type(value, __u8);
+} accepting SEC(".maps");
+
+static __always_inline __u64 fd_key(__u64 fd) { return (bpf_get_current_pid_tgid() & 0xFFFFFFFF00000000ULL) | (fd & 0xFFFFFFFF); }
+
 // Opens in flight: the path and flags at entry, emitted at return with the descriptor (failed opens
 // aren't work done).
 struct pending_open {
@@ -226,6 +245,11 @@ int tp_recvfrom_exit(struct trace_event_raw_sys_exit* ctx) {
 SEC("tracepoint/syscalls/sys_enter_connect")
 int tp_connect(struct trace_event_raw_sys_enter* ctx) {
   if (!in_scope()) return 0;
+  {
+    __u64 k = fd_key((__u64)ctx->args[0]);
+    __u8 one = 1;
+    bpf_map_update_elem(&sock_fds, &k, &one, BPF_ANY);
+  }
   struct event* e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
   if (!e) {
     count(0, 1);
@@ -374,3 +398,89 @@ SEC("tracepoint/syscalls/sys_enter_unlink")
 int tp_unlink(struct trace_event_raw_sys_enter* ctx) { return deleted((const char*)ctx->args[0]); }
 SEC("tracepoint/syscalls/sys_enter_unlinkat")
 int tp_unlinkat(struct trace_event_raw_sys_enter* ctx) { return deleted((const char*)ctx->args[1]); }
+
+// ------------------------------------------------------------------- sockets through write and read
+
+static __always_inline int accept_enter(void) {
+  if (!in_scope()) return 0;
+  __u64 id = bpf_get_current_pid_tgid();
+  __u8 one = 1;
+  bpf_map_update_elem(&accepting, &id, &one, BPF_ANY);
+  return 0;
+}
+
+static __always_inline int accept_exit(long ret) {
+  __u64 id = bpf_get_current_pid_tgid();
+  if (!bpf_map_lookup_elem(&accepting, &id)) return 0;
+  bpf_map_delete_elem(&accepting, &id);
+  if (ret < 0) return 0;
+  __u64 k = fd_key((__u64)ret);
+  __u8 one = 1;
+  bpf_map_update_elem(&sock_fds, &k, &one, BPF_ANY);
+  return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_accept4")
+int tp_accept4_enter(struct trace_event_raw_sys_enter* ctx) { return accept_enter(); }
+SEC("tracepoint/syscalls/sys_enter_accept")
+int tp_accept_enter(struct trace_event_raw_sys_enter* ctx) { return accept_enter(); }
+SEC("tracepoint/syscalls/sys_exit_accept4")
+int tp_accept4_exit(struct trace_event_raw_sys_exit* ctx) { return accept_exit(ctx->ret); }
+SEC("tracepoint/syscalls/sys_exit_accept")
+int tp_accept_exit(struct trace_event_raw_sys_exit* ctx) { return accept_exit(ctx->ret); }
+
+SEC("tracepoint/syscalls/sys_enter_close")
+int tp_close(struct trace_event_raw_sys_enter* ctx) {
+  __u64 k = fd_key((__u64)ctx->args[0]);
+  bpf_map_delete_elem(&sock_fds, &k);
+  return 0;
+}
+
+static __always_inline int is_sock(__u64 fd) {
+  __u64 k = fd_key(fd);
+  return bpf_map_lookup_elem(&sock_fds, &k) != 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_write")
+int tp_write(struct trace_event_raw_sys_enter* ctx) {
+  if (!is_sock((__u64)ctx->args[0]) || !in_scope()) return 0;
+  emit(K_SOCK_SEND, (__u64)ctx->args[0], (const void*)ctx->args[1], (__u64)ctx->args[2]);
+  return 0;
+}
+
+struct iov {
+  __u64 base, len;
+};
+
+SEC("tracepoint/syscalls/sys_enter_writev")
+int tp_writev(struct trace_event_raw_sys_enter* ctx) {
+  if (!is_sock((__u64)ctx->args[0]) || !in_scope()) return 0;
+  const struct iov* v = (const struct iov*)ctx->args[1];
+  __u64 n = (__u64)ctx->args[2];
+  for (int i = 0; i < 4; i++) {  // the first buffers of a gathered write (headers, then body)
+    if ((__u64)i >= n) break;
+    struct iov one = {};
+    if (bpf_probe_read_user(&one, sizeof(one), &v[i]) != 0) break;
+    emit(K_SOCK_SEND, (__u64)ctx->args[0], (const void*)one.base, one.len);
+  }
+  return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_read")
+int tp_read_enter(struct trace_event_raw_sys_enter* ctx) {
+  if (!is_sock((__u64)ctx->args[0]) || !in_scope()) return 0;
+  __u64 id = bpf_get_current_pid_tgid();
+  struct pending p = {.buf = (__u64)ctx->args[1], .len_ptr = 0, .stream = (__u64)ctx->args[0]};
+  bpf_map_update_elem(&sock_reads, &id, &p, BPF_ANY);
+  return 0;
+}
+
+SEC("tracepoint/syscalls/sys_exit_read")
+int tp_read_exit(struct trace_event_raw_sys_exit* ctx) {
+  __u64 id = bpf_get_current_pid_tgid();
+  struct pending* p = bpf_map_lookup_elem(&sock_reads, &id);
+  if (!p) return 0;
+  if (ctx->ret > 0) emit(K_SOCK_RECV, p->stream, (const void*)p->buf, (__u64)ctx->ret);
+  bpf_map_delete_elem(&sock_reads, &id);
+  return 0;
+}

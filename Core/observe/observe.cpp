@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "observe.skel.h"
+#include "tls_hello.hpp"
 
 namespace {
 
@@ -287,6 +288,9 @@ struct Stream {
 
 std::map<std::tuple<uint32_t, uint64_t, int>, Stream> streams;  // (pid, stream, tls?) -> state
 std::map<std::pair<uint32_t, uint64_t>, uint16_t> fd_port;      // (pid, fd) -> the port connected to
+std::map<std::pair<uint32_t, uint64_t>, std::string> fd_addr;  // (pid, fd) -> the address connected to
+long long tls_hellos = 0;
+std::string last_server_name;  // for the self-test
 
 void emit_http(const Event& e, Message& req, Message& resp, bool tls) {
   std::string method = req.start.substr(0, req.start.find(' '));
@@ -392,6 +396,25 @@ void on_data(const Event& e) {
   buf.append(reinterpret_cast<const char*>(e.data), e.len);
   expect = e.offset + e.len >= e.total ? 0 : e.offset + e.len;
   if (expect != 0) return;  // the rest of this call's chunks are on their way
+  if (!tls && write && !s.http && !s.postgres && !s.other) {
+    // The hello opening a TLS connection, in the clear on the socket whatever encrypts the rest: the
+    // server name names the connection (its plaintext comes from the TLS library's probes, if any).
+    optum_observe::ClientHello hello;
+    const auto r = optum_observe::read_client_hello(s.out, hello);
+    if (r == optum_observe::HelloRead::need_more && !s.out.empty()) return;
+    if (r == optum_observe::HelloRead::ok) {
+      ++tls_hellos;
+      last_server_name = hello.server_name;
+      json line = {{"kind", "tls_hello"}, {"process", process_of(e)}, {"at", iso(e.ts)}, {"server_name", hello.server_name}};
+      if (!hello.alpn.empty()) line["alpn"] = hello.alpn;
+      if (auto a = fd_addr.find({e.pid, e.stream}); a != fd_addr.end()) line["address"] = a->second;
+      if (auto pt = fd_port.find({e.pid, e.stream}); pt != fd_port.end()) line["port"] = pt->second;
+      if (!selftest_mode) std::cout << line.dump() << "\n";
+      s.other = true;  // the rest is ciphertext here
+      s.out.clear(), s.in.clear();
+      return;
+    }
+  }
   if (!s.http && !s.postgres && !s.other) {
     if (write && looks_like_request(s.out)) s.http = true;
     else if (!tls && fd_port[{e.pid, e.stream}] == 5432) s.postgres = true;
@@ -501,6 +524,7 @@ int on_event(void*, void* data, size_t) {
       else if (e.family == AF_INET6) inet_ntop(AF_INET6, e.addr, addr, sizeof addr);
       else break;
       fd_port[{e.pid, e.stream}] = e.port;
+      fd_addr[{e.pid, e.stream}] = addr;
       streams.erase({e.pid, e.stream, 0});  // a new connection on this descriptor: whatever was on it before (a DNS socket) is gone
       std::cout << json({{"kind", "connect"}, {"process", process_of(e)}, {"at", iso(e.ts)}, {"address", addr}, {"port", e.port}}).dump() << "\n";
       break;
@@ -553,6 +577,16 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--selftest") selftest_mode = true;
+    if (a == "--read-hello") {
+      // A connection's first written bytes on standard input: its TLS hello, read as the observer does.
+      // No eBPF, no privileges: for testing the reader against hellos real TLS libraries make.
+      std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+      optum_observe::ClientHello h;
+      const auto r = optum_observe::read_client_hello(in, h);
+      std::cout << json({{"result", r == optum_observe::HelloRead::ok ? "ok" : r == optum_observe::HelloRead::need_more ? "need_more" : "not_tls"},
+                         {"server_name", h.server_name}, {"alpn", h.alpn}}).dump() << "\n";
+      return 0;
+    }
     else if (a == "--comm") comms.push_back(next());
     else if (a == "--libssl") libssl.push_back(next());
     else if (a == "--seconds") seconds = std::stod(next());
@@ -611,6 +645,9 @@ int main(int argc, char** argv) {
   attach_tp(skel->progs.tp_recvfrom_exit);
   attach_tp(skel->progs.tp_connect);
   attach_tp(skel->progs.tp_exec);
+  for (bpf_program* p : {skel->progs.tp_accept4_enter, skel->progs.tp_accept_enter, skel->progs.tp_accept4_exit, skel->progs.tp_accept_exit,
+                         skel->progs.tp_close, skel->progs.tp_write, skel->progs.tp_writev, skel->progs.tp_read_enter, skel->progs.tp_read_exit})
+    attach_tp(p);
   attach_tp(skel->progs.tp_openat_enter);
   attach_tp(skel->progs.tp_openat_exit);
   for (bpf_program* p : {skel->progs.tp_rename, skel->progs.tp_renameat, skel->progs.tp_renameat2, skel->progs.tp_unlink, skel->progs.tp_unlinkat})
@@ -650,7 +687,7 @@ int main(int argc, char** argv) {
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     a.sin_port = 0;
     socklen_t alen = sizeof a;
-    if (srv < 0 || bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(srv, 2) != 0 ||
+    if (srv < 0 || bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(srv, 3) != 0 ||
         getsockname(srv, reinterpret_cast<sockaddr*>(&a), &alen) != 0) {
       std::cerr << "optum-observe --selftest: no local server: " << strerror(errno) << "\n";
       return 1;
@@ -696,6 +733,27 @@ int main(int argc, char** argv) {
       send(pg, q.data(), q.size(), 0);
       recv(pg, buf, sizeof buf, 0);
       close(pg);
+      // Then the hello opening a TLS connection, sent with write() (as OpenSSL, Go and Node send): the
+      // server name must be read from it.
+      int th = socket(AF_INET, SOCK_STREAM, 0);
+      if (connect(th, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) _exit(6);
+      {
+        const std::string name = "selftest.example";
+        std::string ext;  // server_name: list length, type 0, name length, name
+        const auto put16 = [](std::string& o, size_t v) { o.push_back(static_cast<char>(v >> 8)), o.push_back(static_cast<char>(v & 0xFF)); };
+        put16(ext, 0), put16(ext, 5 + name.size()), put16(ext, 3 + name.size()), ext.push_back(0), put16(ext, name.size()), ext += name;
+        std::string body;
+        put16(body, 0x0303), body.append(32, '\0'), body.push_back(0);  // version, random, no session id
+        put16(body, 2), put16(body, 0x1301), body.push_back(1), body.push_back(0);  // one cipher suite, no compression
+        put16(body, ext.size()), body += ext;
+        std::string hs("\x01", 1);
+        hs.push_back(0), put16(hs, body.size()), hs += body;
+        std::string rec("\x16\x03\x01", 3);
+        put16(rec, hs.size()), rec += hs;
+        if (write(th, rec.data(), rec.size()) < 0) _exit(7);
+      }
+      recv(th, buf, 1, 0);
+      close(th);
       // Then a file, as an export is written: created, renamed into place, deleted.
       const std::string tmp = "/tmp/optum-selftest-" + std::to_string(getpid()) + ".csv.part";
       const std::string done = "/tmp/optum-selftest-" + std::to_string(getpid()) + ".csv";
@@ -723,19 +781,25 @@ int main(int argc, char** argv) {
     }
     send(pc, "Z", 1, 0);
     close(pc);
+    int hc = accept(srv, nullptr, nullptr);
+    recv(hc, pbuf, sizeof pbuf, 0);
+    send(hc, "x", 1, 0);
+    close(hc);
     close(srv);
     int status = 0;
     waitpid(child, &status, 0);
-    for (int i = 0; i < 15 && (exchanges == 0 || sql_messages == 0 || file_events < 3); ++i) ring_buffer__poll(rb, 200);
+    for (int i = 0; i < 15 && (exchanges == 0 || sql_messages == 0 || file_events < 3 || tls_hellos == 0); ++i) ring_buffer__poll(rb, 200);
     const bool reused = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     const bool files_ok = last_file_ops == std::vector<std::string>{"write", "rename", "delete"};
-    const bool ok = exchanges == 1 && sql_messages == 1 && last_sql == "select 42" && files_ok;
+    const bool hello_ok = tls_hellos == 1 && last_server_name == "selftest.example";
+    const bool ok = exchanges == 1 && sql_messages == 1 && last_sql == "select 42" && files_ok && hello_ok;
     std::cerr << "optum-observe --selftest: " << (ok ? "ok" : "FAIL") << ": " << exchanges
               << " HTTP exchange captured over plain sockets (want 1); the descriptor " << (reused ? "was" : "wasn't")
               << " reused after a UDP send; " << sql_messages << " SQL statement after an SSL request was refused (want 1: \"select 42\", got \""
               << last_sql << "\"); files: ";
     for (const auto& op : last_file_ops) std::cerr << op << " ";
-    std::cerr << "(want write rename delete); streams desynced: " << desyncs << "; events by kind:";
+    std::cerr << "(want write rename delete); TLS hello through write(): \"" << last_server_name
+              << "\" (want \"selftest.example\"); streams desynced: " << desyncs << "; events by kind:";
     for (const auto& [k, n] : by_kind) std::cerr << " " << k << "=" << n;
     std::cerr << "\n";
     ring_buffer__free(rb);
@@ -767,7 +831,7 @@ int main(int argc, char** argv) {
   json kinds = json::object();
   for (const auto& [k, n] : by_kind) kinds[k] = n;
   const json stats = {{"kind", "stats"}, {"events", events_seen}, {"events_by_kind", kinds}, {"http_exchanges", exchanges},
-                      {"sql_messages", sql_messages}, {"file_events", file_events}, {"events_dropped_ring_full", dropped}, {"bytes_not_copied", not_copied},
+                      {"sql_messages", sql_messages}, {"file_events", file_events}, {"tls_hellos", tls_hellos}, {"events_dropped_ring_full", dropped}, {"bytes_not_copied", not_copied},
                       {"streams_desynced", desyncs}};
   if (!selftest_mode) std::cout << stats.dump() << std::endl;
   std::cerr << "optum-observe: " << stats.dump() << "\n";  // also here, so stopping the pipe can't lose it
