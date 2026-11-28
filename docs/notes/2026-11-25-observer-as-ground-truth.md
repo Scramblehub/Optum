@@ -75,6 +75,55 @@ dynamic dispatch through a virtual method, interface and trait object, recursion
 count is right in all three (`tools/lab/check_observe_langs.sh`). Names are demangled; Go's
 compiler-made interface wrappers are passed through.
 
+## Ruby and Java: the runtimes' own probes (2026-11-28)
+
+Ruby 3.2 and OpenJDK 21 announce every method's entry and return through built-in probe points
+(USDT): `ruby:method__entry` and `hotspot:method__entry`. `testco/observe/ebpf/usdt_calls.bt` keeps a
+stack per thread in the kernel, so each entry's caller is the frame below. Calls made in blocks and
+lambdas count as their enclosing method's, as in the source. On the five-language fixture, every edge
+and count is right in Ruby and Java, as in C++, Go and Rust (`tools/lab/check_observe_langs.sh`).
+
+What each runtime needs:
+- **Java 21:** start the JVM with `-XX:+DTraceMethodProbes` (the older `-XX:+ExtendedDTraceProbes` is
+  gone).
+- **Ruby 3.2:** probes for Ruby methods fire only while a call hook is on, so load
+  `RUBYOPT=-r testco/observe/ebpf/ruby_probes_on.rb` (an empty TracePoint). Its cost is that of an
+  empty hook per call, not yet measured on a real suite.
+- **Both:** the observer attaches to the running process (`-p`), because the probes are guarded by
+  flags in the process's memory. Ruby copies a class's name for every call, so classes are keyed by
+  their text.
+
+Not yet measured: a real Ruby or Java project's test suite. Optum has no Ruby or Java frontend to score
+against, so the reference would be a TracePoint (Ruby) or JFR (Java) recording of the same run.
+
+## JavaScript (Node): feasible (2026-11-28)
+
+V8 has no call probes, and the code it compiles lives in anonymous memory, which uprobes can't attach
+to. But with `--jitless` (a runtime flag), every JavaScript call goes through
+`Builtins_InterpreterEntryTrampoline`, which is file-backed. A script making 2,000 calls hit it
+3,503 times: its calls plus Node's own startup. With the JIT on, only 703 hits, as compiled code
+bypasses it.
+
+At that point:
+- **The callee** is the JSFunction in `rdi`.
+- **The caller** is the JSFunction at `fp + v8dbg_off_fp_function` in the caller's frame.
+- **The call site** is the caller's bytecode offset at `fp + v8dbg_off_fp_bytecode_offset`.
+
+Node builds carry V8's post-mortem debug metadata (`v8dbg_*` symbols: 531 in the official Node 20
+binary), which gives this binary's exact object and frame offsets (JSFunction → SharedFunctionInfo →
+name and script, string layout, frame types). So the observer reads V8's layout from each binary
+instead of hard-coding it.
+
+Limits and work left:
+- **Speed:** `--jitless` is the interpreter only, so slower; acceptable for reference runs, not for
+  production.
+- **Ubuntu's Node** exports the metadata but not the trampoline's symbol; official builds (nodejs.org,
+  nvm, the official Docker images) have both.
+- **Names:** function names can sit in scope info rather than a string, and strings can be cons or thin
+  strings: readable, but more work than Python.
+- **Estimate:** a prototype in about a day, then the five JavaScript plateau repos against the profiler
+  tracer.
+
 ## What this means for the plateau loop
 
 - **Replace the per-language tracers with the observer as ground truth.** It is source-accurate where
@@ -83,8 +132,8 @@ compiler-made interface wrappers are passed through.
 - **The static frontends stay for now.** The observer only sees code that runs: the coverage column
   shows how much of each repo's code the tests reach. Retiring a frontend needs that share measured
   on real use, not tests.
-- **Still per runtime:** CPython's layout (3.12 measured; 3.13+ publishes its own). Not yet done:
-  JavaScript (no single entry point, and run-time compiled code), Ruby, PHP and Java (their
-  built-in probe points).
+- **Still per runtime:** CPython's layout (3.12 measured; 3.13+ publishes its own), and V8's (read from
+  each Node binary's own metadata). Ruby and Java use their built-in probes. Not yet done: PHP (also
+  has built-in probes), and the JavaScript prototype (feasible, above).
 - **Prototype tooling:** bpftrace scripts plus Python converters. Moving them into `optum-observe` is
   the step after.
