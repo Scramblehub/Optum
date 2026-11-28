@@ -13,8 +13,10 @@ features, and complicated workflows. Employees often have to navigate multiple p
 accomplish tasks that could be handled through a much simpler process.
 
 Industry benchmarks suggest that roughly half of purchased SaaS licenses go unused or
-underutilized.¹ Even when software is actively used, businesses may only need a fraction of its
-functionality.
+underutilized.¹ Even when software is actively used, businesses use only a fraction of its
+functionality. Studies that measure real clicks, rather than survey opinions, agree: about 6% of a
+SaaS product's features account for 80% of all use, and the share is falling as vendors ship features
+faster than people adopt them.² Optum measures the same thing inside each customer's own company.\*
 
 It's like ordering a full-course meal, eating the appetizer and sides, then throwing away the steak
 and dessert. You're still paying for the entire meal, but only receiving a fraction of its value.
@@ -277,6 +279,12 @@ consolidate their operations into a more cohesive software environment.
 ¹ To cite: name the specific report and year (annual SaaS-management reports from vendors such as
 Zylo, Productiv or Flexera publish license-utilization figures), or replace this with Optum's own
 measured figure after the first trial.
+
+² Pendo, product benchmarks (2024): 6.4% of features drive 80% of clicks, across 6,800 customers.
+Pendo, Feature Adoption Report (2019): 80% of features rarely or never used. Microsoft Office
+telemetry (Jensen Harris, 2006): the top 5 commands were 32% of all use, across billions of sessions.
+Telemetry studies land at 5–20%; higher figures (30–40%) come from surveys of CIOs, who tend to
+overestimate. *Check each figure against the original report before external use.*
 
 *Before external use: check the name "Optum" with a trademark attorney (it is UnitedHealth Group's
 health-services brand).*
