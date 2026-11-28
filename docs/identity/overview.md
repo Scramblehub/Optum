@@ -13,10 +13,32 @@ features, and complicated workflows. Employees often have to navigate multiple p
 accomplish tasks that could be handled through a much simpler process.
 
 Industry benchmarks suggest that roughly half of purchased SaaS licenses go unused or
-underutilized.¹ Even when software is actively used, businesses use only a fraction of its
-functionality. Studies that measure real clicks, rather than survey opinions, agree: about 6% of a
-SaaS product's features account for 80% of all use, and the share is falling as vendors ship features
-faster than people adopt them.² Optum measures the same thing inside each customer's own company.\*
+underutilized.¹ And even the software people do use is mostly paid-for and untouched.
+
+### By the numbers
+
+Studies that measure real clicks, rather than survey opinions, agree on how little of a product its
+users touch:
+
+| Finding | Source |
+|---|---|
+| **6.4%** of a SaaS product's features drive **80%** of all clicks | Pendo, 6,800 customers (2024)² |
+| **80%** of features are rarely or never used | Pendo, 615 subscriptions over 3 months (2019)³ |
+| **90%** of users used less than **10%** of the features of Microsoft Word | Microsoft Office telemetry, billions of sessions (2006)⁴ |
+| The top **5** commands made up **32%** of all use | Microsoft Office telemetry (2006)⁴ |
+| A product's core features are adopted by about **1 user in 4** on average (median 1 in 6) | Userpilot (2025)⁵ |
+
+Two patterns stand out:
+
+- **The measured share is falling.** Vendors ship features faster than people can adopt them; Userpilot
+  reports the share of features used falling from about 20% to about 6% in a few years.⁵
+- **Asking overstates it.** Surveys of CIOs estimate 30–40% of features used, several times what
+  telemetry shows. The waste is larger than the people paying for the software believe.
+
+So a company typically pays for a whole product and uses **5–10%** of it.
+
+Optum measures the same thing inside each customer's own company,\* so the savings case rests on that
+company's numbers, not on benchmarks.
 
 It's like ordering a full-course meal, eating the appetizer and sides, then throwing away the steak
 and dessert. You're still paying for the entire meal, but only receiving a fraction of its value.
@@ -280,11 +302,19 @@ consolidate their operations into a more cohesive software environment.
 Zylo, Productiv or Flexera publish license-utilization figures), or replace this with Optum's own
 measured figure after the first trial.
 
-² Pendo, product benchmarks (2024): 6.4% of features drive 80% of clicks, across 6,800 customers.
-Pendo, Feature Adoption Report (2019): 80% of features rarely or never used. Microsoft Office
-telemetry (Jensen Harris, 2006): the top 5 commands were 32% of all use, across billions of sessions.
-Telemetry studies land at 5–20%; higher figures (30–40%) come from surveys of CIOs, who tend to
-overestimate. *Check each figure against the original report before external use.*
+² Pendo, product benchmarks (2024): 6.4% of features drive 80% of clicks (best in class: 15.6%).
+
+³ Pendo, Feature Adoption Report (2019).
+
+⁴ Jensen Harris (Microsoft), Office user-experience telemetry, Word 2003 (2006).
+
+⁵ Userpilot product-metrics reports (2025 and later): core feature adoption averaging 24.5%, median
+16.5%; the trend from about 20% to about 6%.
+
+*Check every figure against its original report before external use: they are quoted here from a
+summary, not from the reports themselves. Not used, on purpose: the Standish Group's 2002 figure
+(64% of features rarely or never used), drawn from four internal applications and widely
+criticised.*
 
 *Before external use: check the name "Optum" with a trademark attorney (it is UnitedHealth Group's
 health-services brand).*

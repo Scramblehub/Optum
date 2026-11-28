@@ -2,8 +2,8 @@
 
 Businesses spend thousands of dollars per employee every year on software, yet industry benchmarks
 suggest roughly half of purchased SaaS licenses go unused or underutilized.¹ Even the software
-people do use is mostly paid-for and untouched: in product telemetry, about 6% of a SaaS product's
-features account for 80% of all use.²
+people do use is mostly paid-for and untouched: in product telemetry, just 6.4% of a SaaS product's
+features drive 80% of all clicks.²
 
 It's like ordering a full-course meal, eating the appetizer and sides, then throwing away the steak
 and dessert. You're paying for the entire meal but receiving only a fraction of its value.
@@ -30,8 +30,5 @@ before anything is stored, and you approve every permission.
 Zylo, Productiv or Flexera publish license-utilization figures), or replace this with Optum's own
 measured figure after the first trial.
 
-² Pendo, product benchmarks (2024): 6.4% of features drive 80% of clicks, across 6,800 customers.
-Pendo, Feature Adoption Report (2019): 80% of features rarely or never used. Microsoft Office
-telemetry (Jensen Harris, 2006): the top 5 commands were 32% of all use, across billions of sessions.
-Telemetry studies land at 5–20%; higher figures (30–40%) come from surveys of CIOs, who tend to
-overestimate. *Check each figure against the original report before external use.*
+² Pendo, product benchmarks (2024), across 6,800 customers. More figures and sources: the business
+overview, "By the numbers". *Check against the original report before external use.*
