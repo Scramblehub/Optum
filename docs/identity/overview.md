@@ -67,6 +67,7 @@ The objective is not to eliminate software indiscriminately. It is to give busin
 most cost-effective system that meets their actual requirements.
 
 **What this usually means in practice:**
+
 - **Candidates to replace:** CRMs, AI tools, and the scripts and automations glued between systems.
   These are often expensive, lightly used, and rebuildable around how the business actually works.
 - **Services to keep and connect:** payments (Stripe, for example) and similar regulated
@@ -218,8 +219,9 @@ and measured results.
 
 ## Service Offerings
 
-**Optum Solo:** A single user's software and workflows, analyzed and streamlined. *(To define: what a
-solo engagement includes, so it reads as an engagement like the others rather than a software seat.)*
+**Optum Solo:** Optum Audit for a single person. The same per-person analysis of one individual's
+software, subscriptions, and workflows, delivered as tailored recommendations on what to cut, combine,
+and connect. A custom-built frontend\* is available as an option, at a significantly higher fee.
 
 **Optum Teams:** Analysis and optimization for a specific team, department, or business area.
 
