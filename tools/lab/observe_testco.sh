@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# In the lab VM, with the test company up there (docker compose -f testco/compose.yaml up -d --wait;
+# testco/generate.py; testco/load.py; testco/company/setup_glue.sh): a business day and the company's
+# own scripts run under the made-by probe, and each request credited to the function that made it, named
+# as the static graph names them (compare with optum graph testco/company). Needs root (bpftrace).
+#   tools/lab/observe_testco.sh [OUT_DIR]       writes OUT_DIR/{company,driver}.edges.json and .ir.json
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+OUT=${1:-/tmp/testco-observed}
+mkdir -p "$OUT"
+# The company's Python is the image's (python:3.12-slim: CPython 3.12.16, linked as a shared libpython),
+# reached through a running container's root; the driver runs the same image.
+P=$(docker inspect -f '{{.State.Pid}}' testco-company-1)
+export PYTHONBIN=/proc/$P/root/usr/local/lib/libpython3.12.so.1.0
+tools/lab/made_by_probe.sh ~/node20/bin/node python > "$OUT/probe.bt"
+sudo rm -f "$OUT/out.json"
+# 160 bytes of each request: a long path pushes the Host header past bpftrace's default 64.
+sudo BPFTRACE_MAX_STRLEN=160 BPFTRACE_MAX_MAP_KEYS=1000000 bpftrace -f json -o "$OUT/out.json" "$OUT/probe.bt" 2> "$OUT/bt.err" &
+BT=$!
+sleep 15
+E=(-e PYTHONPERFSUPPORT=1)
+docker compose -f testco/compose.yaml exec -T "${E[@]}" driver python /driver/business_day.py --orders 5
+for s in nightly_sync.py crm_sync.py crm_catchup.py vip_report.py; do
+  docker compose -f testco/compose.yaml exec -T "${E[@]}" company python "$s" > /dev/null
+done
+sleep 2
+sudo pkill -INT -P $BT bpftrace || true
+wait $BT 2>/dev/null || true
+for r in company driver; do
+  python3 testco/observe/ebpf/made_by_to_trace.py "$OUT/out.json" --root "/$r" --deployment testco/deployment.json \
+    -o "$OUT/$r.edges.json" --ir "$OUT/$r.ir.json"
+done
+echo "written: $OUT"

@@ -34,7 +34,8 @@ import socket
 import struct
 import sys
 
-HTTP = re.compile(rb"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+) HTTP/1\.[01]")
+# The request line; its end (" HTTP/1.1") can be past the bytes captured (a long query string).
+HTTP = re.compile(rb"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (/\S*)")
 TABLE = re.compile(r"\b(?:into|update|from|join)\s+([A-Za-z_][\w.]*)", re.I)
 ID_SEGMENT = re.compile(r"^(\d+|[0-9a-f]{8}-[0-9a-f-]{27,})$", re.I)  # numbers and UUIDs, as infer templates them
 
@@ -65,6 +66,7 @@ def main():
     ap.add_argument("--root", required=True)
     ap.add_argument("--v8-logs")
     ap.add_argument("--graph")
+    ap.add_argument("--deployment", help="names a request's server by its port when its Host header wasn't captured")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--ir", help="also write the edges as an Optum graph (docs/ir.md), to merge with the static one")
     a = ap.parse_args()
@@ -173,6 +175,24 @@ def main():
     edges, stats = collections.Counter(), collections.Counter()
     unattributed = collections.Counter()
     requests_on, responses_on = collections.defaultdict(list), collections.defaultdict(list)  # connection -> [(time, ...)]
+    # Each server's name, learned from the requests whose Host header was captured, by the address and
+    # port they went to: a request cut off before its Host header (a long query string) is named by it.
+    host_of = {}
+    for head, data in zip(printfs[::2], printfs[1::2]):
+        f = head.split()
+        h = re.search(rb"\r\n[Hh]ost: *([^\r\n]+)\r\n", unescape(data.rstrip("\n").lstrip(" ")))
+        if h and len(f) >= 10:
+            host_of[(f[8], f[9])] = h.group(1).decode()
+    # The deployment's hosts, by port, where a port is one tool's only (a proxy answering for many
+    # tools on their own ports, as the test company's recorder does).
+    by_port = {}
+    if a.deployment:
+        ports = collections.defaultdict(set)
+        for system in json.load(open(a.deployment)).get("systems", {}).values():
+            for h in system.get("hosts", []):
+                if ":" in h:
+                    ports[h.rsplit(":", 1)[1]].add(h)
+        by_port = {p: next(iter(hs)) for p, hs in ports.items() if len(hs) == 1}
     sql_kind = None
     for head, data in zip(printfs[::2], printfs[1::2]):
         _, lang, pid, tid, ns, fd, la, lp, ra, rp = head.split()
@@ -191,8 +211,9 @@ def main():
             target = None
         elif m:
             method, path = m.group(1).decode(), m.group(2).decode().split("?")[0]
-            host_m = re.search(rb"\r\n[Hh]ost: *([^\r\n]+)", raw)
-            host = host_m.group(1).decode() if host_m else peers.get((pid, fd), "unknown")
+            host_m = re.search(rb"\r\n[Hh]ost: *([^\r\n]+)\r\n", raw)
+            host = host_m.group(1).decode() if host_m else host_of.get((ra, rp)) or by_port.get(rp) or \
+                (f"{socket.inet_ntoa(struct.pack('<I', int(ra)))}:{rp}" if ra != "0" else peers.get((pid, fd), "unknown"))
             segs = ["{}" if ID_SEGMENT.match(s) else s for s in path.split("/")]
             target = "http:" + host.lower() + "/".join(segs).rstrip("/")
         elif raw[:1] in (b"Q", b"P") and not response:

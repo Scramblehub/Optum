@@ -92,6 +92,6 @@ kprobe:__x64_sys_SYSCALL
     $ra = $sk->__sk_common.skc_daddr;
     $rp = bswap($sk->__sk_common.skc_dport);
     STACK(@stack, $now)
-    printf("%r\n", buf(uptr($buf), 64));
+    printf("%r\n", buf(uptr($buf), 160));  // with BPFTRACE_MAX_STRLEN=160: a long path pushes the Host header past 64 bytes
   }
 }
