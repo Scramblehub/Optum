@@ -10,7 +10,7 @@
   [
    "py:client.record_order",
    "sql:orders",
-   "sends_to",
+   "writes",
    3
   ],
   [

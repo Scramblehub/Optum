@@ -66,6 +66,7 @@ def main():
     ap.add_argument("--v8-logs")
     ap.add_argument("--graph")
     ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--ir", help="also write the edges as an Optum graph (docs/ir.md), to merge with the static one")
     a = ap.parse_args()
     root = os.path.realpath(a.root)
     base = package_base(root)
@@ -148,6 +149,7 @@ def main():
     edges, stats = collections.Counter(), collections.Counter()
     unattributed = collections.Counter()
     requests_on, responses_on = collections.defaultdict(list), collections.defaultdict(list)  # connection -> [(time, ...)]
+    sql_kind = None
     for head, data in zip(printfs[::2], printfs[1::2]):
         _, lang, pid, tid, ns, fd, la, lp, ra, rp = head.split()
         conn = (la, lp, ra, rp)  # this end's view: local, remote
@@ -172,6 +174,7 @@ def main():
                 stats["sql_without_a_table"] += 1  # BEGIN, COMMIT, SET...
                 continue
             target = "sql:" + re.sub(r"^(public|dbo|main)\.", "", t.group(1), flags=re.I)
+            sql_kind = "reads" if re.match(r"\s*(select|with)\b", text, re.I) else "writes"
         else:
             continue
         # Who made it: the nearest frame that is the program's own.
@@ -205,7 +208,7 @@ def main():
             unattributed[target] += 1
             stats["made_by_no_function_of_the_program"] += 1
             continue
-        edges[(maker, target, "sends_to")] += 1
+        edges[(maker, target, sql_kind if target.startswith("sql:") else "sends_to")] += 1
         if target.startswith("http:"):
             requests_on[conn].append((int(ns), target))
     # Each HTTP request joined to the response on the same connection, in order: the endpoint triggers
@@ -221,6 +224,17 @@ def main():
     json.dump({"observed_by": "eBPF (made_by.bt): the function running when each request (or response) was written", "stats": dict(stats),
                "edges": [{"from": f, "to": t, "kind": k, "count": n} for (f, t, k), n in sorted(edges.items())],
                "unattributed": [{"to": t, "count": n} for t, n in sorted(unattributed.items())]}, open(a.out, "w"), indent=1)
+    if a.ir:
+        # As an Optum graph: functions, http: endpoints (external) and sql: tables (stores), with the
+        # observed edges, so `optum merge static.json observed.json` adds them to the static graph.
+        kind_of = lambda i: "external" if i.startswith("http:") else "store" if i.startswith("sql:") else "function"  # noqa: E731
+        ids = sorted({x for f, t, _ in edges for x in (f, t)})
+        json.dump({"ir_version": "0.1.0", "source": root,
+                   "nodes": [{"id": i, "kind": kind_of(i), "name": i.split(":", 1)[1], "confidence": "observed", "frontend": "observe"}
+                             for i in ids],
+                   "edges": [{"from": f, "to": t, "kind": k, "confidence": "observed", "frontend": "observe",
+                              "attrs": {"count": n, "via": "observed: the function running when it was written"}}
+                             for (f, t, k), n in sorted(edges.items())]}, open(a.ir, "w"), indent=1)
     print(json.dumps(dict(stats)), file=sys.stderr)
 
 
