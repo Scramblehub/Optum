@@ -17,3 +17,16 @@ for sc in "sendto|\$r->si" "write|\$r->si" "writev|*(uint64 *)uptr(\$r->si)" "se
   name=${sc%%|*} expr=${sc#*|}
   sed -n '/^\/\/ One copy of this block/,$p' "$T" | fill | sed "s#SYSCALL#$name#; s#BUFFER#$expr#"
 done
+# Node keep-alive: the stack at each socket.ref() on a connected socket (made_by_keepalive.bt).
+echo
+fill < "$D/../../testco/observe/ebpf/made_by_keepalive.bt"
+# TLS (MADE_BY_TLS=1): the plaintext at SSL_write, in the system's libssl and in node's own (made_by_tls.bt).
+if [ -n "${MADE_BY_TLS:-}" ]; then
+  echo
+  fill < "$D/../../testco/observe/ebpf/made_by_tls.bt" | sed "s#LIBSSL#${LIBSSL:-/usr/lib/x86_64-linux-gnu/libssl.so.3}#g"
+fi
+# Python asyncio (MADE_BY_ASYNCIO=1): the stack that created each task (made_by_asyncio.bt).
+if [ -n "${MADE_BY_ASYNCIO:-}" ]; then
+  echo
+  fill < "$D/../../testco/observe/ebpf/made_by_asyncio.bt"
+fi
