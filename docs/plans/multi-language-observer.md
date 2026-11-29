@@ -65,6 +65,27 @@ made from C").
 The node ids already tell the languages apart (`py:`, `js:`, `rb:`, `java:`, `c:`); the joined edges
 carry `via: "native boundary"`, so they can be judged separately.
 
+## Status (2026-11-29)
+
+| Step | State | Check |
+|---|---|---|
+| 1. HTTP and SQL credited to the function that made them (Python, Node) | **done**: `made_by.bt`. Node's asynchronous writes are followed back to the stack that created the socket (`node::HandleWrap`'s constructor) | `tools/lab/check_made_by.sh` |
+| 2. Requests joined to their handlers across processes | **done**: responses carry the handler's stack; both ends' socket addresses join request and response | the same check: 5 of 5 edges, `py → http → js` and `js → http → py` |
+| 3. Native boundaries in a process (Python and a C extension) | **done**: `boundary.bt`, Python → C, C → C, C → Python | `tools/lab/check_boundary.sh`: 4 of 4 |
+| 4. Into Optum's graph | **done**: `made_by_to_trace.py --ir` writes an observed graph; `optum merge` joins it with the static one | on the fixture, the observer adds both requests and both handlers the static frontends can't see |
+
+Limits being worked on (a separate investigation): TLS (plaintext from `SSL_write` instead of the
+socket), Node keep-alive (a pooled connection's later requests credited to the socket's creator), and
+Python asyncio (writes made in the event loop).
+
+Also found:
+- **Packaged extensions are stripped.** psycopg2's `_psycopg` has no static symbols and no debug
+  info, only 8 exported functions. Boundary edges into it need names from elsewhere: debug symbol
+  packages (or debuginfod), or better, the Python name each C function is registered under (the
+  module's `PyMethodDef` tables: name and function pointer).
+- **Node addons** (N-API) work like Python extensions: the same entry/return stack, with the
+  current JavaScript frame from the frame-pointer walk. Not yet built.
+
 ## Order of work
 
 1. **Tag HTTP and SQL events with the calling function**, for Python and JavaScript first (the
