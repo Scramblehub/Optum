@@ -108,6 +108,11 @@ def main():
             tstack[(pid, tctx[(pid, ts)])][int(ts)][int(i)] = int(v)
     wctx = {tuple(k.split(",")): str(v) for k, v in maps.get("@wctx", {}).items()}
     sslfail = {tuple(k.split(",")) for k in maps.get("@sslfail", {})}
+    # A TLS record's connection, from the ciphertext's write (its header has no socket yet).
+    ssltup = {}
+    for k, v in maps.get("@ssltup", {}).items():
+        v = v if isinstance(v, list) else [v[str(i)] for i in range(4)]
+        ssltup[tuple(k.split(","))] = tuple(str(x) for x in v)
     fdhandle = {tuple(k.split(",")): str(v) for k, v in maps.get("@fdhandle", {}).items()}
     pyq, pyf = maps.get("@pyq", {}), maps.get("@pyf", {})
     peers = {}
@@ -176,6 +181,8 @@ def main():
             stats["tls_retries_dropped"] += 1
             continue
         fd = sslfd.get((pid, ns), fd)  # an SSL_write's header holds the SSL object, not a descriptor
+        if (pid, ns) in ssltup:
+            la, lp, ra, rp = conn = ssltup[(pid, ns)]
         raw = unescape(data.rstrip("\n").lstrip(" "))
         # What the write reached.
         m = HTTP.match(raw)
