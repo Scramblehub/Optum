@@ -13,6 +13,7 @@ for line in sys.stdin:
     mp, key = m.groups()
     write = mp == "@stack"
     b = body.replace("MAP", mp).replace("KEY", key)
-    b = b.replace("LANG_PY", 'printf("MADEBY py %d %d %llu %d ", pid, tid, $now, $r->di);' if write else "")
-    b = b.replace("LANG_JS", 'printf("MADEBY js %d %d %llu %d ", pid, tid, $now, $r->di);' if write else "")
+    head = 'printf("MADEBY {} %d %d %llu %d %u %u %u %u ", pid, tid, $now, $r->di, $la, $lp, $ra, $rp);'
+    b = b.replace("LANG_PY", head.format("py") if write else "")
+    b = b.replace("LANG_JS", head.format("js") if write else "")
     sys.stdout.write(b)

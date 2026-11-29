@@ -3,6 +3,11 @@
 // multi-language plan (docs/plans/multi-language-observer.md, step 1): `py:client.push_order` made
 // `POST /api/invoices`, `js:service.js#saveInvoice` made `POST /ledger`.
 //
+// Also each response (a write starting "HTTP/1."): the handler that answered, on the server. Each
+// record carries its connection's addresses (local and remote, from the kernel's socket), so a request
+// and the response to it are joined across processes: py:client.push_order -> http:... ->
+// js:service.js#handleInvoice.
+//
 // At the kernel's entry of sendto, write, writev and sendmsg (their user registers in hand):
 //   Python  the thread's state is recorded at each frame evaluation (PYTHONPERFSUPPORT=1, as for
 //           py_calls.bt); its current frame and the 15 below it (frame->previous) give the stack, as
@@ -75,8 +80,17 @@ kprobe:__x64_sys_SYSCALL
   $http = ($b0 == 71 && $b1 == 69) || ($b0 == 80 && ($b1 == 79 || $b1 == 85 || $b1 == 65)) || ($b0 == 68 && $b1 == 69) ||
           ($b0 == 72 && $b1 == 69) || ($b0 == 79 && $b1 == 80);
   $pg = ($b0 == 81 || $b0 == 80) && $b1 == 0;
-  if ($http || $pg) {
+  $resp = $b0 == 72 && $b1 == 84;  // "HT": a response (HTTP/1.x status line), written by the handler
+  if ($http || $pg || $resp) {
     $now = nsecs;  // once: nsecs is read anew at each use, and the record and its stack must agree
+    // The connection's two ends, from the kernel's socket behind the descriptor: a client's request
+    // and the server's response on the same connection mirror each other (local is the other's remote).
+    $file = (struct file *)*(uint64 *)((uint64)curtask->files->fdt->fd + $r->di * 8);  // fdt->fd[fd]
+    $sk = ((struct socket *)$file->private_data)->sk;
+    $la = $sk->__sk_common.skc_rcv_saddr;
+    $lp = $sk->__sk_common.skc_num;
+    $ra = $sk->__sk_common.skc_daddr;
+    $rp = bswap($sk->__sk_common.skc_dport);
     STACK(@stack, $now)
     printf("%r\n", buf(uptr($buf), 64));
   }

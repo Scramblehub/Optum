@@ -2,7 +2,8 @@
 # In the lab VM (tools/lab/lab.sh run tools/lab/check_made_by.sh): who made each request, in each
 # language. tests/fixtures/observe-made-by: a Python client posts to a Node service and writes to
 # Postgres; the Node service posts to a Python ledger. Every HTTP request and SQL statement must be
-# credited to the function that made it (expected.json). Needs root (bpftrace), the official node
+# credited to the function that made it, and every HTTP request to the function that handled it on the
+# server (expected.json). Needs root (bpftrace), the official node
 # build in ~/node20, Python 3.12 with psycopg2, and Postgres with the shopx database (user lab).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -26,7 +27,7 @@ build/release/Core/optum graph "$F" -q -o "$W/graph.json"
 python3 testco/observe/ebpf/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json" 2>/dev/null
 python3 - "$W/edges.json" "$F/expected.json" <<'PY'
 import json, sys
-got = {(e["from"], e["to"], e["count"]) for e in json.load(open(sys.argv[1]))["edges"]}
+got = {(e["from"], e["to"], e["kind"], e["count"]) for e in json.load(open(sys.argv[1]))["edges"]}
 want = {tuple(e) for e in json.load(open(sys.argv[2]))["edges"]}
 ok = got == want
 print(f"made-by: {'ok' if ok else 'FAIL'} ({len(got & want)} of {len(want)} edges" + ("" if ok else f"; missing {sorted(want - got)}, extra {sorted(got - want)}") + ")")
