@@ -1,0 +1,47 @@
+\chapter{An engagement, start to finish}
+\label{ch:engagement}
+
+\begin{takeaway}
+Five phases: learn the company, propose changes with their evidence, build, move over safely, and
+measure. The last phase feeds the first again: after each change Optum re-learns the company and
+finds the next waste.
+\end{takeaway}
+
+\section{Phase 1: analysis and discovery}
+
+Workshop reads the company's code, watches its systems run, learns each tool from its traffic,
+and takes in what people declare: what runs where, what it costs, and answers from interviews.
+The result is one model of the company: its components, workflows and capabilities, and for each
+component whether it could go, with reasons and confidence.
+
+\section{Phase 2: recommendations and planning}
+
+For each opportunity: what it costs now, what depends on it, what would replace it, what that
+costs to build and run, how hard the move is, and what it saves. Every number carries its basis:
+measured, projected, replayed or declared. Sometimes the right answer is to keep a service.
+
+\section{Phase 3: design and development}
+
+Workshop plans a replacement service from what the old one was seen to do, asks a person the
+questions it cannot answer from evidence, and generates the service on Optum's platform
+standards. Developers then build the screens in Optum Suite.\planned
+
+\section{Phase 4: staging and transition}
+
+The replacement runs recorded real days, case by case, against a mirror built from the
+recordings, with nothing sent anywhere. It is then moved over in stages: shadow (it runs beside
+the old tool and writes only drafts), reconcile, switch, fallback, and finally retire the old
+tool.
+
+\section{Phase 5: verification and continued optimisation}
+
+The results are measured against the starting baseline: spending, maintenance, steps per task,
+and reliability. Projected and measured savings are tracked separately. Then the loop
+starts again (\cmd{optum next}): Workshop re-learns the company, including the services it just
+built, and reports what waste is new, still there, or gone.
+
+\begin{towrite}
+A worked example on the test company, from first observation to retirement of its automation
+glue, with the real commands and outputs. Sources: \file{docs/plans/phase3.md},
+\file{docs/plans/stages-3-7.md}, \file{docs/plans/engagement.md}, \file{testco/README.md}.
+\end{towrite}

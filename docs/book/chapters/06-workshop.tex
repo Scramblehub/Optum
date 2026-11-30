@@ -1,0 +1,64 @@
+\chapter{The shape of Workshop}
+\label{ch:workshop}
+
+\begin{takeaway}
+Workshop turns everything it learns about a company into one graph: functions, services, data
+stores and endpoints, joined by what calls, sends to, reads and writes what. Code is read into the
+graph; running systems are observed into it; tools are learned into it from their traffic. Every
+later step (diagnosis, planning, generation, replay, proposals) reads from that graph and the model
+built on it.
+\end{takeaway}
+
+\section{Four ways in}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm and 10mm,
+  box/.style={draw,rounded corners,align=center,minimum width=3.4cm,minimum height=1.0cm,font=\small},
+  core/.style={box,fill=optumblue!10,draw=optumblue,minimum width=4.2cm}]
+  \node[box] (code) {Read code\\\footnotesize Python, JS/TS, C, binaries};
+  \node[box,below=of code] (obs) {Watch it run\\\footnotesize kernel observer, made-by};
+  \node[box,below=of obs] (tools) {Learn the tools\\\footnotesize recorded traffic, contracts};
+  \node[box,below=of tools] (decl) {Declared facts\\\footnotesize deployment, costs, answers};
+  \node[core,right=22mm of obs,yshift=-8mm] (graph) {One graph\\and the company model};
+  \node[box,right=of graph,yshift=12mm] (diag) {Diagnose\\\footnotesize waste, with evidence};
+  \node[box,right=of graph,yshift=-12mm] (repl) {Replace\\\footnotesize plan, generate, replay, stage};
+  \foreach \n in {code,obs,tools,decl} \draw[-{Latex}] (\n.east) -- (graph.west);
+  \draw[-{Latex}] (graph.east) -- (diag.west);
+  \draw[-{Latex}] (graph.east) -- (repl.west);
+\end{tikzpicture}
+\end{center}
+
+\section{The graph}
+
+Optum's graph format (its IR, documented in \file{docs/ir.md} with a JSON schema) has nodes and
+edges. A node's id names what it is in a way every source agrees on:
+\file{py:crm_sync.known} is a Python function, \file{js:payments_webhook.js#markPaid} a
+JavaScript one, \file{http:shop.testco.internal:8080/wp-json/wc/v3/orders} an HTTP endpoint,
+\file{sql:orders} a table. Because the ids agree, graphs from different sources merge by id
+(\cmd{optum merge}): the edge the code says should exist and the edge the observer saw happen land
+on the same two nodes.
+
+Edges have kinds (\emph{calls}, \emph{defines}, \emph{sends\_to}, \emph{triggers},
+\emph{reads}, \emph{writes}) and a confidence: \emph{exact} when the source states it, and
+\emph{inferred} when Workshop worked it out.
+
+\section{How it is built}
+
+\begin{description}
+  \item[C++ at the core] Analysis and decisions are written in C++20, in one command,
+        \cmd{optum}. Python is used only for tracers, the test company, adapters and test scripts.
+        The reason is speed and one place for every decision: the Python 3.12 standard library
+        (285,000 lines) graphs in about 0.15 seconds.
+  \item[Adapters in any language] Other languages and tools plug in through a small protocol
+        (\file{docs/protocol.md}). The first adapter reads n8n automation flows.
+  \item[Tested against known answers] Small programs with hand-checked graphs
+        (\file{tests/fixtures/}), real repositories held out of development (the plateau loop),
+        and a whole test company (chapter~\ref{ch:proving}).
+\end{description}
+
+\begin{towrite}
+A tour of the \cmd{optum} commands in the order an engagement uses them, and the repository's
+layout (\file{Core/}, \file{suite/}, \file{testco/}, \file{tests/}, \file{tools/lab/}). The
+layout is being restructured around the observer (chapter~\ref{ch:observers}); write this after
+that lands.
+\end{towrite}
