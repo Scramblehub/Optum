@@ -4,12 +4,13 @@
 #   keepalive   Node requests on one pooled socket (observe-made-by-keepalive)
 #   tls         HTTPS and Postgres over TLS, from Python and Node, read at SSL_write (observe-made-by-tls)
 #   asyncio     Python asyncio clients whose writes happen in the event loop (observe-made-by-asyncio)
-# usage: tools/lab/check_made_by_more.sh keepalive|tls|asyncio
+#   fetch       Node fetch (undici), written from undici's async code (observe-made-by-fetch)
+# usage: tools/lab/check_made_by_more.sh keepalive|tls|asyncio|fetch
 # The processes run under their own names (agentnode, agentpy3: hard links of node and python3.12,
 # NODE_NAME / PY_NAME) so that probes on other sessions' node and python3 processes stay apart.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-CASE=${1:?keepalive|tls|asyncio}
+CASE=${1:?keepalive|tls|asyncio|fetch}
 F="$PWD/tests/fixtures/observe-made-by-$CASE"
 NODE=~/node20/bin/${NODE_NAME:-agentnode}
 PY=${PY_NAME:-agentpy3}
@@ -35,7 +36,7 @@ case $CASE in
     "$PY" "$F/server.py" & PIDS="$!"
     sleep 1
     PYTHONPERFSUPPORT=1 "$PY" "$F/client.py" ;;
-  keepalive)
+  keepalive|fetch)
     "$NODE" "$F/server.js" & PIDS="$!"
     sleep 1
     "$NODE" --log-code "--logfile=$W/v8-%p.log" --no-logfile-per-isolate "$F/client.js" ;;
