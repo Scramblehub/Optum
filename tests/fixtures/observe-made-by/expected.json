@@ -1,5 +1,5 @@
 {
- "about": "Who made each request, and who handled it: the function, in its own language, behind every HTTP request and SQL statement a process sent, and the function that answered each HTTP request on the server (testco/observe/ebpf/made_by.bt). client.py posts to service.js and writes to Postgres; service.js posts to ledger.py.",
+ "about": "Who made each request, and who handled it: the function, in its own language, behind every HTTP request and SQL statement a process sent, and the function that answered each HTTP request on the server (Core/observe/made_by/made_by.bt). client.py posts to service.js and writes to Postgres; service.js posts to ledger.py.",
  "edges": [
   [
    "py:client.push_order",

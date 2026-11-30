@@ -9,7 +9,7 @@
 //
 //   Ruby:  probes ruby:method__entry (class, method, file, line) and ruby:method__return. Ruby 3.2
 //          fires them for Ruby methods only while a call hook is enabled: run with
-//          RUBYOPT=-r testco/observe/ebpf/ruby_probes_on.rb (an empty TracePoint; a runtime option,
+//          RUBYOPT=-r Core/observe/lang/usdt/ruby_probes_on.rb (an empty TracePoint; a runtime option,
 //          no change to the program).
 //   Java:  run with -XX:+DTraceMethodProbes (JDK 21; ExtendedDTraceProbes is gone); probes hotspot:method__entry (thread, class, its
 //          length, method, its length, signature, its length) on libjvm.so

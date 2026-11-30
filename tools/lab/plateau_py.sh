@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # In the lab VM: one Python plateau repository's tests, run twice — under the per-language tracer
-# (Core/tracers/python_trace.py) and under the kernel observer (testco/observe/ebpf/py_calls.bt) —
+# (Core/tracers/python_trace.py) and under the kernel observer (Core/observe/lang/python/py_calls.bt) —
 # and the two traces compared edge by edge. Needs root (bpftrace), CPython 3.12 at /usr/bin/python3.12.
 #
 #   tools/lab/plateau_py.sh NAME ROOT_REL [TEST_ARGS...]
@@ -42,10 +42,10 @@ cd "$REPO"
 PYTEST=("$VENV/bin/python" -m pytest -q -p no:cacheprovider "${ARGS[@]}")
 log "observer"
 t0=$(date +%s)
-sudo BPFTRACE_MAX_STRLEN=120 BPFTRACE_MAX_MAP_KEYS=2000000 bpftrace -q -f json -o "$OUT/$NAME.calls.json" "$OPTUM/testco/observe/ebpf/py_calls.bt" \
+sudo BPFTRACE_MAX_STRLEN=120 BPFTRACE_MAX_MAP_KEYS=2000000 bpftrace -q -f json -o "$OUT/$NAME.calls.json" "$OPTUM/Core/observe/lang/python/py_calls.bt" \
   -c "setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups /usr/bin/env PYTHONPERFSUPPORT=1 HOME=$HOME ${PYTEST[*]}" > "$OUT/$NAME.obs.log" 2>&1 || true
 t1=$(date +%s)
-BPFTRACE_MAX_MAP_KEYS=2000000 "$VENV/bin/python" "$OPTUM/testco/observe/ebpf/py_calls_to_trace.py" "$OUT/$NAME.calls.json" --root "$ROOT" -o "$OUT/$NAME.obs.json" 2> "$OUT/$NAME.conv.log"
+BPFTRACE_MAX_MAP_KEYS=2000000 "$VENV/bin/python" "$OPTUM/Core/observe/lang/python/py_calls_to_trace.py" "$OUT/$NAME.calls.json" --root "$ROOT" -o "$OUT/$NAME.obs.json" 2> "$OUT/$NAME.conv.log"
 t2=$(date +%s)
 if [[ "${REUSE_TRACE:-}" == 1 && -s "$OUT/$NAME.trace.json" ]]; then
   log "tracer: reusing the earlier run"

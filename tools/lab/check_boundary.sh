@@ -18,7 +18,7 @@ run() {
   # boundaries; the addresses are method-table entries, functions' first instructions.
   (cd "$4" && sudo BPFTRACE_MAX_MAP_KEYS=100000 bpftrace --unsafe -q -f json -o "$W/$1.json" "$W/$1.bt" \
      -c "/usr/bin/env PYTHONPERFSUPPORT=1 /usr/bin/python3.12 $2" > /dev/null 2>&1)
-  python3 testco/observe/ebpf/boundary_to_trace.py "$W/$1.json" --ext "$3" --root "$4" -o "$W/$1.edges.json"
+  python3 Core/observe/lang/c_ext/boundary_to_trace.py "$W/$1.json" --ext "$3" --root "$4" -o "$W/$1.edges.json"
   python3 - "$W/$1.edges.json" "$5" "$1" <<'PY' || status=1
 import json, sys
 got = {(e["from"], e["to"], e["count"]) for e in json.load(open(sys.argv[1]))["edges"]}

@@ -9,7 +9,7 @@
 // the tracer's own rules.
 //
 //   sudo BPFTRACE_MAX_STRLEN=80 BPFTRACE_MAP_KEYS_MAX=1000000 bpftrace -f json -o calls.json \
-//        testco/observe/ebpf/py_calls.bt -c 'env PYTHONPERFSUPPORT=1 python -m pytest ...'
+//        Core/observe/lang/python/py_calls.bt -c 'env PYTHONPERFSUPPORT=1 python -m pytest ...'
 //
 // Every call is counted; the converter keeps the ones under the root (the tracer's --root).
 //

@@ -24,7 +24,7 @@ sudo pkill -INT -P $BT bpftrace || true
 wait $BT 2>/dev/null || true
 cd - > /dev/null
 build/release/Core/optum graph "$F" -q -o "$W/graph.json"
-python3 testco/observe/ebpf/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json" 2>/dev/null
+python3 Core/observe/made_by/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json" 2>/dev/null
 python3 - "$W/edges.json" "$F/expected.json" <<'PY'
 import json, sys
 got = {(e["from"], e["to"], e["kind"], e["count"]) for e in json.load(open(sys.argv[1]))["edges"]}

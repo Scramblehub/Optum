@@ -22,7 +22,7 @@ for l in cpp go rust ruby java; do
       # The runtimes' probes are switched on per process: attach to it (-p) while it waits to start.
       if [[ $l == ruby ]]; then
         tools/lab/usdt_probe.sh RUBY "$LIBRUBY" > "$W/$l.bt"
-        RUBYOPT=-r$PWD/testco/observe/ebpf/ruby_probes_on.rb ruby -e "sleep 2.5; load '$W/prog.rb'" > /dev/null & P=$!
+        RUBYOPT=-r$PWD/Core/observe/lang/usdt/ruby_probes_on.rb ruby -e "sleep 2.5; load '$W/prog.rb'" > /dev/null & P=$!
       else
         tools/lab/usdt_probe.sh JAVA "$LIBJVM" > "$W/$l.bt"
         java -XX:+DTraceMethodProbes -cp "$W" Wait > /dev/null & P=$!
@@ -30,12 +30,12 @@ for l in cpp go rust ruby java; do
       sleep 1
       sudo BPFTRACE_MAX_STRLEN=64 timeout 30 bpftrace -q -f json -o "$W/$l.json" -p "$P" "$W/$l.bt" > /dev/null 2>&1 || true
       wait "$P"
-      python3 testco/observe/ebpf/usdt_calls_to_trace.py "$W/$l.json" --runtime "$l" --root "$W" -o "$W/$l.trace.json" ;;
+      python3 Core/observe/lang/usdt/usdt_calls_to_trace.py "$W/$l.json" --runtime "$l" --root "$W" -o "$W/$l.trace.json" ;;
     *)
       B="$W/$l"; [[ $l == go ]] && B="$W/go_prog"
       tools/lab/native_probe.sh "$B" > "$W/$l.bt"
       sudo BPFTRACE_MAX_MAP_KEYS=1000000 bpftrace -q -f json -o "$W/$l.json" "$W/$l.bt" -c "$B" > /dev/null
-      python3 testco/observe/ebpf/native_calls_to_trace.py "$W/$l.json" --binary "$B" --root "$W" --prefix "$l" -o "$W/$l.trace.json" 2>/dev/null ;;
+      python3 Core/observe/lang/native/native_calls_to_trace.py "$W/$l.json" --binary "$B" --root "$W" --prefix "$l" -o "$W/$l.trace.json" 2>/dev/null ;;
   esac
   python3 - "$W/$l.trace.json" "$FIX/expected.json" "$l" <<'PY' || status=1
 import json, re, sys
