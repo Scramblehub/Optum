@@ -20,11 +20,25 @@
       }
       LANG_PY
     } else {
-      // Node: the frame-pointer walk, frames whose function has bytecode.
+      // Node: the frame-pointer walk, frames whose function has bytecode, from the innermost
+      // JavaScript-to-C++ entry still live (made_by.bt), else from rbp.
       $fp = $r->bp;
+      $n = @jn[tid];
+      $found = 0;
+      unroll(8) {
+        if ($found == 0 && $n > 0) {
+          $n = $n - 1;
+          $s = @jfp[tid, $n];
+          if ($s > $r->sp && (*(uint64 *)uptr($s + 8) ^ *(uint64 *)uptr($s + JS_FP_FUNCTION)) == @jret[tid, $n]) {
+            $fp = $s;
+            $found = 1;
+          }
+        }
+      }
       $i = 0;
-      unroll(24) {
-        if ($fp != 0 && $i < 10) {
+      // Node's own streams and fetch (undici) alone are ten frames deep under the program's.
+      unroll(48) {
+        if ($fp != 0 && $i < 24) {
           if ((*(uint64 *)uptr($fp + JS_FP_CONTEXT) & 1) == 1) {
             $sfi = *(uint64 *)uptr(*(uint64 *)uptr($fp + JS_FP_FUNCTION) - JS_TAG + JS_SHARED);
             if ((*(uint64 *)uptr($sfi - JS_TAG + JS_FUNCTION_DATA) & 1) == 1) {

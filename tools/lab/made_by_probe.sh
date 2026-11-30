@@ -6,7 +6,8 @@
 # which is linked statically); a container's, through its root: /proc/<pid>/root/usr/local/lib/libpython3.12.so.1.0
 set -euo pipefail
 D="$(dirname "$0")"
-NODEBIN="$(readlink -f "$1")"
+# A container's binary (/proc/<pid>/root/...) as given: resolving it would leave the container.
+case "$1" in /proc/*) NODEBIN="$1" ;; *) NODEBIN="$(readlink -f "$1")" ;; esac
 O="$(python3 "$D/v8_offsets.py" "$NODEBIN")"
 shift
 get() { python3 -c "import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])" "$O" "$1"; }

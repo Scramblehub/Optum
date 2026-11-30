@@ -147,8 +147,20 @@ def main():
         for name in os.listdir(a.v8_logs):
             m = re.match(r"v8-(\d+)\.log$", name)
             if m:
+                fns = js_fns[m.group(1)]
                 for line in open(os.path.join(a.v8_logs, name), errors="replace"):
-                    if line.startswith("code-creation,"):
+                    # The garbage collector moves functions (a long-running server's, mostly): each
+                    # move logged (sfi-move,from,to), the name follows. The old address is kept too: a
+                    # stack recorded before the move holds it.
+                    if line.startswith("sfi-move,"):
+                        f = line.rstrip("\n").split(",")
+                        try:
+                            frm, to = int(f[1], 16), int(f[2], 16)
+                        except (IndexError, ValueError):
+                            continue
+                        if frm in fns:
+                            fns[to] = fns[frm]
+                    elif line.startswith("code-creation,"):
                         f = line.rstrip("\n").split(",")
                         if len(f) >= 9:
                             try:
@@ -272,13 +284,15 @@ def main():
                 maker = first_own([hstack[(pid, h)][i] for i in sorted(hstack.get((pid, h), {}))]) if h else None
                 if maker:
                     stats["by_the_socket_creating_stack"] += 1
+        # Every request is joined to its response, made by a function of the program or not: a proxy's
+        # (the test company's recorder) forwarded request still names the endpoint its handler answers.
+        if target.startswith("http:"):
+            requests_on[conn].append((int(ns), target))
         if not maker:
             unattributed[target] += 1
             stats["made_by_no_function_of_the_program"] += 1
             continue
         edges[(maker, target, sql_kind if target.startswith("sql:") else "sends_to")] += 1
-        if target.startswith("http:"):
-            requests_on[conn].append((int(ns), target))
     # Each HTTP request joined to the response on the same connection, in order: the endpoint triggers
     # the function that answered.
     for conn, reqs in requests_on.items():

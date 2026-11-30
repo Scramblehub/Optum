@@ -1,0 +1,10 @@
+# Overrides for observing the test company's Node services in the lab VM (tools/lab/observe_testco.sh):
+# each Node process runs JavaScript interpreted only (no Sparkplug, Maglev or TurboFan: every call
+# passes the interpreter's entry, where the JS layer reads its frames; not --jitless, which also turns
+# off WebAssembly, and with it the HTTP parser of Node's fetch) and logs its code objects (--log-code: the functions' names), into
+# the container's /tmp, read from the host through /proc/<pid>/root.
+services:
+  hooks:
+    command: ["node", "--no-opt", "--no-maglev", "--no-sparkplug",
+              "--log-code", "--logfile=/tmp/v8-%p.log", "--no-logfile-per-isolate",
+              "/company/payments_webhook.js"]
