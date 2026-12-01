@@ -1,0 +1,23 @@
+{
+ "about": "Who made each request over TLS: read as plaintext at SSL_write (client.py: ssl module and libpq; node_client.js: node's own OpenSSL, one keep-alive socket).",
+ "edges": [
+  [
+   "py:client.push_order",
+   "http:127.0.0.1:9111/api/invoices",
+   "sends_to",
+   3
+  ],
+  [
+   "py:client.record_order",
+   "sql:orders",
+   "writes",
+   3
+  ],
+  [
+   "js:node_client.js#postInvoice",
+   "http:127.0.0.1:9111/ledger",
+   "sends_to",
+   3
+  ]
+ ]
+}
