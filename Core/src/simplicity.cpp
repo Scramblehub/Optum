@@ -1,4 +1,5 @@
 #include "optum/simplicity.hpp"
+#include "optum/infer.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -122,21 +123,18 @@ void each_record(const fs::path& dir, F&& visit) {
     std::ifstream in(f);
     if (!in) throw IrError(f.string() + ": cannot open");
     std::string line;
-    std::size_t lineno = 0;
+    std::size_t lineno = 0, skipped = 0, first_skipped = 0;
     while (std::getline(in, line)) {
       ++lineno;
       if (line.find_first_not_of(" \t\r\n") == std::string::npos) continue;
-      json r;
-      try {
-        r = json::parse(line);
-      } catch (const json::exception& e) {
-        throw IrError(f.string() + ":" + std::to_string(lineno) + ": invalid JSON: " + e.what());
-      }
-      if (!r.is_object() || !r.contains("tool") || !r["tool"].is_string()) {
-        throw IrError(f.string() + ":" + std::to_string(lineno) + ": a recording needs a \"tool\"");
+      json r = json::parse(line, nullptr, false);
+      if (r.is_discarded() || !r.is_object() || !r.contains("tool") || !r["tool"].is_string()) {
+        if (!skipped++) first_skipped = lineno;  // cut short or garbled: skipped, said once
+        continue;
       }
       visit(r, f);
     }
+    note_skipped_lines(f, skipped, first_skipped);
   }
 }
 

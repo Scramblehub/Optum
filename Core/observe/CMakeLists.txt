@@ -1,0 +1,37 @@
+# optum-observe: the kernel observer (docs/plans/kernel-observer.md). Built only where its toolchain
+# is: clang (for the eBPF programs), bpftool (the kernel's types and the skeleton), libbpf's headers.
+find_program(OPTUM_CLANG clang)
+find_program(OPTUM_BPFTOOL bpftool PATHS /usr/sbin /sbin)
+find_path(OPTUM_LIBBPF_INCLUDE bpf/libbpf.h)
+find_library(OPTUM_LIBBPF bpf)
+find_library(OPTUM_LIBELF elf)
+find_package(ZLIB)
+if(NOT (OPTUM_CLANG AND OPTUM_BPFTOOL AND OPTUM_LIBBPF_INCLUDE AND OPTUM_LIBBPF AND OPTUM_LIBELF AND ZLIB_FOUND)
+   OR NOT EXISTS /sys/kernel/btf/vmlinux)
+  message(STATUS "optum-observe: not built (needs clang, bpftool, libbpf-dev, libelf-dev, zlib and a kernel with BTF)")
+  return()
+endif()
+message(STATUS "optum-observe: built")
+
+set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
+file(MAKE_DIRECTORY ${GEN})
+add_custom_command(OUTPUT ${GEN}/vmlinux.h
+  COMMAND ${OPTUM_BPFTOOL} btf dump file /sys/kernel/btf/vmlinux format c > ${GEN}/vmlinux.h
+  COMMENT "the kernel's types (vmlinux.h), for CO-RE")
+add_custom_command(OUTPUT ${GEN}/observe.bpf.o
+  COMMAND ${OPTUM_CLANG} -g -O2 -target bpf -D__TARGET_ARCH_x86 -I${GEN} -I${OPTUM_LIBBPF_INCLUDE}
+          -c ${CMAKE_CURRENT_SOURCE_DIR}/bpf/observe.bpf.c -o ${GEN}/observe.bpf.o
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bpf/observe.bpf.c ${GEN}/vmlinux.h
+  COMMENT "the eBPF programs")
+add_custom_command(OUTPUT ${GEN}/observe.skel.h
+  COMMAND ${OPTUM_BPFTOOL} gen skeleton ${GEN}/observe.bpf.o > ${GEN}/observe.skel.h
+  DEPENDS ${GEN}/observe.bpf.o
+  COMMENT "the loader's skeleton")
+add_custom_target(optum_observe_bpf DEPENDS ${GEN}/observe.skel.h)
+
+add_executable(optum-observe observe.cpp)
+add_dependencies(optum-observe optum_observe_bpf)
+target_include_directories(optum-observe PRIVATE ${GEN} ${OPTUM_LIBBPF_INCLUDE})
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+target_link_libraries(optum-observe PRIVATE nlohmann_json::nlohmann_json ${OPTUM_LIBBPF} ${OPTUM_LIBELF} ZLIB::ZLIB OpenSSL::Crypto)
+target_compile_features(optum-observe PRIVATE cxx_std_20)

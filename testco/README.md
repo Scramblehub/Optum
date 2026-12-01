@@ -427,6 +427,33 @@ The drill:
    names them: the audits, the lists service's log, the recordings, and its own files. All were 0 on
    the last run.
 
+## The exit drill (`testco/exit_drill.py`)
+
+Can the company run what Optum built without Optum? The drill hands over everything and proves it.
+- **The bundle:**
+  - each owned and generated service's code and migrations;
+  - the platform library;
+  - a dump of each database;
+  - the audit chains, with a standalone verifier;
+  - a compose file and a runbook;
+  - a manifest of hashes.
+  
+  The customer fills in its own secrets in `.env`.
+- **The clean room:** the bundle is unpacked somewhere new and run as its own project and network.
+  It's checked for:
+  - nothing pointing back to Optum or holding a secret;
+  - every table restored identically;
+  - every audit chain verifying with its head matching;
+  - every service running and serving its data.
+
+```sh
+python3 testco/exit_drill.py    # testco/data/exit/<run>/: bundle.tar.gz, MANIFEST.json, report.json
+```
+
+Its first run found the owned services importing the company's `common.py`, which kept credentials
+in code. They now read their configuration from the environment, as the generated services do, and
+refuse to start without their secrets.
+
 ## Recording real SaaS: the egress recorder
 
 For the [SaaS plateau loop](../docs/plans/saas-plateau.md), calls to real SaaS on the internet go

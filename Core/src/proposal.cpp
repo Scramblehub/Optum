@@ -266,10 +266,11 @@ ojson build_proposal(const ProposalInputs& in) {
       warnings.push_back(svc + " replaces " + comp + ", which the before model doesn't have");
 
   // ----------------------------------------------------------------------------------- today
-  std::set<std::string> paid, used;
+  std::set<std::string> paid, used, unobserved;
   for (const auto& p : member(member(simp, "services_paid_for"), "paid")) {
     paid.insert(str(p, "system"));
     if (member(p, "used").is_boolean() && p["used"].get<bool>()) used.insert(str(p, "system"));
+    if (!member(p, "used").is_boolean()) unobserved.insert(str(p, "system"));  // no recordings: unknown, never "unused"
   }
   std::map<std::string, std::string> retired_earlier;  // system -> since
   for (const auto& r : member(member(simp, "services_paid_for"), "retired")) retired_earlier[str(r, "system")] = str(r, "since");
@@ -289,6 +290,9 @@ ojson build_proposal(const ProposalInputs& in) {
                                       : retired_earlier.count(name) ? "retired earlier (" + retired_earlier[name] + ")"
                                                                     : "kept"}});
   }
+  if (!member(before, "window").is_array() || member(before, "window").empty() || member(before, "window")[0].is_null())
+    warnings.push_back("the before model has no recordings: nothing about use was observed, so whether each system is used, and "
+                       "every traffic figure, is unknown. Record a window before retiring anything");
   for (const auto& r : retire)
     if (!system_names.count(r)) warnings.push_back("the stage retires " + r + ", which the before model doesn't name");
 
@@ -393,8 +397,10 @@ ojson build_proposal(const ProposalInputs& in) {
   for (const auto& r : in.retire)
     deltas.push_back({{"kind", "system retired"},
                       {"subject", r},
-                      {"detail", paid.count(r) ? (used.count(r) ? "a paid subscription, in use" : "a paid subscription, unused in the window")
-                                               : "not a declared subscription"},
+                      {"detail", !paid.count(r)        ? "not a declared subscription"
+                                 : used.count(r)       ? "a paid subscription, in use"
+                                 : unobserved.count(r) ? "a paid subscription; its use wasn't observed (no recordings)"
+                                                       : "a paid subscription, unused in the window"},
                       {"evidence", "the stage's retirements; the deployment"}});
   for (const auto& c : today_components)
     if (c["fate"].get<std::string>().rfind("replaced by ", 0) == 0)

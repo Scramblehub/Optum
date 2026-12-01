@@ -35,6 +35,16 @@ with tempfile.TemporaryDirectory() as d:
     p = run("replay", "prepare", "--model", model, "--recordings", os.path.join(FIX, "recordings"), "--deployment", DEP,
             "--target", "n8n:orders-to-accounting", "-o", mirror)
     check(p.returncode == 0, f"mirror prepared: {p.stderr}")
+    # W5: --plan takes the plan's target and case kind; the same mirror, and a contrary --case refused.
+    m2 = os.path.join(d, "mirror2.json")
+    p2 = run("replay", "prepare", "--model", model, "--recordings", os.path.join(FIX, "recordings"), "--deployment", DEP, "--plan", plan, "-o", m2)
+    check(p2.returncode == 0 and json.load(open(m2)) == json.load(open(mirror)), f"--plan alone: the same mirror: {p2.stderr}")
+    p3 = run("replay", "prepare", "--model", model, "--recordings", os.path.join(FIX, "recordings"), "--deployment", DEP, "--plan", plan,
+             "--case", "crm contacts")
+    check(p3.returncode != 0 and "plan's unit of work" in p3.stderr, f"a --case against the plan's refused: {p3.returncode} {p3.stderr}")
+    p4 = run("replay", "prepare", "--model", model, "--recordings", os.path.join(FIX, "recordings"), "--deployment", DEP, "--plan", plan,
+             "--target", "py:something_else")
+    check(p4.returncode != 0 and "isn't the plan's" in p4.stderr, f"a target against the plan's refused: {p4.returncode} {p4.stderr}")
     # The fixture records no tax search (the n8n flow used a fixed id); the answer looks the tax up by
     # name, so the mirror needs that read, as recorded from the system (a client looked it up).
     m = json.load(open(mirror))

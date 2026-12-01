@@ -253,6 +253,12 @@ ojson generate_service(const GenerateInputs& in) {
     throw IrError("generate: the plan's questions need answers first:" + list);
   }
   if (ans.value("target", "") != target) throw IrError("generate: the answers are for " + ans.value("target", "?") + ", not " + target);
+  // A call the plan couldn't tie to a case, answered "part of the work", isn't in the plan's steps:
+  // generating without it would leave that work undone. Plan again with the step held.
+  for (const auto& [about, an] : ans["answers"].items())
+    if (about.rfind("untied: ", 0) == 0 && an.value("decision", "").find("unrelated") == std::string::npos)
+      throw IrError("generate: \"" + about.substr(8) + "\" is answered as part of the work, but the plan has no step for it: "
+                    "plan the service again with that call tied to the case (optum plan-service), then generate");
   for (const auto& [about, an] : ans["answers"].items()) {
     if (about.rfind("path: ", 0) == 0 && !an.contains("decision")) {
       throw IrError("generate: the answer to \"" + about + "\" needs a decision (what the replacement does on that path)");
@@ -295,6 +301,7 @@ ojson generate_service(const GenerateInputs& in) {
                          "# !! only: never run this for a real company; a real plan needs two people's approval.\n" : "")
      << "# Answers: " << sha16(ans.dump()) << "\n";
   for (const auto& [about, an] : ans["answers"].items()) {
+    if (about.rfind("untied: ", 0) == 0) py << "# Left out, answered unrelated: " << about.substr(8) << ": " << an.value("why", "") << "\n";
     if (about.rfind("path: ", 0) == 0) py << "# Path answered: " << about.substr(6) << "\n#   -> " << an["decision"].get<std::string>() << ": " << an.value("why", "") << "\n";
   }
   py
@@ -364,6 +371,7 @@ ojson generate_service(const GenerateInputs& in) {
 
   // Helpers for what the plan saw, each emitted only where a step needs it.
   bool any_only_if = false, any_query = false, any_norm = false;
+  for (const auto& [about, an] : answers.items()) any_only_if = any_only_if || (an.is_object() && an.contains("when_not_found") && an["when_not_found"] != "create");
   for (const auto& st : plan["steps"]) {
     any_only_if = any_only_if || st.contains("only_if");
     for (const auto& f : st["fields"]) {
@@ -373,6 +381,16 @@ ojson generate_service(const GenerateInputs& in) {
   }
   const json& trig = answers["trigger"];
   const bool poll = trig.contains("poll");
+  bool any_value_if = false;
+  for (const auto& st : plan["steps"]) any_value_if = any_value_if || (st.contains("only_if") && st["only_if"].contains("field"));
+  if (any_value_if) {
+    py << "def value_at(get):\n"
+       << "    \"\"\"A value in a read's answer, or None where the answer doesn't hold it.\"\"\"\n"
+       << "    try:\n"
+       << "        return get()\n"
+       << "    except (KeyError, IndexError, TypeError):\n"
+       << "        return None\n\n\n";
+  }
   if (any_only_if) {
     py << "def found(result):\n"
        << "    \"\"\"Whether a read found anything (the plan's rule): a count above zero; a list, bare or wrapped under\n"
@@ -498,9 +516,18 @@ ojson generate_service(const GenerateInputs& in) {
         for (const auto& o : plan["steps"]) {
           if (o.contains("only_if") && o["only_if"]["step"].get<long>() == only_if) names += "r" + std::to_string(o["n"].get<long>()) + " = ";
         }
-        py << "    " << names << "None\n"
-           << "    # Only if step " << only_if << " found nothing (plan: " << st["only_if"]["support"].get<std::string>() << ")\n"
-           << "    if not found(r" << only_if << "):\n";
+        py << "    " << names << "None\n";
+        if (st["only_if"].contains("field")) {
+          // A value of another read's answer decides it (the CRM's tier is "vip"); a missing value is not that value.
+          const std::string field = st["only_if"]["field"].get<std::string>();
+          py << "    # Only if step " << only_if << " answered " << field << " = " << st["only_if"]["equals"].dump()
+             << " (plan: " << st["only_if"]["support"].get<std::string>() << ")\n"
+             << "    if value_at(lambda: " << py_access("step" + std::to_string(only_if) + ".result." + field, singular, "") << ") == "
+             << py_literal(st["only_if"]["equals"]) << ":\n";
+        } else {
+          py << "    # Only if step " << only_if << " found nothing (plan: " << st["only_if"]["support"].get<std::string>() << ")\n"
+             << "    if not found(r" << only_if << "):\n";
+        }
         open_only_if = only_if;
       }
       ind = "        ";
@@ -515,6 +542,15 @@ ojson generate_service(const GenerateInputs& in) {
     if (in_guard && !guarded.count(n)) in_guard = false;
     if (in_guard && !only_if) ind = "        ";
     py << ind << "# Step " << n << ": " << label << " (" << sys << ", " << st["access"].get<std::string>() << ")\n";
+    const bool loop = st.contains("for_each");
+    if (loop) {
+      // Once per item of a list of the case (the plan: made once per item in every case).
+      const std::string over = st["for_each"]["over"].get<std::string>();
+      py << ind << "#   once per item of " << over << " (plan: " << st["for_each"]["support"].get<std::string>() << ")\n"
+         << ind << "r" << n << " = []\n"
+         << ind << "for it in " << py_access(over, singular, "") << ":\n";
+      ind += "    ";
+    }
     Shape root;
     for (const auto& f : st["fields"]) {
       const std::string path = f["path"].get<std::string>();
@@ -590,8 +626,9 @@ ojson generate_service(const GenerateInputs& in) {
                      std::to_string(n) + " = [write(case_id, " + std::to_string(n) + ", " + json("create " + c["model"].get<std::string>()).dump() +
                      ", " + vals + ", lambda: call_" + c["system"].get<std::string>() + "(" + json(c["model"].get<std::string>()).dump() +
                      ", \"create\", [" + vals + "]))]\n";
-          } else {
-            after += ind + "if not r" + std::to_string(n) + ":  # answer: stop and alert\n" + ind + "    raise NotFound(" +
+          } else if (after.find("if not found(r" + std::to_string(n) + "):") == std::string::npos) {
+            // found(): the plan's rule for "found nothing" ({"items": []} is a dict, and truthy). Once per lookup.
+            after += ind + "if not found(r" + std::to_string(n) + "):  # answer: stop and alert\n" + ind + "    raise NotFound(" +
                      json(about).dump() + ")\n";
           }
         }
@@ -642,11 +679,14 @@ ojson generate_service(const GenerateInputs& in) {
       if (!query.empty()) py << ind << "q" << n << " = " << query << "\n";
       if (!headers.empty()) py << ind << "h" << n << " = " << headers << "\n";
     }
+    const std::string assign = loop ? "r" + std::to_string(n) + ".append(" : "r" + std::to_string(n) + " = ";
+    const std::string close = loop ? ")" : "";
     if (st["access"] == "write") {
-      py << ind << "r" << n << " = write(case_id, " << n << ", " << json(label).dump() << ", p" << n << ", lambda: " << call << ")\n";
+      py << ind << assign << "write(case_id, " << n << ", " << json(label).dump() << ", p" << n << ", lambda: " << call << ")" << close << "\n";
     } else {
-      py << ind << "r" << n << " = " << call << "\n";
+      py << ind << assign << call << close << "\n";
     }
+    if (loop) ind = ind.substr(4);
     py << after;
   }
   py << "    return {\"case\": str(case_id), \"shadow\": SHADOW}\n\n\n";

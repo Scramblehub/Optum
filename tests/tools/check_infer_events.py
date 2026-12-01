@@ -50,7 +50,16 @@ with tempfile.TemporaryDirectory() as d:
     own = json.load(open(os.path.join(d, "specs2", "stripe.spec.json")))["own_writes"]
     check(own["observed"] is False and "never show" in own["note"], "without a feed, the blind spot is named")
 
+# A recording cut short mid-write (the recorder stopped): the line is skipped and said, never fatal.
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(os.path.join(d, "rec"))
+    good = rec("2026-11-20T10:00:00Z", "POST", "/v1/subscriptions", {"id": "sub_1", "status": "active"}, "req_1")
+    with open(os.path.join(d, "rec", "stripe.jsonl"), "w") as f:
+        f.write(json.dumps(good) + "\n" + json.dumps(good)[:40] + "\n")
+    r = subprocess.run([OPTUM, "infer", os.path.join(d, "rec"), "-o", os.path.join(d, "s"), "-q"], capture_output=True, text=True)
+    check(r.returncode == 0 and "1 unreadable line skipped" in r.stderr and "line 2" in r.stderr, f"a cut-short line skipped: {r.returncode} {r.stderr}")
+
 if fails:
     print("FAIL:\n  " + "\n  ".join(fails))
     sys.exit(1)
-print("infer --events: four causes told apart, statuses from events, the blind spot named without a feed")
+print("infer --events: four causes told apart, statuses from events, the blind spot named without a feed; a cut-short line skipped")
