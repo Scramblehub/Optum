@@ -19,6 +19,10 @@ WANTED = {
     "heap_object_tag": "v8dbg_HeapObjectTag",
     "smi_shift": "v8dbg_SmiShiftSize",
 }
+# V8 12.4 (Node 22) stopped publishing SharedFunctionInfo's function_data: in builds with V8's sandbox it
+# is split in two (trusted and untrusted). Node builds without the sandbox, where the field is unchanged:
+# the one slot before name_or_scope_info (as in Node 20: 8, then 16).
+FALLBACK = {"function_data": ("v8dbg_class_SharedFunctionInfo__name_or_scope_info__Tagged_Object_", -8)}
 binary = sys.argv[1]
 syms = {}
 for line in subprocess.run(["nm", binary], capture_output=True, text=True, check=True).stdout.splitlines():
@@ -33,13 +37,15 @@ for line in subprocess.run(["readelf", "-SW", binary], capture_output=True, text
 data = open(binary, "rb")
 out = {}
 for key, name in WANTED.items():
-    addr = syms.get(name)
+    addr, adjust = syms.get(name), 0
+    if addr is None and key in FALLBACK:
+        addr, adjust = syms.get(FALLBACK[key][0]), FALLBACK[key][1]
     if addr is None:
         sys.exit(f"{binary}: no {name} (built without V8's post-mortem metadata?)")
     for sname, vaddr, off, size in sections:
         if vaddr <= addr < vaddr + size and sname != ".bss":
             data.seek(off + addr - vaddr)
-            out[key] = int.from_bytes(data.read(4), "little", signed=True)
+            out[key] = int.from_bytes(data.read(4), "little", signed=True) + adjust
             break
     else:
         sys.exit(f"{binary}: {name} isn't in a section with data")
