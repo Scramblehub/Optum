@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""made_by.bt's records (bpftrace -f json) into edges from the function that made each request to what
+it reached, and from each HTTP endpoint to the function that handled it on the server: `py:client.push_order -> http:127.0.0.1:8901/api/invoices`, `py:client.record_order ->
+sql:orders`, `js:service.js#saveInvoice -> http:127.0.0.1:8902/ledger` (kind sends_to), and
+`http:127.0.0.1:8901/api/invoices -> js:service.js#handleInvoice` (kind triggers). Node ids as Optum's
+graph names them (docs/ir.md), so the edges join the static graph's http: and sql: nodes.
+
+The handler: the function writing the response (a write starting "HTTP/1."), joined to the request it
+answers by the connection: the request's local address and port are the response's remote ones, and
+the other way round; on a connection carrying several requests, the n-th response answers the n-th
+request. Both ends must be observed (their processes in made_by.bt's scope).
+
+The function: of the frames recorded at the write (16 for Python, 10 for Node), the nearest that is the
+program's own (under --root, outside node_modules and site-packages). A write with none on its stack
+(Node writes a request later, from its event loop, once the connection is up) is credited to the
+function that opened the connection, whose stack was recorded at connect (inside http.request()):
+exact for a connection per request; with keep-alive, the function that opened it. Node defers even
+the connect (to its next tick), so the last resort is the stack that created the socket's libuv handle,
+synchronously inside http.request() (uv_tcp_init_ex), followed to the descriptor through
+uv_tcp_connect and the connect system call. Counted apart in stats (by_the_writing_stack,
+by_the_connecting_stack, by_the_socket_creating_stack); one with none is left unattributed.
+
+    python3 made_by_to_trace.py out.json --root DIR [--v8-logs DIR --graph GRAPH.json] -o edges.json
+
+--v8-logs and --graph name JavaScript functions: V8's code log per process (node --log-code
+--logfile=DIR/v8-%p.log --no-logfile-per-isolate) and the graph of the same source (optum graph).
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import socket
+import struct
+import sys
+
+HTTP = re.compile(rb"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+) HTTP/1\.[01]")
+TABLE = re.compile(r"\b(?:into|update|from|join)\s+([A-Za-z_][\w.]*)", re.I)
+ID_SEGMENT = re.compile(r"^(\d+|[0-9a-f]{8}-[0-9a-f-]{27,})$", re.I)  # numbers and UUIDs, as infer templates them
+
+
+def unescape(s):
+    """bpftrace's %r: printable bytes as they are, the rest as \\xNN."""
+    out, i = bytearray(), 0
+    while i < len(s):
+        if s[i] == "\\" and s[i + 1:i + 2] == "x":
+            out.append(int(s[i + 2:i + 4], 16))
+            i += 4
+        else:
+            out += s[i].encode("latin-1", "replace")
+            i += 1
+    return bytes(out)
+
+
+def package_base(root):
+    base = os.path.realpath(root)
+    while os.path.exists(os.path.join(base, "__init__.py")) and os.path.dirname(base) != base:
+        base = os.path.dirname(base)
+    return base
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("records")
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--v8-logs")
+    ap.add_argument("--graph")
+    ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--ir", help="also write the edges as an Optum graph (docs/ir.md), to merge with the static one")
+    a = ap.parse_args()
+    root = os.path.realpath(a.root)
+    base = package_base(root)
+
+    maps, printfs = {}, []
+    for line in open(a.records):
+        d = json.loads(line)
+        if d.get("type") == "map":
+            maps.update(d["data"])
+        elif d.get("type") == "printf":
+            printfs.append(d["data"])
+    stack, cstack = collections.defaultdict(dict), collections.defaultdict(dict)
+    for k, v in maps.get("@stack", {}).items():
+        pid, tid, ns, i = k.split(",")
+        stack[(pid, tid, ns)][int(i)] = int(v)
+    for k, v in maps.get("@cstack", {}).items():
+        pid, tid, fd, i = k.split(",")
+        cstack[(pid, fd)][int(i)] = int(v)
+    hstack = collections.defaultdict(dict)  # Node: the stack at each socket handle's creation
+    for k, v in maps.get("@hstack", {}).items():
+        pid, tid, h, i = k.split(",")
+        hstack[(pid, h)][int(i)] = int(v)
+    fdhandle = {tuple(k.split(",")): str(v) for k, v in maps.get("@fdhandle", {}).items()}
+    pyq, pyf = maps.get("@pyq", {}), maps.get("@pyf", {})
+    peers = {}
+    for k, v in maps.get("@peer", {}).items():
+        pid, fd = k.split(",")
+        port, addr = v if isinstance(v, list) else (v["0"], v["1"])
+        peers[(pid, fd)] = f"{socket.inet_ntoa(struct.pack('<I', int(addr)))}:{port}"
+
+    def own(path):
+        path = os.path.realpath(path[7:] if path.startswith("file://") else path)
+        if not path.startswith(root + os.sep) or "/node_modules/" in path or "/site-packages/" in path:
+            return None
+        return path
+
+    def py_node(code):
+        f, q = pyf.get(str(code), ""), pyq.get(str(code), "")
+        path = own(f) if f else None
+        if not path or not path.endswith(".py"):
+            return None
+        mod = os.path.relpath(path, base)[:-3].replace(os.sep, ".")
+        mod = mod[: -len(".__init__")] if mod.endswith(".__init__") else mod
+        if q == "<module>":
+            return "py:" + mod
+        q = re.sub(r"(\.)?<[^>]*>$", "", re.sub(r"\.<locals>", "", q))
+        return "py:" + mod + ("." + q if q else "")
+
+    # JavaScript: each process's functions from V8's log, mapped to the graph by the lines that enclose them.
+    js_fns, spans = collections.defaultdict(dict), collections.defaultdict(list)
+    if a.v8_logs:
+        for name in os.listdir(a.v8_logs):
+            m = re.match(r"v8-(\d+)\.log$", name)
+            if m:
+                for line in open(os.path.join(a.v8_logs, name), errors="replace"):
+                    if line.startswith("code-creation,"):
+                        f = line.rstrip("\n").split(",")
+                        if len(f) >= 9:
+                            try:
+                                js_fns[m.group(1)][int(f[7], 16)] = f[6].strip()
+                            except ValueError:
+                                pass
+    if a.graph:
+        for n in json.load(open(a.graph))["nodes"]:
+            if n.get("frontend") == "js" and "loc" in n and n["kind"] in ("function", "module"):
+                spans[n["loc"]["file"]].append((n["loc"].get("line", 1), n["loc"].get("end_line", 10**9), n["id"]))
+
+    def js_node(pid, sfi):
+        text = js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi)
+        m = re.match(r"^(.*?)\s*(\S+):(\d+):(\d+)$", text or "")
+        path = own(m.group(2)) if m else None
+        if not path:
+            return None
+        rel, line, best = os.path.relpath(path, root), int(m.group(3)), None
+        for s, e, i in spans.get(rel, []):
+            if s <= line <= e and (best is None or s >= best[0]):
+                best = (s, i)
+        return best[1] if best else None
+
+    edges, stats = collections.Counter(), collections.Counter()
+    unattributed = collections.Counter()
+    requests_on, responses_on = collections.defaultdict(list), collections.defaultdict(list)  # connection -> [(time, ...)]
+    sql_kind = None
+    for head, data in zip(printfs[::2], printfs[1::2]):
+        _, lang, pid, tid, ns, fd, la, lp, ra, rp = head.split()
+        conn = (la, lp, ra, rp)  # this end's view: local, remote
+        raw = unescape(data.rstrip("\n").lstrip(" "))
+        # What the write reached.
+        m = HTTP.match(raw)
+        response = raw.startswith(b"HTTP/1.")
+        if response:
+            target = None
+        elif m:
+            method, path = m.group(1).decode(), m.group(2).decode().split("?")[0]
+            host_m = re.search(rb"\r\n[Hh]ost: *([^\r\n]+)", raw)
+            host = host_m.group(1).decode() if host_m else peers.get((pid, fd), "unknown")
+            segs = ["{}" if ID_SEGMENT.match(s) else s for s in path.split("/")]
+            target = "http:" + host.lower() + "/".join(segs).rstrip("/")
+        elif raw[:1] in (b"Q", b"P") and not response:
+            n = struct.unpack(">I", raw[1:5])[0] if len(raw) >= 5 else 0
+            text = raw[5:5 + max(n - 4, 0)].split(b"\0")[-2 if raw[:1] == b"P" else 0].decode("utf-8", "replace") if raw[:1] == b"P" \
+                else raw[5:5 + max(n - 5, 0)].decode("utf-8", "replace")
+            t = TABLE.search(text)
+            if not t:
+                stats["sql_without_a_table"] += 1  # BEGIN, COMMIT, SET...
+                continue
+            target = "sql:" + re.sub(r"^(public|dbo|main)\.", "", t.group(1), flags=re.I)
+            sql_kind = "reads" if re.match(r"\s*(select|with)\b", text, re.I) else "writes"
+        else:
+            continue
+        # Who made it: the nearest frame that is the program's own.
+        def first_own(frames):
+            for fr in frames:
+                n = py_node(fr) if lang == "py" else js_node(pid, fr)
+                if n:
+                    return n
+            return None
+
+        maker = first_own([stack[(pid, tid, ns)][i] for i in sorted(stack.get((pid, tid, ns), {}))])
+        if response:
+            # The handler: whoever is writing the response (a server writes it in its own handler).
+            responses_on[(conn[2], conn[3], conn[0], conn[1])].append((int(ns), maker))  # keyed by the client's view
+            stats["responses"] += 1
+            continue
+        stats["requests"] += 1
+        if maker:
+            stats["by_the_writing_stack"] += 1
+        else:
+            # Written later (Node's event loop): who opened the connection.
+            maker = first_own([cstack[(pid, fd)][i] for i in sorted(cstack.get((pid, fd), {}))])
+            if maker:
+                stats["by_the_connecting_stack"] += 1
+            else:
+                h = fdhandle.get((pid, fd))
+                maker = first_own([hstack[(pid, h)][i] for i in sorted(hstack.get((pid, h), {}))]) if h else None
+                if maker:
+                    stats["by_the_socket_creating_stack"] += 1
+        if not maker:
+            unattributed[target] += 1
+            stats["made_by_no_function_of_the_program"] += 1
+            continue
+        edges[(maker, target, sql_kind if target.startswith("sql:") else "sends_to")] += 1
+        if target.startswith("http:"):
+            requests_on[conn].append((int(ns), target))
+    # Each HTTP request joined to the response on the same connection, in order: the endpoint triggers
+    # the function that answered.
+    for conn, reqs in requests_on.items():
+        resps = sorted(responses_on.get(conn, []))
+        for (t_req, target), (t_resp, handler) in zip(sorted(reqs), resps):
+            if handler:
+                edges[(target, handler, "triggers")] += 1
+                stats["requests_joined_to_their_handler"] += 1
+            else:
+                stats["responses_by_no_function_of_the_program"] += 1
+    json.dump({"observed_by": "eBPF (made_by.bt): the function running when each request (or response) was written", "stats": dict(stats),
+               "edges": [{"from": f, "to": t, "kind": k, "count": n} for (f, t, k), n in sorted(edges.items())],
+               "unattributed": [{"to": t, "count": n} for t, n in sorted(unattributed.items())]}, open(a.out, "w"), indent=1)
+    if a.ir:
+        # As an Optum graph: functions, http: endpoints (external) and sql: tables (stores), with the
+        # observed edges, so `optum merge static.json observed.json` adds them to the static graph.
+        kind_of = lambda i: "external" if i.startswith("http:") else "store" if i.startswith("sql:") else "function"  # noqa: E731
+        ids = sorted({x for f, t, _ in edges for x in (f, t)})
+        json.dump({"ir_version": "0.1.0", "source": root,
+                   "nodes": [{"id": i, "kind": kind_of(i), "name": i.split(":", 1)[1], "confidence": "observed", "frontend": "observe"}
+                             for i in ids],
+                   "edges": [{"from": f, "to": t, "kind": k, "confidence": "observed", "frontend": "observe",
+                              "attrs": {"count": n, "via": "observed: the function running when it was written"}}
+                             for (f, t, k), n in sorted(edges.items())]}, open(a.ir, "w"), indent=1)
+    print(json.dumps(dict(stats)), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
