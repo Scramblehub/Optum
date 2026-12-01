@@ -209,3 +209,11 @@ TEST_CASE("link: a declared id on a source whose name has dots") {
                      opt);
   CHECK(together(r, "acc.partners", 7, "acc.invoices", 70));
 }
+
+TEST_CASE("link: a phone with its trunk digit in brackets after the country code") {
+  LinkOptions opt;
+  const auto r = run({src("crm", json::parse(R"([{"id": "c1", "phone": "+44 (0)7700 900123"}])")),
+                      src("shop", json::parse(R"([{"id": 9, "phone": "+447700900123"}])"))},
+                     opt);
+  CHECK(together(r, "crm", "c1", "shop", 9));
+}

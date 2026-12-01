@@ -22,10 +22,23 @@ import sys
 
 import requests
 
-sys.path.insert(0, "/company")
 sys.path.insert(0, "/platform")  # Core/platform/python: the platform standards (storage, idempotency, audit, migrations)
 from optum_platform import Platform  # noqa: E402
-from common import ACCOUNTING, ACCOUNTING_DB, ACCOUNTING_PASSWORD, SHOP, SHOP_AUTH  # noqa: E402
+
+# --- configuration: from the environment (the URLs default to the tools' internal names; secrets
+# only from the environment, never in code, so the service can be handed over as it is)
+def _secret(name):
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"{name} isn't set: secrets come from the environment")
+    return value
+
+
+SHOP = os.environ.get("SHOP_URL", "http://shop.testco.internal:8080/wp-json/wc/v3")
+SHOP_AUTH = (os.environ.get("SHOP_USER", "admin"), _secret("SHOP_PASSWORD"))
+ACCOUNTING = os.environ.get("ACCOUNTING_URL", "http://accounting.testco.internal:8069/jsonrpc")
+ACCOUNTING_DB = os.environ.get("ACCOUNTING_DB", "testco")
+ACCOUNTING_PASSWORD = _secret("ACCOUNTING_PASSWORD")
 
 STATE = "/data/stage1"
 ACTOR = "orders-service"
