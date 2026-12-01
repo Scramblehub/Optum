@@ -158,3 +158,19 @@ TEST_CASE("person: an id that is personal data is a token in the plan, mapped on
   CHECK(verify_person_request(res.plan, after, res.ids)["ok"] == true);
   CHECK_THROWS_AS(verify_person_request(res.plan, after), IrError);  // without the ids, it can't check
 }
+
+TEST_CASE("person: a shared mailbox is asked about, never erased; link links nothing through it", "[person]") {
+  PersonInputs in;
+  in.email = "info@acme.example";
+  in.sources = {{"shop", json::parse(R"({"tool": "shop", "records": [{"id": 1, "email": "info@acme.example", "name": "Ann"}]})")},
+                {"crm", json::parse(R"({"tool": "crm", "records": [{"id": "c1", "email": "info@acme.example", "name": "Bob"}]})")},
+                {"helpdesk", json::parse(R"({"tool": "helpdesk", "records": [{"id": "h1", "email": "Info@Acme.example", "name": "Cy"}]})")}};
+  in.rules = json::parse(R"({"sources": {"shop": {"action": "delete"}, "crm": {"action": "delete"}, "helpdesk": {"action": "delete"}}})");
+  const auto plan = build_person_request(in).plan;
+  REQUIRE(plan["records"].size() == 3);
+  for (const auto& r : plan["records"]) CHECK(r["action"] == "ask");
+  CHECK(shared_mailbox("sales+eu@acme.example"));
+  CHECK_FALSE(shared_mailbox("ann@acme.example"));
+  const auto linked = link_records(in.sources, in.link);
+  CHECK(linked["clusters"].empty());  // three people sharing a mailbox are not one person
+}

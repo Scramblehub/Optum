@@ -4,7 +4,10 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <iostream>
 #include <map>
+#include <unordered_map>
+#include <set>
 #include <optional>
 #include <tuple>
 
@@ -141,6 +144,11 @@ std::string resource_of(const std::string& path) {
     if (end > start) segs.push_back(path.substr(start, end - start));
     start = end + 1;
   }
+  for (auto& sg : segs)  // orders.json, {}.json: the format extension isn't part of the name
+    for (const char* e : {".json", ".xml"}) {
+      const std::string ext = e;
+      if (sg.size() > ext.size() && sg.compare(sg.size() - ext.size(), ext.size(), ext) == 0) sg.resize(sg.size() - ext.size());
+    }
   for (std::size_t i = segs.size(); i-- > 0;) {
     if (segs[i] == "{}") continue;
     if (generic.count(segs[i]) && i > 0 && segs[i - 1] != "{}") return segs[i - 1];
@@ -232,10 +240,93 @@ std::string template_path(std::string_view path) {
   while (true) {
     const auto end = path.find('/', start);
     const std::string_view seg = path.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
-    out += id_segment(seg) ? "{}" : std::string(seg);
+    // An id with a format extension (Shopify's /orders/1.json): the id is templated, the extension kept.
+    std::string_view base = seg, ext;
+    for (std::string_view e : {".json", ".xml"})
+      if (seg.size() > e.size() && seg.substr(seg.size() - e.size()) == e) {
+        base = seg.substr(0, seg.size() - e.size());
+        ext = e;
+      }
+    out += id_segment(base) ? "{}" + std::string(ext) : std::string(seg);
     if (end == std::string_view::npos) break;
     out += '/';
     start = end + 1;
+  }
+  return out;
+}
+
+
+// ---------------------------------------------------------------------------- lifecycle fields
+//
+// A record's lifecycle is any field whose name says so (status, state, stage, phase, or a name ending
+// in one of them: dealstage, order_status, StageName, lifecycleState), at its top or inside the usual
+// wrappers (fields, properties, attributes, data.attributes), holding a short label or a small number.
+// "status" is the record's own lifecycle; any other is kept apart under its name.
+
+bool lifecycle_name(std::string n) {
+  for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  n.erase(std::remove(n.begin(), n.end(), '_'), n.end());
+  if (n == "statuscode" || n == "httpstatus" || n == "statuses" || n == "states" || n == "stages") return false;
+  for (const char* w : {"status", "state", "stage", "phase"}) {
+    const std::string s(w);
+    if (n == s || (n.size() > s.size() && n.compare(n.size() - s.size(), s.size(), s) == 0)) return true;
+  }
+  return false;
+}
+
+std::optional<std::string> lifecycle_value(const json& v) {
+  if (v.is_string()) {
+    const std::string& s = v.get_ref<const std::string&>();
+    if (s.empty() || s.size() > 40 || std::count(s.begin(), s.end(), ' ') > 3) return std::nullopt;
+    return s;
+  }
+  if (v.is_number_integer() && v.get<long long>() >= 0 && v.get<long long>() < 1000) return v.dump();
+  return std::nullopt;
+}
+
+// (field, value) for each lifecycle field of one record: "status" first.
+std::vector<std::pair<std::string, std::string>> lifecycle_fields(const json& rec) {
+  std::vector<std::pair<std::string, std::string>> out;
+  if (!rec.is_object()) return out;
+  auto scan = [&](const json& o, const std::string& prefix) {
+    if (!o.is_object()) return;
+    for (const auto& [k, v] : o.items())
+      if (lifecycle_name(k))
+        if (auto val = lifecycle_value(v)) out.emplace_back(prefix + k, *val);
+  };
+  scan(rec, "");
+  for (const char* w : {"fields", "properties", "attributes"}) scan(member(rec, w), std::string(w) + ".");
+  scan(member(member(rec, "data"), "attributes"), "data.attributes.");
+  std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return (a.first == "status") > (b.first == "status"); });
+  return out;
+}
+
+// A record's own id: id, Id, data.id.
+json record_id(const json& rec) {
+  if (!rec.is_object()) return json();
+  for (const char* k : {"id", "Id", "ID"})
+    if (rec.contains(k) && (rec[k].is_string() || rec[k].is_number_integer())) return rec[k];
+  const json& d = member(rec, "data");
+  if (d.is_object() && d.contains("id")) return d["id"];
+  return json();
+}
+
+// The records in an answer: the answer itself, or a list of them (bare, or under data, list, records,
+// results, items).
+std::vector<const json*> answered_records(const json& resp) {
+  std::vector<const json*> out;
+  const json* list = resp.is_array() ? &resp : nullptr;
+  if (!list && resp.is_object())
+    for (const char* k : {"data", "list", "records", "results", "items"})
+      if (resp.contains(k) && resp[k].is_array()) {
+        list = &resp[k];
+        break;
+      }
+  if (list) {
+    for (const auto& r : *list)
+      if (r.is_object()) out.push_back(&r);
+  } else if (resp.is_object()) {
+    out.push_back(&resp);
   }
   return out;
 }
@@ -449,14 +540,11 @@ void gid_statuses(const json& v, std::vector<std::tuple<std::string, std::string
   if (v.is_object()) {
     if (v.contains("id"))
       if (const std::string t = gid_type(v["id"]); !t.empty())
-        for (const auto& [k, sv] : v.items()) {
-          if (!sv.is_string()) continue;
-          // "status" is the record's own lifecycle; a field ending in Status is another one of its
-          // lifecycles (an order's displayFinancialStatus), kept apart under its name.
-          if (k == "status") out.emplace_back(t, v["id"].get<std::string>(), sv.get<std::string>());
-          else if (k.size() > 6 && k.compare(k.size() - 6, 6, "Status") == 0)
-            out.emplace_back(t + "." + k, v["id"].get<std::string>(), sv.get<std::string>());
-        }
+        // The same rule as REST (lifecycle_name): "status" is the record's own lifecycle; any other
+        // lifecycle field (an order's displayFinancialStatus) is kept apart under its name.
+        for (const auto& [k, sv] : v.items())
+          if (lifecycle_name(k))
+            if (auto val = lifecycle_value(sv)) out.emplace_back(k == "status" ? t : t + "." + k, v["id"].get<std::string>(), *val);
     for (const auto& [k, c] : v.items()) gid_statuses(c, out, depth + 1);
   } else if (v.is_array()) {
     for (const auto& c : v) gid_statuses(c, out, depth + 1);
@@ -474,8 +562,23 @@ ojson learn_spec(const std::vector<json>& records) {
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::vector<std::string>>>>> states;
   std::map<std::string, std::map<std::string, long long>> seen_statuses;  // resource -> status -> records
   std::map<std::string, std::set<std::string>> counted;                    // "resource|id" -> statuses counted
+  std::unordered_map<std::string, std::size_t> op_index;                    // operation -> its place in ops
+  std::unordered_map<std::string, std::size_t> state_index;                 // resource -> its place in states
+  std::unordered_map<std::string, std::unordered_map<std::string, std::size_t>> record_index;  // resource -> id -> place
 
-  std::map<std::string, std::set<std::string>> gql_counted;  // "type|id" -> statuses counted
+  // A record's lifecycle value, over time. Indexed, not searched: a linear search per record made
+  // this quadratic in the records seen. REST, RPC and GraphQL all go through it.
+  auto track = [&](const std::string& key_res, const std::string& id, const std::string& st) {
+    auto [rit, new_res] = state_index.try_emplace(key_res, states.size());
+    if (new_res) states.emplace_back(key_res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
+    auto& by_id = states[rit->second].second;
+    auto [iit_i, new_id] = record_index[key_res].try_emplace(id, by_id.size());
+    if (new_id) by_id.emplace_back(id, std::vector<std::string>{});
+    auto& seq = by_id[iit_i->second].second;
+    if (seq.empty() || seq.back() != st) seq.push_back(st);
+    if (counted[key_res + "|" + id].insert(st).second) seen_statuses[key_res][st]++;  // each record once per status
+  };
+
   for (const json* rp : recs) {
     const json& r = *rp;
     // GraphQL: each top-level field of the document is an operation of its own.
@@ -490,8 +593,10 @@ ojson learn_spec(const std::vector<json>& records) {
           const auto [type, rank] = kind == "mutation" ? mutation_type(f.name, answer, member(body, "variables"))
                                                        : std::pair<std::string, int>{type_of_field(f.name), 3};
           static const char* kFrom[] = {"", "the mutation's name", "the first id in the answer", "the ids the call names", "the answer, named after the mutation"};
-          auto it = std::find_if(ops.begin(), ops.end(), [&](const auto& p) { return p.first == op; });
+          const auto found = op_index.find(op);
+          auto it = found == op_index.end() ? ops.end() : ops.begin() + static_cast<std::ptrdiff_t>(found->second);
           if (it == ops.end()) {
+            op_index[op] = ops.size();
             Op o;
             o.first = member(r, "started");
             o.resource = type;
@@ -527,20 +632,7 @@ ojson learn_spec(const std::vector<json>& records) {
           }
           std::vector<std::tuple<std::string, std::string, std::string>> sts;
           gid_statuses(answer, sts);
-          for (const auto& [t, id, st] : sts) {
-            if (gql_counted[t + "|" + id].insert(st).second) seen_statuses[t][st]++;
-            auto sit = std::find_if(states.begin(), states.end(), [&](const auto& p) { return p.first == t; });
-            if (sit == states.end()) {
-              states.emplace_back(t, std::vector<std::pair<std::string, std::vector<std::string>>>{});
-              sit = std::prev(states.end());
-            }
-            auto iit = std::find_if(sit->second.begin(), sit->second.end(), [&](const auto& p) { return p.first == id; });
-            if (iit == sit->second.end()) {
-              sit->second.emplace_back(id, std::vector<std::string>{});
-              iit = std::prev(sit->second.end());
-            }
-            if (iit->second.empty() || iit->second.back() != st) iit->second.push_back(st);
-          }
+          for (const auto& [t, id, st] : sts) track(t, id, st);
         }
         if (!fields.empty()) continue;
       }
@@ -561,8 +653,12 @@ ojson learn_spec(const std::vector<json>& records) {
       resource = resource_of(path);
       if (method == "POST" || method == "PUT" || method == "PATCH") values = member(r.at("request"), "body");
     }
-    auto it = std::find_if(ops.begin(), ops.end(), [&](const auto& p) { return p.first == op; });
+    auto it = [&] {
+      const auto f = op_index.find(op);
+      return f == op_index.end() ? ops.end() : ops.begin() + static_cast<std::ptrdiff_t>(f->second);
+    }();
     if (it == ops.end()) {
+      op_index[op] = ops.size();
       Op o;
       o.first = member(r, "started");
       o.resource = resource;
@@ -622,27 +718,29 @@ ojson learn_spec(const std::vector<json>& records) {
         for (const auto& [k, kinds] : f) resources[res][k].insert(kinds.begin(), kinds.end());
       }
     }
-    // Status changes: a record's status as it was sent or returned, over time.
+    // Lifecycles: each record's lifecycle fields as sent or returned, over time.
     if (!call) {
-      const json rid = resp.is_object() && resp.contains("id") ? resp["id"] : json();
       const json& body = member(r.at("request"), "body");
-      const json& sent = member(body, "status");
-      const json status = truthy(sent) ? sent : (resp.is_object() ? member(resp, "status") : json());
-      if (!rid.is_null() && status.is_string()) {
-        auto sit = std::find_if(states.begin(), states.end(), [&](const auto& p) { return p.first == res; });
-        if (sit == states.end()) {
-          states.emplace_back(res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
-          sit = std::prev(states.end());
-        }
-        const std::string key = text_of(rid);
-        auto iit = std::find_if(sit->second.begin(), sit->second.end(), [&](const auto& p) { return p.first == key; });
-        if (iit == sit->second.end()) {
-          sit->second.emplace_back(key, std::vector<std::string>{});
-          iit = std::prev(sit->second.end());
-        }
-        const std::string st = status.get<std::string>();
-        if (iit->second.empty() || iit->second.back() != st) iit->second.push_back(st);
-        if (counted[res + "|" + key].insert(st).second) seen_statuses[res][st]++;  // each record once per status
+      const std::string raw_path = r.at("path").get<std::string>();
+      const std::string templ = template_path(raw_path);
+      std::string path_id;  // the record a PUT /orders/{id} names
+      if (templ.size() >= 3 && templ.compare(templ.size() - 3, 3, "/{}") == 0) path_id = raw_path.substr(raw_path.find_last_of('/') + 1);
+      auto key_for = [&](const std::string& field) { return field == "status" ? res : res + "." + field; };
+      // What was sent: the record named by the answer or the path.
+      const auto sent = lifecycle_fields(body);
+      json rid = record_id(resp);
+      std::string sent_id = !rid.is_null() ? text_of(rid) : path_id;
+      if (!sent_id.empty())
+        for (const auto& [f, v] : sent) track(key_for(f), sent_id, v);
+      // What was answered: every record in it, unless the request already set that field.
+      std::set<std::string> sent_fields;
+      for (const auto& [f, v] : sent) sent_fields.insert(f);
+      for (const json* rec : answered_records(resp)) {
+        const json id = record_id(*rec);
+        const std::string rid_text = !id.is_null() ? text_of(id) : (answered_records(resp).size() == 1 ? path_id : "");
+        if (rid_text.empty()) continue;
+        for (const auto& [f, v] : lifecycle_fields(*rec))
+          if (!(rid_text == sent_id && sent_fields.count(f))) track(key_for(f), rid_text, v);
       }
     }
   }
@@ -762,6 +860,15 @@ std::string join(const std::vector<std::string>& parts, const std::string& sep) 
 
 }  // namespace
 
+void note_skipped_lines(const std::filesystem::path& file, std::size_t skipped, std::size_t first) {
+  static std::set<std::string> said;  // once per file and count: a model reads the recordings several times
+  if (!skipped) return;
+  const std::string key = file.string() + "|" + std::to_string(skipped);
+  if (!said.insert(key).second) return;
+  std::cerr << "warning: " << file.string() << ": " << skipped << " unreadable line" << (skipped == 1 ? "" : "s")
+            << " skipped (cut short or not a recording; the first at line " << first << ")\n";
+}
+
 std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opts, std::size_t* harness) {
   if (!std::filesystem::is_directory(opts.recordings)) {
     throw IrError(opts.recordings.string() + ": not a folder of recordings");
@@ -777,18 +884,15 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
     std::ifstream in(f);
     if (!in) throw IrError(f.string() + ": cannot open");
     std::string line;
-    std::size_t lineno = 0;
+    std::size_t lineno = 0, skipped = 0, first_skipped = 0;
     while (std::getline(in, line)) {
       ++lineno;
       if (line.find_first_not_of(" \t\r\n") == std::string::npos) continue;
-      json r;
-      try {
-        r = json::parse(line);
-      } catch (const json::exception& e) {
-        throw IrError(f.string() + ":" + std::to_string(lineno) + ": invalid JSON: " + e.what());
-      }
-      if (!r.is_object() || !member(r, "tool").is_string()) {
-        throw IrError(f.string() + ":" + std::to_string(lineno) + ": a recording needs a \"tool\"");
+      json r = json::parse(line, nullptr, false);
+      if (r.is_discarded() || !r.is_object() || !member(r, "tool").is_string()) {
+        // A line cut short (the recorder stopped mid-write) or garbled: skipped and counted, never fatal.
+        if (!skipped++) first_skipped = lineno;
+        continue;
       }
       if (truthy(member(r, "harness"))) {  // Optum's own loading and checking tools: not the company's behaviour
         if (harness) ++*harness;
@@ -798,7 +902,8 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
       if (!opts.tools.empty() && !opts.tools.count(tool)) continue;
       if (!opts.clients.empty() && !opts.clients.count(text_of(member(r, "client")))) continue;
       by_tool[tool].push_back(std::move(r));
-    }
+    }    note_skipped_lines(f, skipped, first_skipped);
+
   }
   return by_tool;
 }
