@@ -86,6 +86,21 @@ ways:
   | budget | a budget of 5: the sixth call refused, saying why |
   | saga | the third step fails, the first two undone in reverse, audited |
 
+**Stripe, drilled on the real test-mode API** (`testco/saas/stripe_kept_drills.py`; all pass):
+
+| Drill | Result |
+|---|---|
+| idempotent | 3 sends with one `Idempotency-Key`: 1 customer; the key reused with other parameters refused (400) |
+| inbox | 6 events delivered 3 times, once reversed: each stored once |
+| reconcile | 5 changes made with webhooks dropped, 5 found by a changed-since pass over `/events` |
+| echo | own writes skipped (2 echoes); a change around the recorder handled, on the written field and on another field after the slack |
+| limits | a burst of 240: 121 real 429s (no `Retry-After`); through `call_with_backoff` 240 of 240 succeeded |
+| version | an old pin against current: removed and renamed response fields caught, pin mismatch warned. A removed request parameter is not caught (a gap; it fails loudly with a 400 at write time) |
+| saga | payment, refund, a failing step: payment refunded, customer deleted; the refund's undo can't be done and is audited for a person |
+
+Stripe's A is confirmed for criteria 1 to 5 and 7. Criteria 6 (identity) and 8 (way out) weren't
+drilled. Profile: [stripe.md](../notes/saas-profiles/stripe.md).
+
 **What remains for each grade:** each vendor's sandbox drills, in the SaaS plateau loop. The grades
 above stay targets until those pass.
 
