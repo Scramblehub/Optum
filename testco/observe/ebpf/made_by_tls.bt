@@ -34,7 +34,7 @@ uprobe:NODEBIN:SSL_write
     // the connection's addresses, come with the ciphertext's write below (@sslfd, @ssltup).
     $la = (uint32)0; $lp = (uint32)0; $ra = (uint32)0; $rp = (uint32)0;
     STACK(@stack, $now)
-    printf("%r\n", buf(uptr($buf), 160));
+    RECORD(buf(uptr($buf), 160));
     @sslpend[tid] = $now;
     @sslcur[tid] = $now;
   }

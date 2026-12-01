@@ -80,6 +80,12 @@ def main():
             maps.update(d["data"])
         elif d.get("type") == "printf":
             printfs.append(d["data"])
+    # Each record one line: "MADEBY lang pid tid time fd la lp ra rp " and the bytes written.
+    records = []
+    for p in printfs:
+        if p.startswith("MADEBY "):
+            f = p.split(" ", 10)
+            records.append((" ".join(f[:10]), f[10] if len(f) > 10 else ""))
     stack, cstack = collections.defaultdict(dict), collections.defaultdict(dict)
     for k, v in maps.get("@stack", {}).items():
         pid, tid, ns, i = k.split(",")
@@ -91,6 +97,11 @@ def main():
     for k, v in maps.get("@hstack", {}).items():
         pid, tid, h, i = k.split(",")
         hstack[(pid, h)][int(i)] = int(v)
+    # Node fetch: the stack at each URL parse (made_by.bt), by process, in time order.
+    ustack = collections.defaultdict(lambda: collections.defaultdict(dict))  # pid -> ts -> {i: frame}
+    for k, v in maps.get("@ustack", {}).items():
+        pid, tid, ts, i = k.split(",")
+        ustack[pid][int(ts)][int(i)] = int(v)
     # Node keep-alive: the stack at each socket.ref() (made_by_keepalive.bt), by handle, in time order.
     refs = collections.defaultdict(lambda: collections.defaultdict(dict))  # (pid, handle) -> ts -> {i: frame}
     refh = {tuple(k.split(",")): str(v) for k, v in maps.get("@refh", {}).items()}
@@ -172,6 +183,9 @@ def main():
             if n.get("frontend") == "js" and "loc" in n and n["kind"] in ("function", "module"):
                 spans[n["loc"]["file"]].append((n["loc"].get("line", 1), n["loc"].get("end_line", 10**9), n["id"]))
 
+    def js_text(pid, sfi):
+        return js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi) or ""
+
     def js_node(pid, sfi):
         text = js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi)
         m = re.match(r"^(.*?)\s*(\S+):(\d+):(\d+)$", text or "")
@@ -184,13 +198,31 @@ def main():
                 best = (s, i)
         return best[1] if best else None
 
+    # fetch() calls: the URL parse that builds the call's Request (a frame named Request, or undici's
+    # _Request, above one named fetch: not undici's other parses, such as a new pool's origin), with a
+    # function of the program below it, in time order per process; each is used once, by the
+    # first request undici writes after it (the order fetch was called in is the order undici sends
+    # in, for one caller at a time; overlapping fetches to several servers can be matched out of order).
+    fetches = collections.defaultdict(list)  # pid -> [(ts, maker)]
+    for pid, by_ts in ustack.items():
+        for ts in sorted(by_ts):
+            frames = [by_ts[ts][i] for i in sorted(by_ts[ts])]
+            names = [js_text(pid, fr).split(" ")[0] for fr in frames]
+            if "fetch" not in names or not any(n.lstrip("_") == "Request" for n in names[:names.index("fetch")]):
+                continue
+            below = frames[names.index("fetch") + 1:]
+            maker = next((n for n in (js_node(pid, fr) for fr in below) if n), None)
+            if maker:
+                fetches[pid].append((ts, maker))
+    fetch_used = collections.Counter()
+
     edges, stats = collections.Counter(), collections.Counter()
     unattributed = collections.Counter()
     requests_on, responses_on = collections.defaultdict(list), collections.defaultdict(list)  # connection -> [(time, ...)]
     # Each server's name, learned from the requests whose Host header was captured, by the address and
     # port they went to: a request cut off before its Host header (a long query string) is named by it.
     host_of = {}
-    for head, data in zip(printfs[::2], printfs[1::2]):
+    for head, data in records:
         f = head.split()
         h = re.search(rb"\r\n[Hh]ost: *([^\r\n]+)\r\n", unescape(data.rstrip("\n").lstrip(" ")))
         if h and len(f) >= 10:
@@ -206,7 +238,7 @@ def main():
                     ports[h.rsplit(":", 1)[1]].add(h)
         by_port = {p: next(iter(hs)) for p, hs in ports.items() if len(hs) == 1}
     sql_kind = None
-    for head, data in zip(printfs[::2], printfs[1::2]):
+    for head, data in records:
         _, lang, pid, tid, ns, fd, la, lp, ra, rp = head.split()
         conn = (la, lp, ra, rp)  # this end's view: local, remote (all 0 for a TLS record: no socket at SSL_write yet)
         if (pid, ns) in sslfail:  # an SSL_write that wrote nothing (the handshake was not done)
@@ -267,6 +299,13 @@ def main():
                 maker = first_own([made[ts][i] for i in sorted(made[ts])])
                 if maker:
                     stats["by_the_task_creating_stack"] += 1
+        if not maker and lang == "js" and any("undici" in js_text(pid, fr) for fr in stack.get((pid, tid, ns), {}).values()):
+            # Written by undici (fetch): the next fetch call not yet matched, made before this write.
+            q = fetches.get(pid, [])
+            if fetch_used[pid] < len(q) and q[fetch_used[pid]][0] <= int(ns):
+                maker = q[fetch_used[pid]][1]
+                fetch_used[pid] += 1
+                stats["by_the_fetch_calling_stack"] += 1
         if not maker:
             # Written later (Node's event loop). A socket reused from the keep-alive pool: the function
             # that handed the request to it, at the socket.ref() just before (the latest before this write).

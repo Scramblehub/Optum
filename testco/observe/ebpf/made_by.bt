@@ -74,6 +74,19 @@ uprobe:NODEBIN:uv_tcp_connect
   @connecting[tid] = arg1;
 }
 
+// fetch() (undici) writes its request later, from its own async machinery: the function that called
+// fetch is no longer on the stack, nor when the socket is made. But fetch's synchronous start builds a
+// Request, whose URL Node parses in C++ (node::url::BindingData::Parse) while the caller is still on
+// the stack. The stack at each URL parse is recorded; made_by_to_trace.py keeps those under a frame
+// named fetch and matches them, in order, to the requests undici writes.
+uprobe:NODEBIN:_ZN4node3url11BindingData5ParseERKN2v820FunctionCallbackInfoINS2_5ValueEEE
+/COMMS/
+{
+  $r = (struct pt_regs *)ctx;
+  $now = nsecs;
+  STACK(@ustack, $now)
+}
+
 // Where each socket connects (IPv4): the destination of the requests written to it, and the stack
 // that connected it.
 kprobe:__x64_sys_connect
@@ -119,6 +132,6 @@ kprobe:__x64_sys_SYSCALL
     $ra = $sk->__sk_common.skc_daddr;
     $rp = bswap($sk->__sk_common.skc_dport);
     STACK(@stack, $now)
-    printf("%r\n", buf(uptr($buf), 160));  // with BPFTRACE_MAX_STRLEN=160: a long path pushes the Host header past 64 bytes
+    RECORD(buf(uptr($buf), 160));  // with BPFTRACE_MAX_STRLEN=160: a long path pushes the Host header past 64 bytes
   }
 }
