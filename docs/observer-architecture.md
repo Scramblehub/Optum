@@ -74,7 +74,7 @@ pointer, because the runtime keeps frames in its own memory or generates code at
 |---|---|---|---|---|
 | C, C++, Go, Rust (with symbols) | **No** language tool; one generic probe | functions are in the binary's own symbols and DWARF; return address names the caller | `lang/native/` (`native_calls.bt`) | C: 6 repos, every observed edge real (jansson, libyaml, libuv, lua, zstd, mbedtls); C++, Go, Rust: every edge and count right on the fixture |
 | Python | Yes | frames live in CPython's heap; offsets of the thread state and frame are version specific | `lang/python/` (`py_calls.bt`, run with `PYTHONPERFSUPPORT=1`) | CPython 3.12 measured; 3.13+ untested; 5 plateau repos match or beat the tracer |
-| JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `lang/js/` (`js_calls.bt`, `v8_offsets.py`), `node --jitless --log-code` | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
+| JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `lang/js/` (`js_calls.bt`, `v8_offsets.py`), `node --jitless --log-code`; `optum_node_preload.js`, optional and applied by the customer, makes `fetch` credit exact (below) | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
 | Ruby, Java | Yes, but only to switch on the runtime's own probes | both publish method entry and return as USDT probes | `lang/usdt/` (`usdt_calls.bt`, `ruby_probes_on.rb`) | right on the fixture; no real project measured |
 | Python C extensions | Yes | stripped wheels have no symbols; names come from the module's `PyMethodDef` tables | `lang/c_ext/` (`boundary.bt`, `ext_methods.py`) | 4 of 4 boundary edges on the fixture; psycopg2 (stripped) named through its tables |
 | PHP (mod_php) | Yes | the interpreter runs every function; official images build without USDT probes | `lang/php/` (`made_by_php.bt`, `php_offsets.py`: each build's offsets from its own installed headers; `made_by_php.py`: the routed handler per framework, WordPress REST and EspoCRM so far) | test company: WooCommerce endpoint to handler to tables; EspoCRM 402 of 402 contact lookups joined from the Python caller to `sql:contact` |
@@ -134,3 +134,22 @@ So for Python test suites the observer's run was 3x to 9x quicker than the trace
 Left in `testco/observe/ebpf/` because they are about the test company's scenarios, not the observer:
 `to_recordings.py`, `score_tls.py`, `tls_capture.bt`, `observe_cmd.py`, `run_named.py`. The lab
 scripts (`tools/lab/*.sh`) stay where they are and point at the new paths.
+
+## The Node preload (optional, applied by the customer)
+
+Made-by credits a `fetch` call to its caller with no change to the program, from the order the calls
+were made in. That is exact for one call at a time, but calls overlapping across several servers can
+be crossed: on the overlapping fixture (`tests/fixtures/observe-made-by-preload`), 2 of 8 were right.
+`Core/observe/lang/js/optum_node_preload.js` makes it exact (8 of 8). The customer adds it to a
+service's start; Optum doesn't install it:
+
+```sh
+NODE_OPTIONS="--require /opt/optum/optum_node_preload.js" node service.js
+```
+
+It wraps `fetch` to note its caller (function, file, line, column) and, at undici's own
+`undici:client:sendHeaders` channel, just before the request is written, writes
+`OPTUM-MADEBY1 <local port> <caller>` to `/dev/null`. The kernel observer reads that write and joins
+it to the request on the same thread and socket. It stores and sends nothing, carries no request data,
+and never stands in a request's way. Tested on Node 20 and on Node 22 (Alpine).
+

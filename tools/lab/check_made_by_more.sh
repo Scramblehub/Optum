@@ -5,12 +5,13 @@
 #   tls         HTTPS and Postgres over TLS, from Python and Node, read at SSL_write (observe-made-by-tls)
 #   asyncio     Python asyncio clients whose writes happen in the event loop (observe-made-by-asyncio)
 #   fetch       Node fetch (undici), written from undici's async code (observe-made-by-fetch)
-# usage: tools/lab/check_made_by_more.sh keepalive|tls|asyncio|fetch
+#   preload     overlapping fetch calls to two servers, with the Node preload (observe-made-by-preload)
+# usage: tools/lab/check_made_by_more.sh keepalive|tls|asyncio|fetch|preload
 # The processes run under their own names (agentnode, agentpy3: hard links of node and python3.12,
 # NODE_NAME / PY_NAME) so that probes on other sessions' node and python3 processes stay apart.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-CASE=${1:?keepalive|tls|asyncio|fetch}
+CASE=${1:?keepalive|tls|asyncio|fetch|preload}
 F="$PWD/tests/fixtures/observe-made-by-$CASE"
 NODE=~/node20/bin/${NODE_NAME:-agentnode}
 PY=${PY_NAME:-agentpy3}
@@ -36,10 +37,12 @@ case $CASE in
     "$PY" "$F/server.py" & PIDS="$!"
     sleep 1
     PYTHONPERFSUPPORT=1 "$PY" "$F/client.py" ;;
-  keepalive|fetch)
+  keepalive|fetch|preload)
     "$NODE" "$F/server.js" & PIDS="$!"
     sleep 1
-    "$NODE" --log-code "--logfile=$W/v8-%p.log" --no-logfile-per-isolate "$F/client.js" ;;
+    PRE=()
+    [ "$CASE" != preload ] || PRE=(--require "${F%/tests/*}/Core/observe/lang/js/optum_node_preload.js")
+    "$NODE" "${PRE[@]}" --log-code "--logfile=$W/v8-%p.log" --no-logfile-per-isolate "$F/client.js" ;;
 esac
 sleep 1
 [ -z "$PIDS" ] || kill $PIDS
