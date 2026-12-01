@@ -1,0 +1,9 @@
+{
+ "about": "psycopg2's packaged _psycopg (stripped: no symbols for its methods), probed and named through its method tables (testco/observe/ebpf/ext_methods.py). cursor.execute quotes its parameters by calling an adapter's getquoted through the interpreter's C API: credited to execute, not to the Python caller.",
+ "edges": [
+  ["py:db.save", "c:_psycopg#psycopg2.extensions.connection.cursor", 2],
+  ["py:db.save", "c:_psycopg#psycopg2.extensions.cursor.execute", 2],
+  ["py:db.save", "c:_psycopg#psycopg2.extensions.connection.commit", 2],
+  ["c:_psycopg#psycopg2.extensions.cursor.execute", "c:_psycopg#psycopg2.extensions.Int.getquoted", 2]
+ ]
+}
