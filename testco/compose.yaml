@@ -183,6 +183,25 @@ services:
       interval: 3s
       retries: 30
 
+  # The platform services' own databases on owned-db (lists, and the generated services'), created if
+  # missing, so a fresh test company starts every service; idempotent, and it runs on every `up`
+  # (a new volume or an old one). Postgres's init scripts would run only on an empty volume.
+  owned-db-setup:
+    image: postgres:16-alpine
+    depends_on:
+      owned-db: {condition: service_healthy}
+    environment:
+      PGPASSWORD: ownedTestPassword00  # the fixed test credential above
+    command:
+      - sh
+      - -c
+      - |
+        for db in lists gen_orders gen_webhook gen_lifecycle; do
+          psql -h owned-db -U owned -d owned -tAc "select 1 from pg_database where datname = '$$db'" | grep -q 1 \
+            || psql -h owned-db -U owned -d owned -qc "create database $$db" || exit 1
+        done
+        echo "owned-db: platform databases ready"
+
   # The owned system (stage 1): replaces the automation glue. Built by Optum, owned by the company.
   owned:
     build: ./company
@@ -204,7 +223,7 @@ services:
     user: "1000:1000"
     command: ["python", "/owned/lists_service.py"]
     depends_on:
-      owned-db: {condition: service_healthy}
+      owned-db-setup: {condition: service_completed_successfully}
     environment:
       MODE: shadow
       PORT: "7200"
@@ -221,7 +240,7 @@ services:
     user: "1000:1000"
     command: ["python", "/generated/service.py"]
     depends_on:
-      owned-db: {condition: service_healthy}
+      owned-db-setup: {condition: service_completed_successfully}
     environment: &generated-env
       MODE: ${GENERATED_MODE:-shadow}
       PORT: "7101"
@@ -239,7 +258,7 @@ services:
     user: "1000:1000"
     command: ["python", "/generated/service.py"]
     depends_on:
-      owned-db: {condition: service_healthy}
+      owned-db-setup: {condition: service_completed_successfully}
     environment:
       <<: *generated-env
       PORT: "7102"
@@ -251,7 +270,7 @@ services:
     user: "1000:1000"
     command: ["python", "/generated/service.py"]
     depends_on:
-      owned-db: {condition: service_healthy}
+      owned-db-setup: {condition: service_completed_successfully}
     environment:
       <<: *generated-env
       MODE: ${LIFECYCLE_MODE:-shadow}
