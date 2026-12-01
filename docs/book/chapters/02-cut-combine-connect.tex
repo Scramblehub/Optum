@@ -1,0 +1,61 @@
+\chapter{Cut, Combine, Connect}
+\label{ch:ccc}
+
+\begin{takeaway}
+Optum's three principles are its whole method in short. \emph{Cut} what gives too little for its
+cost. \emph{Combine} what overlaps. \emph{Connect} what is worth keeping. The aim is the simplest,
+cheapest system that meets the company's real requirements, not the fewest tools.
+\end{takeaway}
+
+\section{Cut}
+
+Remove what costs more than it gives:
+\begin{itemize}
+  \item licences nobody uses, and subscriptions whose few used features are cheaper to own;
+  \item subscriptions that overlap another tool's work;
+  \item integrations, services and infrastructure that nothing depends on;
+  \item processes that create work nobody needs.
+\end{itemize}
+
+Cutting needs evidence. A feature that ``wasn't seen used'' in a week of observation is not the
+same as one that is never used: seasonal work, such as year-end reports, would be missed.
+Workshop reports what it did not observe as exactly that, with a warning, and refuses to call
+anything removable on no evidence (chapter~\ref{ch:learning}).
+
+\section{Combine}
+
+Simplify how people and systems work together:
+\begin{itemize}
+  \item merge applications that do overlapping work;
+  \item remove steps and hand-offs that exist only because two tools don't share data;
+  \item bring related work into one interface;
+  \item reduce the number of platforms each person moves between.
+\end{itemize}
+
+Inside code, combining is also literal: Workshop finds duplicated functions and the same data
+kept in several places, and its first automatic fix merges duplicated code when the tests agree
+(chapter~\ref{ch:static}).
+
+\section{Connect}
+
+Keep and integrate what gives real value:
+\begin{itemize}
+  \item connect essential third-party services;
+  \item integrate the systems and databases that stay;
+  \item give data one consistent path between applications;
+  \item build one interface over services that remain separate.
+\end{itemize}
+
+\section{What is usually replaced, and what is kept}
+
+A decision, with its reason:
+\begin{description}
+  \item[Usually replaced] CRMs, AI tools, and the scripts and automations between systems. They
+        are often expensive, lightly used, and rebuildable around how the business works.
+  \item[Usually kept and connected] Payments (Stripe, for example) and similar regulated
+        infrastructure. Replacing them would need infrastructure and approvals that give the
+        business no value.
+\end{description}
+
+The test company (chapter~\ref{ch:proving}) is built around this split: its payments and
+accounting are kept, and its automation glue, CRM and scripts are the candidates for replacement.

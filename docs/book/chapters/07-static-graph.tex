@@ -1,0 +1,34 @@
+\chapter{Reading code: the static graph}
+\label{ch:static}
+
+\begin{takeaway}
+\cmd{optum graph} reads a codebase into the graph without running it: every function, what it
+calls, and which endpoints and tables it reaches. \cmd{optum diagnose} then finds waste in it, and
+the first automatic fix merges duplicated code when the tests agree.
+\end{takeaway}
+
+\section{Frontends}
+
+Built in: Python, JavaScript and TypeScript, C, and x86-64 ELF binaries (read from their machine
+code). Source languages are parsed with tree-sitter. Each frontend emits the same node and edge
+kinds, so a Python script that posts to an endpoint and a JavaScript service that answers it meet
+at the same \file{http:} node.
+
+\section{Diagnosis}
+
+\cmd{optum diagnose} reports, each with evidence and a confidence: tools doing the same job,
+code nothing reaches, duplicated logic, and the same data kept in several places.
+
+\section{Fixes and the function store}
+
+The first fixer merges exact duplicate Python functions and methods, only when it is safe and
+the project's tests agree. The function store keeps proven helpers harvested from the company's
+own code, with cases every copy agrees on; the generator copies from it rather than writing new
+code (chapter~\ref{ch:replacing}).
+
+\begin{towrite}
+How each frontend resolves calls, and what it leaves unresolved (dynamic dispatch); accuracy
+scoring against hand-checked graphs (\cmd{optum score}) and against what the observer saw at run
+time (\cmd{optum verify}); diagram exports. Sources: \file{docs/frontends.md},
+\file{docs/diagnose.md}, \file{docs/fixes.md}, \file{docs/verify.md}, \file{docs/diagrams.md}.
+\end{towrite}

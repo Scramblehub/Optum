@@ -1,0 +1,33 @@
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,fit,arrows.meta}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{optumblue}{HTML}{2A5DB0}
+\definecolor{todo}{HTML}{B05A2A}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+
+% A feature still being built: marked as the identity documents mark it.
+\newcommand{\planned}{\textsuperscript{*}}
+% A file or command in the repository.
+% A file, command or graph id: monospace, breakable at / . : and the like.
+\DeclareUrlCommand\file{\urlstyle{tt}}
+\Urlmuskip=0mu plus 1mu
+\newcommand{\cmd}[1]{\texttt{#1}}
+
+% What a reader should take away from a chapter.
+\newtcolorbox{takeaway}{colback=optumblue!6,colframe=optumblue,boxrule=0.6pt,arc=2pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=In short,fonttitle=\bfseries\small}
+% A chapter or section not yet written: what it will cover.
+\newtcolorbox{towrite}{colback=todo!5,colframe=todo,boxrule=0.6pt,arc=2pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=To write,fonttitle=\bfseries\small}

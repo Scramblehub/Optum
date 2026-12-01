@@ -1,0 +1,35 @@
+\chapter{Replacing a tool safely}
+\label{ch:replacing}
+
+\begin{takeaway}
+A replacement is planned from evidence, generated from an approved plan, proven on recorded real
+days before it touches anything live, and moved over in stages that can always fall back.
+\end{takeaway}
+
+\section{The path}
+
+\begin{enumerate}
+  \item \textbf{Plan} (\cmd{optum plan-service}): what the replacement must do before any code:
+        its trigger, its steps, where every value comes from and how many cases support it, and
+        the questions only a person can answer.
+  \item \textbf{Generate} (\cmd{optum generate}): a service from the approved plan, refused
+        without two people's approval of that exact plan or with a question unanswered. Every
+        line is traced to the plan, an answer, the platform or the function store, and the output
+        is deterministic.
+  \item \textbf{Replay} (\cmd{optum replay}): recorded days run through the candidate against a
+        mirror built from the recordings, compared case by case: equivalent, differs (with the
+        first difference), or not covered.
+  \item \textbf{Stages}: shadow, reconcile, switch, fallback, retire.
+  \item \textbf{The business case} (\cmd{optum cost}): owning against the SaaS, line by line,
+        each with its basis, with break-even and what would flip the decision.
+  \item \textbf{The proposal and scorecard}: the new layout against today's, and every number
+        in one place with its trend.
+  \item \textbf{Loop back} (\cmd{optum next}): the next round of waste.
+\end{enumerate}
+
+\begin{towrite}
+Each step on the test company; the generator's current limits (Python only, two client kinds, no
+loops or branches yet) and the plan for them; rehearsing optimisations by replay.\planned{}
+Sources: \file{docs/plans/generator.md}, \file{docs/plans/phase3.md},
+\file{docs/plans/workbench.md}, \file{docs/scorecard.md}, \file{docs/loop-back.md}.
+\end{towrite}

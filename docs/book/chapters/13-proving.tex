@@ -1,0 +1,38 @@
+\chapter{Proving it}
+\label{ch:proving}
+
+\begin{takeaway}
+Every claim is checked against a known answer: small programs with hand-checked graphs, real
+repositories held out of development, and a whole stand-in company whose answer is known.
+\end{takeaway}
+
+\section{The test company}
+
+A small retailer, run in containers on one machine: a web shop (WooCommerce), payments (Stripe's
+own mock), accounting (Odoo), a CRM (EspoCRM), automation glue (n8n), a payments webhook in Node,
+forms and sheets services, and the company's own Python scripts (a nightly sync, a CRM sync and
+catch-up, a VIP report). A driver stands in for customers and Stripe and runs business days.
+Its data is generated, and the answer Optum should reach is written down in advance.
+
+On 30 November 2026 the made-by observer ran on it in the lab machine: all 474 requests made by
+its Python scripts were credited to the function that made them, all 8 resulting edges matched
+the static graph's, and the Node webhook was credited both ways (chapter~\ref{ch:observers}).
+
+\section{The plateau loop}
+
+Real open-source repositories, held out of development, run with their own test suites while
+being observed. Each round measures how much of what really ran the static graph has, and fixes
+are kept only when they improve held-out results. Rounds that reach a plateau are documented; only
+improvements ship.
+
+\section{The lab machine}
+
+Work that needs root (the kernel observer, containers) runs in a local virtual machine
+(\file{tools/lab/lab.sh}), never with administrator rights on the development desktop.
+
+\begin{towrite}
+The fixtures and their expected graphs; the demo company for prospects; the history of plateau
+rounds and what each found; the SaaS rounds against real Stripe and Shopify behaviour. Sources:
+\file{testco/README.md}, \file{docs/plans/plateau.md}, \file{docs/plans/saas-plateau.md},
+\file{demo/}.
+\end{towrite}

@@ -1,0 +1,181 @@
+\chapter{Watching systems run: the observers}
+\label{ch:observers}
+
+\begin{takeaway}
+Reading code says what \emph{could} happen; observing says what \emph{does}. Workshop observes
+from the operating system's kernel, without changing or restarting the programs it watches. One
+low-level observer sees processes, connections, files and encrypted traffic. One high-level
+observer names the function behind every request and joins the two ends of each conversation,
+across programs and languages. Thin language layers sit on top only where a language needs help
+naming its functions. Compiled code with symbols needs none.
+\end{takeaway}
+
+\section{Why observe at all}
+
+The static graph has limits no amount of parsing removes. A URL may be built at run time; a
+function may be chosen through a table; a script may run only at night. And the question that
+matters most for replacing a tool, ``which function in which program depends on this service?'',
+is about what happens, not what is written.
+
+Workshop first answered it with tracers inside each language: a Python tracer, a JavaScript
+profiler, and so on. Each one had to be loaded into the program, each saw only its own language,
+and each was its own piece of code to keep working. In November 2026 the kernel observer was
+tested against those tracers on real repositories (the plateau loop, chapter~\ref{ch:proving}),
+and it matched or beat them:
+
+\begin{center}
+\begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X}
+\toprule
+Language & The observer against the tracer \\
+\midrule
+Python & six repositories: matches or beats the tracer; the tracer's extra edges are not in the
+         source, the observer's are \\
+C & six repositories: every observed call is in the compiler's own call graph, or is a call
+    through a function pointer (427 of them), which no static graph has \\
+JavaScript & five repositories: none of the profiler's 33 extra edges is in the source; the
+             observer adds 355 that are \\
+C++, Go, Rust, Ruby, Java & correct on the test programs \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+So the direction changed: \textbf{one low-level observer and one high-level observer handle
+everything, with thin per-language tools on top}. The per-language tracers are being retired.
+
+\section{The three layers}
+
+\begin{center}
+\begin{tikzpicture}[
+  layer/.style={draw,rounded corners,text width=12.4cm,minimum height=1.25cm,align=center,font=\small,anchor=south west},
+  lang/.style={draw,rounded corners,text width=2.1cm,minimum height=0.95cm,align=center,font=\footnotesize,anchor=south west}]
+  \node[layer,fill=optumblue!12,draw=optumblue] (k) at (0,0) {\textbf{Kernel observer} (low level)\\
+    processes and their identity \textperiodcentered{} connections \textperiodcentered{} HTTP and
+    SQL on the wire \textperiodcentered{} files \textperiodcentered{} TLS plaintext};
+  \node[layer,fill=optumblue!6] (m) at (0,1.6) {\textbf{Made-by} (high level)\\
+    the function behind each request \textperiodcentered{} both ends joined \textperiodcentered{}
+    edges on the graph's own ids};
+  \foreach \i/\t in {0/{Python\\frames},1/{JavaScript\\V8 frames},2/{Ruby, Java\\USDT},3/{C extensions\\method tables}}
+    \node[lang] at (\i*2.55,3.2) {\t};
+  \node[lang,dashed] at (4*2.55,3.2) {Native code\\no layer};
+  \node[font=\footnotesize,anchor=south west] at (0,4.35) {Language layers, only where a language needs help naming its functions:};
+\end{tikzpicture}
+\end{center}
+
+\subsection{The kernel observer}
+
+The kernel observer (\cmd{optum-observe}, in \file{Core/observe/}) is a C++ program that loads
+small eBPF programs into the Linux kernel. eBPF lets checked code run at chosen points inside the
+kernel (system calls, kernel functions, and entry points in user programs) and pass what it sees
+back to the observer. Nothing in the observed program changes, and nothing is restarted.
+
+What it records:
+\begin{description}
+  \item[Traffic] Every write and read on a socket that carries HTTP or the Postgres protocol,
+        decoded: requests, responses, SQL statements (with bound values left out).
+  \item[Encrypted traffic] The plaintext of TLS, read inside each process's own OpenSSL just
+        before encryption and just after decryption, including OpenSSL inside containers and the
+        copy bundled into Node. For runtimes it can't read inside, the opening message of each
+        encrypted connection (its ClientHello) still names the server, so every connection is
+        attributed to a vendor through a catalog (\file{Core/catalog/vendors.json}).
+  \item[Files] Opens, renames and deletions.
+  \item[Who is running] Each process's identity: its executable's hash and build id, its
+        script's hash, the package that installed it, its systemd unit or container, and the
+        chain of processes that started it. Never its arguments, which can hold secrets.
+\end{description}
+
+A converter turns this into the same redacted recordings the recording proxy produces: secrets
+removed, personal data pseudonymised, and each process's vendors listed, separating out the ones
+the company never declared (discovery).
+
+Verified against the recording proxy on the same span of the test company: 36 of 36 calls to
+Stripe over TLS, with the same statuses and identical bodies, plus 2 calls the proxy never saw;
+23 of 23 plain HTTP calls with identical bodies; and Postgres transactions whole.
+
+\subsection{Made-by: who made each request}
+
+The high-level observer answers the question the replacement work needs: \emph{which function, in
+which program, made this request, and which function answered it?}
+
+At every socket write that starts an HTTP request, a Postgres query, or an HTTP response, it
+records the function running in the program at that moment, in the program's own language, and
+the connection's two addresses as the kernel sees them. A client's request and a server's
+response on the same connection mirror each other's addresses, so the two ends join across
+processes, containers and languages:
+
+\begin{center}
+\file{py:business_day.deliver} $\to$ \file{http:hooks.testco.internal:3000/stripe-events}
+$\to$ \file{js:payments_webhook.js}
+\end{center}
+
+The edges use the static graph's own node ids, so observed and read edges merge.
+
+The hard cases are the ones where the function that asked for a request is no longer running when
+the request is written:
+\begin{itemize}
+  \item \textbf{Node sockets} are written later from its event loop. The stack is recorded when
+        the socket is created and connected, and when a pooled keep-alive socket is handed to a
+        new request.
+  \item \textbf{Node's \texttt{fetch}} writes from its own asynchronous code. Its synchronous start
+        builds a Request object, whose URL Node parses in C++ while the caller is still running;
+        that moment is recorded and matched, in order, to the requests written later. This is
+        exact for one caller at a time. Overlapping calls to several servers can be matched out of
+        order; an optional Node preload,\planned{} applied by the customer, will make it exact.
+  \item \textbf{Python asyncio} tasks are credited to the code that created them.
+  \item \textbf{TLS} records are read before encryption, where there is no socket yet; their
+        addresses come from the encrypted write that follows.
+\end{itemize}
+
+On the test company's real services (chapter~\ref{ch:proving}), every one of the 474 requests its
+Python scripts made was credited to the function that made it, and all 8 resulting edges were
+already in the static graph under the same ids. Its Node payments webhook is credited both ways:
+each incoming Stripe event to the webhook's handler, and each order update it sends to the shop to
+\file{markPaid}.
+
+\subsection{The language layers}
+
+The kernel sees machine code. For compiled languages with symbols (C, C++, Go, Rust) that is
+enough: a probe on every function, named from the binary's symbol table, with the caller found
+from the return address. No language layer is needed.
+
+Interpreted and just-in-time compiled languages run their functions inside an interpreter, so the
+kernel sees only the interpreter. A thin layer for each reads the interpreter's own data
+structures to name the function:
+
+\begin{description}
+  \item[Python] With \texttt{PYTHONPERFSUPPORT=1} every Python call passes one C function, where
+        the thread's current frame and its code object (file, qualified name, line) are read.
+        The structure offsets are per CPython version.
+  \item[JavaScript (V8, Node)] V8 publishes its object layouts inside each Node binary for
+        debuggers; the layer reads them from the binary itself rather than assuming a version.
+        Function names come from V8's code log. V8's optimising compilers are turned off for the
+        observed process so every function stays visible. Node builds without frame pointers in
+        their C++ (Alpine's, for instance) are handled by starting the stack walk where
+        JavaScript calls into C++, where V8's own frames always chain.
+  \item[Ruby and Java] Their runtimes' built-in USDT probes report each method's entry and
+        return.
+  \item[Python C extensions] Calls across the boundary (Python into C, C into C through the
+        interpreter, and C back into Python) are followed. Stripped extensions, which ship without
+        symbols, are named from the method tables Python itself uses to find their functions.
+\end{description}
+
+\section{Limits, today}
+
+\begin{itemize}
+  \item Linux only. eBPF is a Linux kernel facility. macOS and Windows would each need their own
+        low-level layer; most observed services run on Linux servers or in containers, which on a
+        Mac or Windows desktop already run inside a Linux virtual machine.
+  \item Root privileges are needed to load eBPF programs. In development this runs inside a lab
+        virtual machine. At a customer, the observer's permissions are proposed as reviewable
+        configuration, and the customer applies them (chapter~\ref{ch:trust}).
+  \item PHP has no language layer yet.
+  \item TLS plaintext is read in OpenSSL; Go's own TLS library is next.
+  \item The language layers are prototypes in bpftrace and Python; they move into
+        \cmd{optum-observe} in C++.\planned
+\end{itemize}
+
+\begin{towrite}
+The speed comparison between observing and the old tracers, once measured; the observer as the
+plateau loop's ground truth; how observed edges and read edges disagree, and what each
+disagreement means. Sources: \file{docs/plans/kernel-observer.md},
+\file{docs/plans/multi-language-observer.md}, \file{docs/notes/2026-11-25-observer-as-ground-truth.md}.
+\end{towrite}

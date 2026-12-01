@@ -1,0 +1,43 @@
+% The book of Optum: the business idea and every part of the system, for people new to it and for
+% keeping the whole picture in view. Build: make (latexmk -pdf), or latexmk -pdf optum-book.tex.
+\documentclass[11pt,oneside]{book}
+\input{preamble}
+
+\title{\Huge The Book of Optum\\[1ex]\Large Cut. Combine. Connect.}
+\author{Working draft}
+\date{Started 30 November 2026}
+
+\begin{document}
+\frontmatter
+\maketitle
+\input{chapters/00-preface}
+\tableofcontents
+
+\mainmatter
+\part{The business}
+\input{chapters/01-why}
+\input{chapters/02-cut-combine-connect}
+\input{chapters/03-services}
+\input{chapters/04-trust}
+\input{chapters/05-engagement}
+
+\part{Optum Workshop}
+\input{chapters/06-workshop}
+\input{chapters/07-static-graph}
+\input{chapters/08-observers}
+\input{chapters/09-learning-tools}
+\input{chapters/10-replacing}
+\input{chapters/11-platform}
+
+\part{Optum Suite}
+\input{chapters/12-suite}
+
+\part{Proving it}
+\input{chapters/13-proving}
+
+\part{Where it is going}
+\input{chapters/14-direction}
+
+\backmatter
+\input{chapters/99-glossary}
+\end{document}
