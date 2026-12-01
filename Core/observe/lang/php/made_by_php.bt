@@ -1,0 +1,15 @@
+// PHP (mod_php): where each process's executor globals are. One copy per PHP build (made_by_probe.sh,
+// PHPROOTS), its offsets from the build's own headers and symbols (php_offsets.py).
+// At each request's start the instruction pointer is php_request_startup's address in this process,
+// so libphp's load address, and from it EG(current_execute_data)'s; the request's number names its
+// functions apart from the last request's (made_by_stack.bt.in). op_array.filename moves between PHP
+// versions, so it is kept per process; the stack body's other offsets are checked equal across builds.
+uprobe:PHPLIB:php_request_startup
+/COMMS/
+{
+  $base = reg("ip") - PHP_REQUEST_STARTUP;
+  @eg[pid] = $base + PHP_EXECUTOR_GLOBALS + PHP_EG_CURRENT_EXECUTE_DATA;
+  @phpfo[pid] = PHP_FN_FILENAME;
+  @phpreq[pid] = @phpreq[pid] + 1;
+  @phpb[pid] = PHP_BUILD;  // which build (PHPROOTS' order): two tools can share a document root
+}

@@ -129,7 +129,10 @@ On the test company's real services (chapter~\ref{ch:proving}), every one of the
 Python scripts made was credited to the function that made it, and all 8 resulting edges were
 already in the static graph under the same ids. Its Node payments webhook is credited both ways:
 each incoming Stripe event to the webhook's handler, and each order update it sends to the shop to
-\file{markPaid}.
+\file{markPaid}. Each request of its n8n flow is credited to the flow step that sent it, matching the
+static graph's steps. Its two PHP tools are mapped from endpoint to handler to table: for instance, a
+contact lookup goes from \file{py:crm_sync.known}, through the recording proxy, to EspoCRM's
+\file{RecordBase::getActionList}, which reads \file{sql:contact}.
 
 \subsection{The language layers}
 
@@ -153,6 +156,14 @@ structures to name the function:
         JavaScript calls into C++, where V8's own frames always chain.
   \item[Ruby and Java] Their runtimes' built-in USDT probes report each method's entry and
         return.
+  \item[PHP] Read from PHP's executor globals (the current call frame and those below it), with
+        each build's structure offsets taken from its own installed headers. PHP applications answer
+        every request through one front controller, so a thin rule per framework names the handler:
+        the function its router called (WordPress's REST server, EspoCRM's API). Each query and the
+        response are credited to that handler, which gives each endpoint the tables it touches.
+  \item[Tools with their own records] Some tools say what they are doing better than their code
+        does. Every n8n flow step runs the same JavaScript, but n8n logs when each step starts and
+        finishes; a request is credited to the step running when it was written.
   \item[Python C extensions] Calls across the boundary (Python into C, C into C through the
         interpreter, and C back into Python) are followed. Stripped extensions, which ship without
         symbols, are named from the method tables Python itself uses to find their functions.
@@ -167,7 +178,8 @@ structures to name the function:
   \item Root privileges are needed to load eBPF programs. In development this runs inside a lab
         virtual machine. At a customer, the observer's permissions are proposed as reviewable
         configuration, and the customer applies them (chapter~\ref{ch:trust}).
-  \item PHP has no language layer yet.
+  \item PHP's handler rule knows two routers so far; requests through any other are credited to
+        the nearest PHP function, often the database layer.
   \item TLS plaintext is read in OpenSSL; Go's own TLS library is next.
   \item The language layers are prototypes in bpftrace and Python; they move into
         \cmd{optum-observe} in C++.\planned

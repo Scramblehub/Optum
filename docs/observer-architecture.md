@@ -77,7 +77,9 @@ pointer, because the runtime keeps frames in its own memory or generates code at
 | JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `lang/js/` (`js_calls.bt`, `v8_offsets.py`), `node --jitless --log-code` | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
 | Ruby, Java | Yes, but only to switch on the runtime's own probes | both publish method entry and return as USDT probes | `lang/usdt/` (`usdt_calls.bt`, `ruby_probes_on.rb`) | right on the fixture; no real project measured |
 | Python C extensions | Yes | stripped wheels have no symbols; names come from the module's `PyMethodDef` tables | `lang/c_ext/` (`boundary.bt`, `ext_methods.py`) | 4 of 4 boundary edges on the fixture; psycopg2 (stripped) named through its tables |
-| PHP, Node addons, .NET | Not built | PHP has USDT probes; N-API addons would reuse the Python-extension approach | | open |
+| PHP (mod_php) | Yes | the interpreter runs every function; official images build without USDT probes | `lang/php/` (`made_by_php.bt`, `php_offsets.py`: each build's offsets from its own installed headers; `made_by_php.py`: the routed handler per framework, WordPress REST and EspoCRM so far) | test company: WooCommerce endpoint to handler to tables; EspoCRM 402 of 402 contact lookups joined from the Python caller to `sql:contact` |
+| n8n flows (a tool, not a language) | Yes | every HTTP step runs the same JavaScript, so no stack names the step | `made_by/made_by_n8n.py`: n8n's own event log (step started/finished), only those lines copied | test company: the orders flow's 6 steps, every request credited, all on the static graph's step edges |
+| Node addons, .NET | Not built | N-API addons would reuse the Python-extension approach | | open |
 
 Each language dir holds a probe (`*.bt`, bpftrace today) and a converter (`*_to_trace.py`) to Optum's
 trace format. Both are prototypes: the step after is moving them into `optum-observe` (C++), per the
