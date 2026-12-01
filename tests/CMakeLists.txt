@@ -249,6 +249,13 @@ if(Python3_FOUND)
   add_test(NAME testco_replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_replay.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # plan-service ties lookups, per-item loops and conditions on another system to the case (audit W3, W4).
   add_test(NAME plan_ties COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_ties.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # The observer's converter: decoding before pseudonymising, paths, destinations named by the vendor catalog.
+  add_test(NAME observe_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_observe_convert.py)
+  # optum-observe (optional: needs clang, bpftool, libbpf): its TLS hello reader, without privileges.
+  if(TARGET optum-observe)
+    add_test(NAME observe_tls_hello COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_tls_hello.py $<TARGET_FILE:optum-observe>)
+    add_test(NAME observe_identity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_observe_identity.py $<TARGET_FILE:optum-observe>)
+  endif()
   # plan, generate and replay where the cases are another kind of record (form responses, sheet rows).
   add_test(NAME testco_plan_cases COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_cases.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # No decision on no evidence or on garbage (docs/notes/2026-11-23-workshop-limits-audit.md, W1, W14, W15).

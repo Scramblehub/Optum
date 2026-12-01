@@ -62,6 +62,43 @@ about = [q["about"] for q in plan["questions"]]
 check(not any(a.startswith(("untied:", "repeats:")) for a in about) and not any("constant" in q["question"] and "setting" in q["question"]
                                                                                 for q in plan["questions"]), f"no untied or setting questions: {about}")
 
+# Calls told apart by the script that made them (the kernel observer's "process.program"): another
+# script on the same client looks the same customers up; recorded with its script, it stays out.
+with tempfile.TemporaryDirectory() as d:
+    rec2 = os.path.join(d, "recordings")
+    os.makedirs(rec2)
+    extra = []
+    for tool in ("shop", "accounting", "crm"):
+        lines = [json.loads(x) for x in open(os.path.join(REC, f"{tool}.jsonl"))]
+        if tool == "crm":
+            for x in list(lines):  # contact_report: the same lookup, a second later, for its own report
+                y = json.loads(json.dumps(x))
+                y["started"] = y["started"][:17] + "%06.3fZ" % (float(y["started"][17:23]) + 0.5)
+                extra.append(y)
+        for x in lines:
+            x["process"] = {"name": "python3", "program": "/app/invoice_sync.py"}
+        with open(os.path.join(rec2, f"{tool}.jsonl"), "w") as f:
+            for x in lines + (extra if tool == "crm" else []):
+                if x in extra:
+                    x["process"] = {"name": "python3", "program": "/app/contact_report.py"}
+                f.write(json.dumps(x) + "\n")
+
+    def plan_on(recordings):
+        rr = run("plan-service", "--model", MODEL, "--recordings", recordings, "--deployment", DEP, "--target", "py:invoice_sync", "-f", "json")
+        return json.loads(rr.stdout) if rr.returncode == 0 else {"error": rr.stderr}
+
+    named = plan_on(rec2)
+    check(named.get("calls_attributed_by", "").startswith("the script") and "shared client" not in [q["about"] for q in named.get("questions", [])],
+          f"by script: no shared-client question: {named.get('calls_attributed_by')} {[q['about'] for q in named.get('questions', [])]}")
+    check(named.get("steps") == plan["steps"] and named.get("cases_on_main_path") == 5, "by script: the same steps, the other script's calls left out")
+    for x in extra:
+        del x["process"]
+    with open(os.path.join(rec2, "crm.jsonl"), "a") as f:
+        f.writelines(json.dumps(x) + "\n" for x in extra)  # the same calls again, unnamed: the client alone can't tell
+    mixed = plan_on(rec2)
+    check(mixed.get("steps") != plan["steps"] or "shared client" in [q["about"] for q in mixed.get("questions", [])],
+          "unnamed, the other script's calls change the plan or are asked about")
+
 with tempfile.TemporaryDirectory() as d:
     pf, bench, mirror, svc = (os.path.join(d, x) for x in ("plan.json", "bench.jsonl", "mirror.json", "svc"))
     json.dump(plan, open(pf, "w"))
