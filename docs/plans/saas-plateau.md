@@ -152,6 +152,13 @@ the kept-service drills (`optum_platform.kept`) against the real API, and its pr
 scorer also had a bug (it read transitions in the wrong format), checked and found not to change
 round 0's count.
 
+**Kept-service drills, Stripe (2026-11-23):** `python3 testco/saas/stripe_kept_drills.py` drills the
+adapter toolkit against the real test-mode API: all seven drills pass (idempotent write, inbox,
+reconcile over events, echo skip with an outside change handled, a real 429 burst through backoff,
+version contracts, sagas). Stripe's grade of A is confirmed for criteria 1 to 5 and 7; 6 and 8 weren't
+drilled. One gap found: a removed request parameter isn't caught by the response contract check. See
+[the Stripe profile](../notes/saas-profiles/stripe.md).
+
 ## What it needs built first
 
 | Piece | For |
