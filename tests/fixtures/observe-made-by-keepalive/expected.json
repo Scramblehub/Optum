@@ -1,0 +1,23 @@
+{
+ "about": "Node keep-alive: each request credited to the function that made it, on one pooled socket (client.js, server.js).",
+ "edges": [
+  [
+   "js:client.js#fetchUsers",
+   "http:127.0.0.1:9121/users",
+   "sends_to",
+   2
+  ],
+  [
+   "js:client.js#fetchOrders",
+   "http:127.0.0.1:9121/orders",
+   "sends_to",
+   2
+  ],
+  [
+   "js:client.js#fetchStock",
+   "http:127.0.0.1:9121/stock",
+   "sends_to",
+   2
+  ]
+ ]
+}

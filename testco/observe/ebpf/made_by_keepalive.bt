@@ -1,0 +1,32 @@
+// Node keep-alive: who made a request that rides a socket somebody else opened. Appended to made_by.bt
+// by made_by_probe.sh (the maps and the STACK macro are shared with it).
+//
+// A pooled (keep-alive) socket is created once, and the stack recorded then (HandleWrap's constructor)
+// belongs to the first request only. Node hands a later request to a free socket synchronously, inside
+// http.request(), still under the calling function: Agent.addRequest finds the idle socket and calls
+// reuseSocket(), whose first act is socket.ref() (an idle socket is unref'd, so it doesn't keep the
+// process alive). socket.ref() is HandleWrap::Ref, which calls uv_ref(handle). The request itself is
+// written later, from process.nextTick, with none of the caller's frames on the stack; but it is
+// written to the same handle, so the stack recorded at uv_ref, keyed by the handle and the time, is the
+// request's maker. made_by_to_trace.py takes, for a write with none of the program's frames on its own
+// stack, the latest uv_ref stack of the socket's handle before the write.
+//
+// Only handles that have been connected (uv_tcp_connect, the outgoing sockets): uv_ref is also called
+// for timers and servers.
+
+uprobe:NODEBIN:uv_tcp_connect
+/COMMS/
+{
+  @connected[arg1] = 1;
+}
+
+uprobe:NODEBIN:uv_ref
+/COMMS/
+{
+  if (@connected[arg0] == 1) {
+    $r = (struct pt_regs *)ctx;
+    $now = nsecs;
+    @refh[pid, $now] = arg0;
+    STACK(@rstack, $now)
+  }
+}
