@@ -27,11 +27,11 @@ uprobe:NODEBIN:SSL_write
   $http = ($b0 == 71 && $b1 == 69) || ($b0 == 80 && ($b1 == 79 || $b1 == 85 || $b1 == 65)) || ($b0 == 68 && $b1 == 69) ||
           ($b0 == 72 && $b1 == 69) || ($b0 == 79 && $b1 == 80);
   $pg = ($b0 == 81 || $b0 == 80) && $b1 == 0;
-  if ($http || $pg) {
+  $resp = $b0 == 72 && $b1 == 84;  // a response ("HTTP/1."), written by the server's handler
+  if ($http || $pg || $resp) {
     $now = nsecs;
-    // The header names the SSL object where a socket write names the descriptor; the descriptor
-    // comes from @sslfd below. No socket yet, so no connection addresses: a TLS request is credited
-    // to its maker, not yet joined to its handler across processes.
+    // The header names the SSL object where a socket write names the descriptor; the descriptor, and
+    // the connection's addresses, come with the ciphertext's write below (@sslfd, @ssltup).
     $la = (uint32)0; $lp = (uint32)0; $ra = (uint32)0; $rp = (uint32)0;
     STACK(@stack, $now)
     printf("%r\n", buf(uptr($buf), 64));
@@ -63,6 +63,14 @@ kprobe:__x64_sys_connect
   @isconn[pid, $r->di] = 1;
 }
 
+// A server's sockets are accepted, not connected: its TLS responses leave on them.
+kretprobe:__x64_sys_accept4,
+kretprobe:__x64_sys_accept
+/COMMS/
+{
+  if ((int64)retval >= 0) { @isconn[pid, retval] = 1; }
+}
+
 // The ciphertext's write: its descriptor belongs to the SSL_write just before on this thread.
 kprobe:__x64_sys_sendto,
 kprobe:__x64_sys_write,
@@ -74,6 +82,12 @@ kprobe:__x64_sys_sendmsg
     $r = (struct pt_regs *)arg0;
     if (@isconn[pid, $r->di] == 1) {
       @sslfd[pid, @sslpend[tid]] = $r->di;
+      // The connection's two ends, as for a plaintext write: a request over TLS joins the response
+      // to it on the mirrored connection, as plaintext requests do.
+      $file = (struct file *)*(uint64 *)((uint64)curtask->files->fdt->fd + $r->di * 8);
+      $sk = ((struct socket *)$file->private_data)->sk;
+      @ssltup[pid, @sslpend[tid]] = ($sk->__sk_common.skc_rcv_saddr, $sk->__sk_common.skc_num, $sk->__sk_common.skc_daddr,
+                                      bswap($sk->__sk_common.skc_dport));
       delete(@sslpend[tid]);
     }
   }
