@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <set>
 #include <optional>
+#include <tuple>
 
 #include "optum/ir.hpp"
 
@@ -185,6 +186,8 @@ struct Op {
   // An action on a record (POST /invoices/{id}/pay): the answer is the same record, same id.
   long long action_same_id = 0, action_other = 0;
   std::string action, parent;
+  std::map<std::string, long long> errors;  // GraphQL: refusals inside an HTTP 200, by their code
+  int gql_rank = 0;                          // GraphQL: how sure the resource is (mutation_type)
 };
 
 // /invoices/{}/pay -> ("invoices", "pay", index of the id segment); empty when the path doesn't end
@@ -328,6 +331,226 @@ std::vector<const json*> answered_records(const json& resp) {
   return out;
 }
 
+// ---------------------------------------------------------------------------------- GraphQL
+//
+// One URL, many operations: the meaning is in the body. A request whose body holds a GraphQL
+// "query" is read as its operation type and its top-level fields: each field is an operation
+// ("mutation productCreate", "query product"), its answer is data[alias or name].
+
+struct GqlField {
+  std::string alias, name;
+};
+
+// The operation type and the top-level fields of a GraphQL document (the first operation in it).
+// Strings and comments are skipped; arguments and sub-selections are stepped over; fragment spreads
+// at the top level are left out.
+std::pair<std::string, std::vector<GqlField>> graphql_fields(const std::string& q) {
+  std::string kind = "query";
+  std::size_t i = 0;
+  auto skip_ws = [&] {
+    while (i < q.size()) {
+      if (std::isspace(static_cast<unsigned char>(q[i])) || q[i] == ',') ++i;
+      else if (q[i] == '#') {
+        while (i < q.size() && q[i] != '\n') ++i;
+      } else break;
+    }
+  };
+  auto word = [&] {
+    const std::size_t b = i;
+    while (i < q.size() && (std::isalnum(static_cast<unsigned char>(q[i])) || q[i] == '_')) ++i;
+    return q.substr(b, i - b);
+  };
+  auto skip_string = [&] {  // at a quote
+    if (q.compare(i, 3, "\"\"\"") == 0) {
+      const auto e = q.find("\"\"\"", i + 3);
+      i = e == std::string::npos ? q.size() : e + 3;
+      return;
+    }
+    for (++i; i < q.size() && q[i] != '"'; ++i)
+      if (q[i] == '\\') ++i;
+    ++i;
+  };
+  auto skip_group = [&](char open, char close) {  // at `open`
+    int depth = 0;
+    while (i < q.size()) {
+      const char c = q[i];
+      if (c == '"') {
+        skip_string();
+        continue;
+      }
+      if (c == '#') {
+        while (i < q.size() && q[i] != '\n') ++i;
+        continue;
+      }
+      if (c == open) ++depth;
+      else if (c == close && --depth == 0) {
+        ++i;
+        return;
+      }
+      ++i;
+    }
+  };
+  skip_ws();
+  if (i < q.size() && q[i] != '{') {
+    const std::string w = word();
+    if (w == "mutation" || w == "subscription" || w == "query") kind = w;
+    while (i < q.size() && q[i] != '{') {  // the operation's name, variables, directives
+      if (q[i] == '(') skip_group('(', ')');
+      else if (q[i] == '"') skip_string();
+      else ++i;
+    }
+  }
+  std::vector<GqlField> out;
+  if (i >= q.size()) return {kind, out};
+  ++i;  // into the selection set
+  while (true) {
+    skip_ws();
+    if (i >= q.size() || q[i] == '}') break;
+    if (q.compare(i, 3, "...") == 0) {  // a fragment spread or inline fragment: not a field
+      i += 3;
+      skip_ws();
+      word();
+      while (i < q.size() && q[i] != '{' && q[i] != '}' && !std::isalpha(static_cast<unsigned char>(q[i]))) ++i;
+      if (i < q.size() && q[i] == '{') skip_group('{', '}');
+      continue;
+    }
+    std::string a = word();
+    if (a.empty()) {
+      ++i;
+      continue;
+    }
+    skip_ws();
+    std::string name = a;
+    if (i < q.size() && q[i] == ':') {  // alias: field
+      ++i;
+      skip_ws();
+      name = word();
+    }
+    skip_ws();
+    if (i < q.size() && q[i] == '(') skip_group('(', ')');
+    skip_ws();
+    while (i < q.size() && q[i] == '@') {  // directives
+      ++i;
+      word();
+      skip_ws();
+      if (i < q.size() && q[i] == '(') skip_group('(', ')');
+      skip_ws();
+    }
+    if (i < q.size() && q[i] == '{') skip_group('{', '}');
+    if (name != "__typename") out.push_back({a, name});
+  }
+  return {kind, out};
+}
+
+// The record type a global id names: gid://shopify/Product/123 -> Product.
+std::string gid_type(const json& v) {
+  if (!v.is_string()) return "";
+  const std::string& s = v.get_ref<const std::string&>();
+  if (s.rfind("gid://", 0) != 0) return "";
+  const auto a = s.find('/', 6), b = a == std::string::npos ? a : s.find('/', a + 1);
+  return a == std::string::npos || b == std::string::npos ? "" : s.substr(a + 1, b - a - 1);
+}
+
+// The first record type in an answer, breadth first: a mutation's payload names the record it made.
+std::string first_gid_type(const json& v) {
+  std::vector<const json*> level = {&v};
+  for (int depth = 0; depth < 5 && !level.empty(); ++depth) {
+    std::vector<const json*> next;
+    for (const json* x : level) {
+      if (x->is_object()) {
+        if (x->contains("id"))
+          if (const std::string t = gid_type((*x)["id"]); !t.empty()) return t;
+        for (const auto& [k, c] : x->items())
+          if (k != "userErrors" && (c.is_object() || c.is_array())) next.push_back(&c);
+      } else if (x->is_array()) {
+        for (const auto& c : *x) next.push_back(&c);
+      }
+    }
+    level = std::move(next);
+  }
+  return "";
+}
+
+// A query field's type from its name: products, product -> Product; productVariants -> ProductVariant.
+std::string type_of_field(std::string f) {
+  if (f.size() > 1 && f.back() == 's' && f[f.size() - 2] != 's') f.pop_back();
+  if (!f.empty()) f[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(f[0])));
+  return f;
+}
+
+// A mutation's type from its name, when its answer names none (it was refused): the verb is the last
+// word (customerCreate -> Customer, productVariantsBulkCreate -> ProductVariant).
+std::string type_of_mutation(const std::string& f) {
+  std::size_t cut = f.size();
+  for (std::size_t i = f.size(); i-- > 1;)
+    if (std::isupper(static_cast<unsigned char>(f[i]))) {
+      cut = i;
+      break;
+    }
+  std::string base = f.substr(0, cut);
+  if (base.size() > 4 && base.compare(base.size() - 4, 4, "Bulk") == 0) base.resize(base.size() - 4);
+  return type_of_field(base.empty() ? f : base);
+}
+
+// The camel-case words of a name: orderMarkAsPaid -> order, Mark, As, Paid.
+std::vector<std::string> camel_words(const std::string& f) {
+  std::vector<std::string> out;
+  std::string w;
+  for (char c : f) {
+    if (std::isupper(static_cast<unsigned char>(c)) && !w.empty()) {
+      out.push_back(w);
+      w.clear();
+    }
+    w += c;
+  }
+  if (!w.empty()) out.push_back(w);
+  return out;
+}
+
+// The record type a mutation acts on, and how sure that is (higher is better):
+//   4  the answer has a key named after the mutation (refundCreate -> refund {id}, orderMarkAsPaid -> order {id})
+//   3  a global id the call names in its arguments (orderCancel(orderId: gid://.../Order/1))
+//   2  the first global id in the answer
+//   1  the mutation's name alone (it was refused, and nothing else says)
+std::pair<std::string, int> mutation_type(const std::string& field, const json& answer, const json& variables) {
+  const auto words = camel_words(field);
+  if (answer.is_object())
+    for (std::size_t k = words.size(); k-- > 1;) {
+      std::string key;
+      for (std::size_t i = 0; i < k; ++i) key += words[i];
+      if (answer.contains(key)) {
+        const std::string t = first_gid_type(answer[key]);
+        if (!t.empty()) return {t, 4};
+      }
+    }
+  // A global id named by the call itself: a top-level argument, or an id inside its input object.
+  if (variables.is_object())
+    for (const auto& [k, v] : variables.items()) {
+      if (const std::string t = gid_type(v); !t.empty()) return {t, 3};
+      if (v.is_object() && v.contains("id"))
+        if (const std::string t = gid_type(v["id"]); !t.empty()) return {t, 3};
+    }
+  if (const std::string t = first_gid_type(answer); !t.empty()) return {t, 2};
+  return {type_of_mutation(field), 1};
+}
+
+// Every record in an answer with a global id and a status: (type, id, status).
+void gid_statuses(const json& v, std::vector<std::tuple<std::string, std::string, std::string>>& out, int depth = 0) {
+  if (depth > 8) return;
+  if (v.is_object()) {
+    if (v.contains("id"))
+      if (const std::string t = gid_type(v["id"]); !t.empty())
+        // The same rule as REST (lifecycle_name): "status" is the record's own lifecycle; any other
+        // lifecycle field (an order's displayFinancialStatus) is kept apart under its name.
+        for (const auto& [k, sv] : v.items())
+          if (lifecycle_name(k))
+            if (auto val = lifecycle_value(sv)) out.emplace_back(k == "status" ? t : t + "." + k, v["id"].get<std::string>(), *val);
+    for (const auto& [k, c] : v.items()) gid_statuses(c, out, depth + 1);
+  } else if (v.is_array()) {
+    for (const auto& c : v) gid_statuses(c, out, depth + 1);
+  }
+}
+
 ojson learn_spec(const std::vector<json>& records) {
   std::vector<const json*> recs;
   for (const auto& r : records) recs.push_back(&r);
@@ -343,8 +566,77 @@ ojson learn_spec(const std::vector<json>& records) {
   std::unordered_map<std::string, std::size_t> state_index;                 // resource -> its place in states
   std::unordered_map<std::string, std::unordered_map<std::string, std::size_t>> record_index;  // resource -> id -> place
 
+  // A record's lifecycle value, over time. Indexed, not searched: a linear search per record made
+  // this quadratic in the records seen. REST, RPC and GraphQL all go through it.
+  auto track = [&](const std::string& key_res, const std::string& id, const std::string& st) {
+    auto [rit, new_res] = state_index.try_emplace(key_res, states.size());
+    if (new_res) states.emplace_back(key_res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
+    auto& by_id = states[rit->second].second;
+    auto [iit_i, new_id] = record_index[key_res].try_emplace(id, by_id.size());
+    if (new_id) by_id.emplace_back(id, std::vector<std::string>{});
+    auto& seq = by_id[iit_i->second].second;
+    if (seq.empty() || seq.back() != st) seq.push_back(st);
+    if (counted[key_res + "|" + id].insert(st).second) seen_statuses[key_res][st]++;  // each record once per status
+  };
+
   for (const json* rp : recs) {
     const json& r = *rp;
+    // GraphQL: each top-level field of the document is an operation of its own.
+    {
+      const json& body = member(r.at("request"), "body");
+      if (body.is_object() && member(body, "query").is_string() && r.at("method").get<std::string>() == "POST") {
+        const auto [kind, fields] = graphql_fields(body["query"].get<std::string>());
+        const json& data = member(member(r.at("response"), "body"), "data");
+        for (const auto& f : fields) {
+          const std::string op = kind + " " + f.name;
+          const json& answer = member(data, f.alias.c_str());
+          const auto [type, rank] = kind == "mutation" ? mutation_type(f.name, answer, member(body, "variables"))
+                                                       : std::pair<std::string, int>{type_of_field(f.name), 3};
+          static const char* kFrom[] = {"", "the mutation's name", "the first id in the answer", "the ids the call names", "the answer, named after the mutation"};
+          const auto found = op_index.find(op);
+          auto it = found == op_index.end() ? ops.end() : ops.begin() + static_cast<std::ptrdiff_t>(found->second);
+          if (it == ops.end()) {
+            op_index[op] = ops.size();
+            Op o;
+            o.first = member(r, "started");
+            o.resource = type;
+            o.endpoint = "POST " + template_path(r.at("path").get<std::string>()) + " (GraphQL " + kind + ")";
+            o.gql_rank = 0;
+            ops.emplace_back(op, std::move(o));
+            it = std::prev(ops.end());
+          }
+          Op& o = it->second;
+          if (rank > o.gql_rank) {  // better evidence than before: a later call can correct the first
+            o.gql_rank = rank;
+            o.resource = type;
+            o.parent = kind == "mutation" ? kFrom[rank] : "the field's name";
+          }
+          ++o.calls;
+          const json& client = member(r, "client");
+          o.clients.add(truthy(client) ? text_of(client) : "unknown");
+          o.statuses[r.at("response").at("status").get<long long>()]++;
+          o.last = member(r, "started");
+          if (member(body, "variables").is_object()) fields_of(body["variables"], "", o.request);
+          // A GraphQL refusal comes back as HTTP 200, with the error in the body, its path naming the field.
+          for (const auto& e : member(member(r.at("response"), "body"), "errors")) {
+            const json& path = member(e, "path");
+            if (!path.is_array() || path.empty() || text_of(path[0]) != f.alias) continue;
+            const json& code = member(member(e, "extensions"), "code");
+            o.errors[code.is_string() ? code.get<std::string>() : "error"]++;
+          }
+          if (answer.is_object() || answer.is_array()) {
+            fields_of(answer, "", o.response);
+            FieldMap fm;
+            fields_of(answer, "", fm);
+            for (const auto& [k, kinds] : fm) resources[type][k].insert(kinds.begin(), kinds.end());
+          }
+          std::vector<std::tuple<std::string, std::string, std::string>> sts;
+          gid_statuses(answer, sts);
+          for (const auto& [t, id, st] : sts) track(t, id, st);
+        }
+        if (!fields.empty()) continue;
+      }
+    }
     const auto call = rpc_call(r);
     std::string op;
     json values;
@@ -428,17 +720,6 @@ ojson learn_spec(const std::vector<json>& records) {
     }
     // Lifecycles: each record's lifecycle fields as sent or returned, over time.
     if (!call) {
-      auto track = [&](const std::string& key_res, const std::string& id, const std::string& st) {
-        // Indexed, not searched: a linear search per record made this quadratic in the records seen.
-        auto [rit, new_res] = state_index.try_emplace(key_res, states.size());
-        if (new_res) states.emplace_back(key_res, std::vector<std::pair<std::string, std::vector<std::string>>>{});
-        auto& by_id = states[rit->second].second;
-        auto [iit_i, new_id] = record_index[key_res].try_emplace(id, by_id.size());
-        if (new_id) by_id.emplace_back(id, std::vector<std::string>{});
-        auto& seq = by_id[iit_i->second].second;
-        if (seq.empty() || seq.back() != st) seq.push_back(st);
-        if (counted[key_res + "|" + id].insert(st).second) seen_statuses[key_res][st]++;  // each record once per status
-      };
       const json& body = member(r.at("request"), "body");
       const std::string raw_path = r.at("path").get<std::string>();
       const std::string templ = template_path(raw_path);
@@ -481,6 +762,7 @@ ojson learn_spec(const std::vector<json>& records) {
     e["statuses"] = statuses;
     e["first_seen"] = ojson::parse(o.first.dump());
     e["last_seen"] = ojson::parse(o.last.dump());
+    if (o.endpoint.find("(GraphQL") != std::string::npos) e["resource_from"] = o.parent;
     // Every answer with a comparable id was the same record: an action on its parent.
     if (o.action_same_id > 0 && o.action_other == 0) {
       e["resource"] = o.parent;
@@ -491,6 +773,16 @@ ojson learn_spec(const std::vector<json>& records) {
     e["query"] = std::vector<std::string>(o.query.begin(), o.query.end());
     e["endpoint"] = o.endpoint;
     e["status_sent"] = std::vector<std::string>(o.status_sent.begin(), o.status_sent.end());
+    if (!o.errors.empty()) {
+      ojson errs = ojson::object();
+      for (const auto& [c, n] : o.errors) errs[c] = n;
+      e["errors"] = errs;  // GraphQL refusals inside an HTTP 200
+      e["always_refused"] = [&] {
+        long long n = 0;
+        for (const auto& [c, k] : o.errors) n += k;
+        return n >= o.calls;
+      }();
+    }
     e["request_fields"] = fmap(o.request);
     e["response_fields"] = fmap(o.response);
     operations[p->first] = e;
