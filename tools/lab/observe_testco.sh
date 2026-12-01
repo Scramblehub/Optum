@@ -36,7 +36,7 @@ sudo cp "/proc/$H/root/tmp/v8-1.log" "$OUT/v8/v8-$H.log"
 sudo chown -R "$(id -u)" "$OUT"
 build/release/Core/optum graph testco/company -q -o "$OUT/graph.json"
 for r in company driver; do
-  python3 testco/observe/ebpf/made_by_to_trace.py "$OUT/out.json" --root "/$r" --deployment testco/deployment.json \
+  python3 Core/observe/made_by/made_by_to_trace.py "$OUT/out.json" --root "/$r" --deployment testco/deployment.json \
     --v8-logs "$OUT/v8" --graph "$OUT/graph.json" -o "$OUT/$r.edges.json" --ir "$OUT/$r.ir.json"
 done
 echo "written: $OUT"

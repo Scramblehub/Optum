@@ -84,6 +84,8 @@ Each line is a branch. Size is a rough guess for part-time solo work.
 | `feat/viewer` | A local web page for big graphs | moved to the backlog at v0.1: diagrams with `--focus` / `--level` / `--edges` cover it for now |
 | `feat/frontend-c` … `feat/bin-rules` | Binaries: 7 stages from the C source frontend and an ELF reader to CGL-style structure memory and verified identification. See [plans/binary.md](plans/binary.md) and [decision 0005](decisions/0005-binaries.md) | 9–13 weeks; stages 1–4 (C source, corpus, ELF reader, lifting) first, ~5 weeks |
 
+*Update 2026-11-30:* the per-language tracers in `Core/tracers/` are retired in waiting. One kernel observer (`Core/observe/`), a made-by layer and thin per-language tools replace them as ground truth: [docs/observer-architecture.md](observer-architecture.md).
+
 **Gate v0.1 (passed 2026-11-18, see [CHANGELOG](CHANGELOG.md)):** run `optum graph` on a real mixed-language repo (Python plus JS, about 10k lines)
 and get a navigable graph. Speed check: a 1M-line Python codebase graphed in under a minute on
 this machine (32 cores). On the fixtures: call-edge precision ≥ 95% and recall ≥ 90%

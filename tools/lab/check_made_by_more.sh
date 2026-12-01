@@ -48,7 +48,7 @@ wait $BT 2>/dev/null || true
 cd - > /dev/null
 OPTUM=${OPTUM:-$HOME/optum/build/release/Core/optum}
 "$OPTUM" graph "$F" -q -o "$W/graph.json"
-python3 testco/observe/ebpf/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json"
+python3 Core/observe/made_by/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json"
 cp "$W/edges.json" "${EDGES_OUT:-/dev/null}" 2>/dev/null || true
 python3 - "$W/edges.json" "$F/expected.json" "$CASE" <<'PY'
 import json, sys

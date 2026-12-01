@@ -15,7 +15,7 @@ and has no per-language code beyond a runtime's memory layout.
 ## Python: the observer against the tracer
 
 The observer: a uprobe on CPython's frame evaluation, run with `PYTHONPERFSUPPORT=1`, which makes
-every call pass through it; the counts are aggregated in the kernel (`testco/observe/ebpf/py_calls.bt`).
+every call pass through it; the counts are aggregated in the kernel (`Core/observe/lang/python/py_calls.bt`).
 Both ran the same test suite. Where they disagree, Optum's static graph of the source says which is
 right.
 
@@ -47,7 +47,7 @@ So the tracer's ground truth undercounted Optum's recall on generator-heavy code
 
 The observer: a uprobe on every function of the binaries the code is built into, counting
 (function, return address − 1) in the kernel and naming both ends from the binary's own symbols and
-DWARF (`testco/observe/ebpf/native_calls.bt`). Repos are built with `-O0 -fno-inline`, like the
+DWARF (`Core/observe/lang/native/native_calls.bt`). Repos are built with `-O0 -fno-inline`, like the
 reference, and run with their own tests.
 
 | Repo | Observed edges | In gcc's graph | Through function pointers (gcc can't name the target) | Unexplained | gcc's edges among functions that ran, seen | Optum's graph has |
@@ -78,7 +78,7 @@ compiler-made interface wrappers are passed through.
 ## Ruby and Java: the runtimes' own probes (2026-11-28)
 
 Ruby 3.2 and OpenJDK 21 announce every method's entry and return through built-in probe points
-(USDT): `ruby:method__entry` and `hotspot:method__entry`. `testco/observe/ebpf/usdt_calls.bt` keeps a
+(USDT): `ruby:method__entry` and `hotspot:method__entry`. `Core/observe/lang/usdt/usdt_calls.bt` keeps a
 stack per thread in the kernel, so each entry's caller is the frame below. Calls made in blocks and
 lambdas count as their enclosing method's, as in the source. On the five-language fixture, every edge
 and count is right in Ruby and Java, as in C++, Go and Rust (`tools/lab/check_observe_langs.sh`).
@@ -87,7 +87,7 @@ What each runtime needs:
 - **Java 21:** start the JVM with `-XX:+DTraceMethodProbes` (the older `-XX:+ExtendedDTraceProbes` is
   gone).
 - **Ruby 3.2:** probes for Ruby methods fire only while a call hook is on, so load
-  `RUBYOPT=-r testco/observe/ebpf/ruby_probes_on.rb` (an empty TracePoint). Its cost is that of an
+  `RUBYOPT=-r Core/observe/lang/usdt/ruby_probes_on.rb` (an empty TracePoint). Its cost is that of an
   empty hook per call, not yet measured on a real suite.
 - **Both:** the observer attaches to the running process (`-p`), because the probes are guarded by
   flags in the process's memory. Ruby copies a class's name for every call, so classes are keyed by
@@ -98,14 +98,14 @@ against, so the reference would be a TracePoint (Ruby) or JFR (Java) recording o
 
 ## JavaScript (Node): the observer against the profiler tracer (2026-11-28)
 
-**How it works** (`testco/observe/ebpf/js_calls.bt`):
+**How it works** (`Core/observe/lang/js/js_calls.bt`):
 - With `node --jitless` (a runtime flag), every JavaScript call goes through
   `Builtins_InterpreterEntryTrampoline`, which is file-backed in the official node binary. A uprobe
   there sees all of them.
 - The callee is the JSFunction in `rdi`. The caller is the nearest frame below whose function has
   bytecode: frames of V8's own functions (`Array.prototype.sort` calling a comparator) and of stubs
   (`new`) are walked past, as the Python observer walks past C.
-- The offsets come from the binary's own V8 metadata (`v8dbg_*`, `tools/lab/v8_offsets.py`).
+- The offsets come from the binary's own V8 metadata (`v8dbg_*`, `Core/observe/lang/js/v8_offsets.py`).
 - Functions are named from V8's code log (`--log-code`, one log per process), which gives each
   function's name, `file:line:col`, and the address it is counted by.
 - `js_calls_to_trace.py` maps the functions to Optum's graph by the profiler tracer's own rules.

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Record which functions call which while a Python program runs, as an Optum trace.
+"""RETIRED IN WAITING: the kernel observer is replacing this tracer as the plateau's ground truth
+(docs/observer-architecture.md). Core/observe/lang/python/ gives the same edges with no code in the
+program. Kept because tests (tests/tools/check_tracers.py, tests/plateau/) still use it; don't extend it.
+
+Record which functions call which while a Python program runs, as an Optum trace.
 
     python3 python_trace.py --root DIR -o trace.json -- script.py [args...]
     python3 python_trace.py --root DIR -o trace.json -m package.module [-- args...]

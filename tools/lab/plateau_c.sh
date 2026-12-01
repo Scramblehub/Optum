@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # In the lab VM: one C plateau repository built without optimisation or inlining, its tests run while
-# the native observer (testco/observe/ebpf/native_calls.bt) probes every function of the binaries its
+# the native observer (Core/observe/lang/native/native_calls.bt) probes every function of the binaries its
 # code ends up in, and the counts turned into an Optum trace. Needs root (bpftrace).
 #
 #   tools/lab/plateau_c.sh NAME        NAME: the checkout in ~/repos/NAME (lua zstd libyaml libuv mbedtls jansson)
@@ -68,5 +68,5 @@ sudo pkill -INT -P "$BT" bpftrace 2>/dev/null || sudo kill -INT "$(pgrep -n -x b
 wait "$BT" 2>/dev/null || true
 args=()
 for b in "${BINS[@]}"; do args+=(--binary "$(readlink -f "$b")"); done
-python3 "$OPTUM/testco/observe/ebpf/native_calls_to_trace.py" "$OUT/c-$NAME.calls.json" "${args[@]}" --root "$REPO" -o "$OUT/c-$NAME.obs.json" 2> "$OUT/c-$NAME.conv.log"
+python3 "$OPTUM/Core/observe/lang/native/native_calls_to_trace.py" "$OUT/c-$NAME.calls.json" "${args[@]}" --root "$REPO" -o "$OUT/c-$NAME.obs.json" 2> "$OUT/c-$NAME.conv.log"
 log "done in $((t1 - t0))s: $(python3 -c "import json; d=json.load(open('$OUT/c-$NAME.obs.json')); print(len(d['calls']), 'edges;', d['stats'])")"

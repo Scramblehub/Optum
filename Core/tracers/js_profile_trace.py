@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Turn V8 CPU profiles of a Node program into an Optum trace.
+"""RETIRED IN WAITING: the kernel observer is replacing this tracer as the plateau's ground truth
+(docs/observer-architecture.md). Core/observe/lang/js/ gives the same edges with no code in the
+program. Kept because tests (tests/tools/check_tracers.py, tests/plateau/) still use it; don't extend it.
+
+Turn V8 CPU profiles of a Node program into an Optum trace.
 
     node --cpu-prof --cpu-prof-interval 5 --cpu-prof-dir prof/ app.js ...   # one or more runs
     optum graph app/ -q -o graph.json

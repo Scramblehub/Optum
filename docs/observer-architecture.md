@@ -1,0 +1,134 @@
+# Observer architecture: one kernel observer, one made-by layer, thin language layers
+
+*2026-11-30. Replaces the per-language tracers as Workshop's ground truth. Evidence:
+[the observer as ground truth](notes/2026-11-25-observer-as-ground-truth.md) (Python, C, JavaScript
+plateau repos), [multi-language-observer](plans/multi-language-observer.md) (calls across languages),
+[made-by: TLS, keep-alive, asyncio](notes/2026-11-28-made-by-tls-keepalive-asyncio.md). Plans:
+[kernel-observer](plans/kernel-observer.md).*
+
+## Why the change
+
+Workshop used to need a tracer inside each program, one per language (`Core/tracers/python_trace.py`,
+`Core/tracers/js_profile_trace.py`, plus a compiler call graph for C) and a plateau loop per language.
+Each tracer changes how the program runs, exists for one language only, and misses what it cannot be
+loaded into (child processes, extensions, other languages). The observer sits below the program. It
+needs no change to it, sees every language the same way, and joins what one process does to what
+another does.
+
+## The layers
+
+```
+ Layer 1  low-level kernel observer        Core/observe/  (observe.cpp, bpf/observe.bpf.c,
+          syscalls, sockets, files,                        identity.hpp, tls_hello.hpp)
+          TLS, process identity
+              |
+ Layer 2  high-level observer, "made-by"   Core/observe/made_by/
+          HTTP / SQL / file exchanges and                  made_by.bt (+ _keepalive, _tls, _asyncio,
+          the function that made each one;                 _stack.bt.in), made_by_to_trace.py
+          joined across processes into
+          Optum's graph (sends_to, triggers,
+          reads, writes)
+              |
+ Layer 3  thin per-language tools          Core/observe/lang/<language>/
+          only to NAME frames, where the
+          language needs help
+```
+
+### Layer 1: the kernel observer (`optum-observe`, C++ and eBPF)
+
+What it sees from outside the process, with zero code changes in the program: syscalls, sockets
+(plain HTTP and Postgres through the write and read paths), file events (paths only), TLS plaintext
+at `SSL_write`/`SSL_read` inside the process (before encryption, so no proxy or certificate), TLS
+destinations from the hello's server name, and process identity (executable hash, build-id, script
+hash, package, unit or container, parent chain; never arguments). Scoped by process name or cgroup,
+default-deny. Output is JSON lines on stdout for the converter (`testco/observe/ebpf/to_recordings.py`),
+which redacts and pseudonymises before anything is written.
+
+Status: built and verified (2026-11-23 to 25). TLS 36 of 36 calls and statuses against the proxy's
+recording; plain sockets 23 of 23; Postgres whole transactions; selftest passes as root in the lab VM.
+Pending: Go's `crypto/tls`, connections already open when it starts, smaller ring-buffer events,
+whole-body scoring ([game plan](plans/game-plan-2026-11-24.md)).
+
+### Layer 2: made-by (high-level observer)
+
+Layer 1 says a process wrote a request. Made-by says **which function** made it, and joins the two
+ends of each connection. At a socket write carrying an HTTP request or SQL statement it reads the
+thread's current stack (per language, layer 3), and at the read on the server side it reads the
+handler's. The address pair joins them. Output is edges `py:push_order -> http:POST /api/invoices ->
+js:routes/invoices.js#create`, written as an Optum graph (`made_by_to_trace.py --ir`) that
+`optum merge` joins with the static graph. Edge kinds: `sends_to`, `triggers`, `reads`, `writes`.
+
+Status: done for Python and Node. `check_made_by.sh` 5 of 5 edges across processes and languages;
+`check_made_by_more.sh` covers TLS (OpenSSL: Python, libpq, Node's own), Node keep-alive and Python
+asyncio, each on a fixture. On the test company, every request of its scripts credited, matching the
+static graph (commits 21ab555, 08b187a).
+Not covered: TLS libraries other than OpenSSL, statically linked or bundled OpenSSL, HTTP/2 inside TLS,
+Node requests queued behind `maxSockets`.
+
+### Layer 3: per-language tools, only where a language needs help
+
+A language needs one only when "the function running now" is not visible from the instruction
+pointer, because the runtime keeps frames in its own memory or generates code at run time.
+
+| Language | Needs a tool? | Why | Where | Status |
+|---|---|---|---|---|
+| C, C++, Go, Rust (with symbols) | **No** language tool; one generic probe | functions are in the binary's own symbols and DWARF; return address names the caller | `lang/native/` (`native_calls.bt`) | C: 6 repos, every observed edge real (jansson, libyaml, libuv, lua, zstd, mbedtls); C++, Go, Rust: every edge and count right on the fixture |
+| Python | Yes | frames live in CPython's heap; offsets of the thread state and frame are version specific | `lang/python/` (`py_calls.bt`, run with `PYTHONPERFSUPPORT=1`) | CPython 3.12 measured; 3.13+ untested; 5 plateau repos match or beat the tracer |
+| JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `lang/js/` (`js_calls.bt`, `v8_offsets.py`), `node --jitless --log-code` | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
+| Ruby, Java | Yes, but only to switch on the runtime's own probes | both publish method entry and return as USDT probes | `lang/usdt/` (`usdt_calls.bt`, `ruby_probes_on.rb`) | right on the fixture; no real project measured |
+| Python C extensions | Yes | stripped wheels have no symbols; names come from the module's `PyMethodDef` tables | `lang/c_ext/` (`boundary.bt`, `ext_methods.py`) | 4 of 4 boundary edges on the fixture; psycopg2 (stripped) named through its tables |
+| PHP, Node addons, .NET | Not built | PHP has USDT probes; N-API addons would reuse the Python-extension approach | | open |
+
+Each language dir holds a probe (`*.bt`, bpftrace today) and a converter (`*_to_trace.py`) to Optum's
+trace format. Both are prototypes: the step after is moving them into `optum-observe` (C++), per the
+rule that analysis lives in the C++ core.
+
+## What is retired
+
+`Core/tracers/python_trace.py` and `Core/tracers/js_profile_trace.py` are **retired in waiting**: the
+tests (`tests/tools/check_tracers.py`, `tests/plateau/`) and `tools/lab/compare_js.py` still use them.
+They go when the plateau loop's ground truth is switched to the observer. The static frontends stay:
+the observer sees only code that runs, and how much of a codebase the tests reach was measured to
+vary (jansson 99.6% of the compiler's edges, libyaml 70.5%).
+
+## Faster monitoring and graphing: what is measured
+
+Measured (the plateau note, lab VM, same test suite in both runs):
+
+| Repo | Observer | Python tracer |
+|---|---|---|
+| attrs | 68 s | 411 s |
+| marshmallow | 10 s | 53 s |
+| pyparsing | 6 s | 20 s |
+| boltons | 12 s | 51 s |
+| click | 50 s | 259 s |
+| more-itertools | 11 min | 1 h 42 min |
+
+So for Python test suites the observer's run was 3x to 9x quicker than the tracer's.
+
+**Not measured, so not claimed:**
+- Overhead against an uninstrumented run (the table compares two instrumented runs). Proposal: run
+  each suite three times plain, under the observer, and under the tracer on the same VM, and report
+  wall time and CPU time with the spread.
+- Overhead on request latency for a live service, or events lost under load. Proposal: a load
+  generator against the test company's shop with and without `optum-observe`, reporting p50 and p99
+  latency and the `stats` line's drops.
+- JavaScript speed: `--jitless` slows runs (marked's suite took 19 minutes) but no run of the profiler
+  was timed against it.
+- Ruby's empty-TracePoint hook cost and Java's `DTraceMethodProbes` cost on a real suite.
+- Time to build the graph from the observer's data (the converters were not timed separately).
+
+## Layout map (2026-11-30 restructure)
+
+| Was | Is |
+|---|---|
+| `testco/observe/ebpf/made_by*.bt`, `made_by_stack.bt.in`, `made_by_to_trace.py` | `Core/observe/made_by/` |
+| `testco/observe/ebpf/py_calls*` | `Core/observe/lang/python/` |
+| `testco/observe/ebpf/js_calls*`, `tools/lab/v8_offsets.py` | `Core/observe/lang/js/` |
+| `testco/observe/ebpf/usdt_calls*`, `ruby_probes_on.rb` | `Core/observe/lang/usdt/` |
+| `testco/observe/ebpf/native_calls*` | `Core/observe/lang/native/` |
+| `testco/observe/ebpf/boundary*`, `ext_methods.py` | `Core/observe/lang/c_ext/` |
+
+Left in `testco/observe/ebpf/` because they are about the test company's scenarios, not the observer:
+`to_recordings.py`, `score_tls.py`, `tls_capture.bt`, `observe_cmd.py`, `run_named.py`. The lab
+scripts (`tools/lab/*.sh`) stay where they are and point at the new paths.

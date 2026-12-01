@@ -11,7 +11,7 @@
 // name, file:line:col and SharedFunctionInfo address). Every process running this node binary is seen:
 // run bpftrace on its own (not -c), then the program, then stop it.
 //
-// SHARED, FUNCTION_DATA, FP_FUNCTION, FP_CONTEXT and TAG come from the binary's own V8 metadata (tools/lab/v8_offsets.py);
+// SHARED, FUNCTION_DATA, FP_FUNCTION, FP_CONTEXT and TAG come from the binary's own V8 metadata (Core/observe/lang/js/v8_offsets.py);
 // js_probe.sh fills them in with the node binary's path.
 
 uprobe:NODE:Builtins_InterpreterEntryTrampoline

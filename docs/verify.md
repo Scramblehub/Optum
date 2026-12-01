@@ -3,6 +3,9 @@
 `optum graph` reads code without running it. `optum verify` checks the result against calls
 observed while the code actually ran: how many of them the graph has, and why it misses the rest.
 
+> The tracers below are retired in waiting: the kernel observer produces the same traces with no code in
+> the program ([observer-architecture.md](observer-architecture.md)). They stay while tests use them.
+
 ```sh
 # Python: run a program (or a test suite) under the tracer
 python3 Core/tracers/python_trace.py --root app/ -o trace.json -- app/main.py --some-flag

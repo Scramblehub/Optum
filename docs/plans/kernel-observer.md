@@ -1,7 +1,9 @@
 # Plan: observing from the kernel (eBPF), and reading binaries
 
 *Draft of 2026-11-23. What endpoint-security and anti-cheat tools do (watch a program from below it),
-done Optum's way: read-only, scoped, reversible, and the customer's to grant.*
+done Optum's way: read-only, scoped, reversible, and the customer's to grant. The layered design it
+grew into (kernel observer, made-by, thin per-language tools) is in
+[observer-architecture.md](../observer-architecture.md).*
 
 ## What it closes
 

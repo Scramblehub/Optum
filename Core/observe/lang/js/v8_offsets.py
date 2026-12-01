@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The V8 object and frame offsets a Node binary publishes for debuggers (its v8dbg_* post-mortem
-metadata), as JSON: what testco/observe/ebpf/js_calls.bt needs, read from the binary itself rather
+metadata), as JSON: what Core/observe/lang/js/js_calls.bt needs, read from the binary itself rather
 than assumed for a V8 version.
 
-    python3 tools/lab/v8_offsets.py /path/to/node
+    python3 Core/observe/lang/js/v8_offsets.py /path/to/node
 """
 import json
 import re

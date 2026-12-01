@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # In the lab VM: one JavaScript plateau repository's tests run under the kernel observer
-# (testco/observe/ebpf/js_calls.bt, node --jitless) and turned into an Optum trace, mapped to the
+# (Core/observe/lang/js/js_calls.bt, node --jitless) and turned into an Optum trace, mapped to the
 # graph of the same source as the profiler tracer maps its profiles. Needs root (bpftrace) and the
 # official node build (~/node20: its InterpreterEntryTrampoline symbol and V8 metadata).
 #
@@ -37,6 +37,6 @@ t1=$(date +%s)
 sudo pkill -INT -P "$BT" bpftrace 2>/dev/null || true
 wait "$BT" 2>/dev/null || true
 "$OPTUM/build/release/Core/optum" graph "$ROOT" -q -o "$OUT/js-$NAME.graph.json"
-python3 "$OPTUM/testco/observe/ebpf/js_calls_to_trace.py" "$OUT/js-$NAME.calls.json" --logs "$LOGS" --graph "$OUT/js-$NAME.graph.json" --root "$ROOT" \
+python3 "$OPTUM/Core/observe/lang/js/js_calls_to_trace.py" "$OUT/js-$NAME.calls.json" --logs "$LOGS" --graph "$OUT/js-$NAME.graph.json" --root "$ROOT" \
   -o "$OUT/js-$NAME.obs.json" 2> "$OUT/js-$NAME.conv.log"
 echo "[$NAME] done in $((t1 - t0))s: $(python3 -c "import json; d=json.load(open('$OUT/js-$NAME.obs.json')); print(len(d['calls']), 'edges;', d['stats'])")"

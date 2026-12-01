@@ -1,5 +1,5 @@
 {
- "about": "Calls across the native boundary inside one process (testco/observe/ebpf/boundary.bt): Python into a C extension, C into C, and C back into Python.",
+ "about": "Calls across the native boundary inside one process (Core/observe/lang/c_ext/boundary.bt): Python into a C extension, C into C, and C back into Python.",
  "edges": [
   ["py:use.run", "c:fastmath.c#scale", 1],
   ["c:fastmath.c#scale", "c:fastmath.c#scale_one", 3],

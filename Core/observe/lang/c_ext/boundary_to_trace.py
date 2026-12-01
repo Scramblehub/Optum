@@ -13,7 +13,9 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.join(_HERE, "..", "native"))  # native_calls_to_trace
 from native_calls_to_trace import symbols  # noqa: E402
 from ext_methods import methods  # noqa: E402
 
