@@ -96,33 +96,51 @@ What each runtime needs:
 Not yet measured: a real Ruby or Java project's test suite. Optum has no Ruby or Java frontend to score
 against, so the reference would be a TracePoint (Ruby) or JFR (Java) recording of the same run.
 
-## JavaScript (Node): feasible (2026-11-28)
+## JavaScript (Node): the observer against the profiler tracer (2026-11-28)
 
-V8 has no call probes, and the code it compiles lives in anonymous memory, which uprobes can't attach
-to. But with `--jitless` (a runtime flag), every JavaScript call goes through
-`Builtins_InterpreterEntryTrampoline`, which is file-backed. A script making 2,000 calls hit it
-3,503 times: its calls plus Node's own startup. With the JIT on, only 703 hits, as compiled code
-bypasses it.
+**How it works** (`testco/observe/ebpf/js_calls.bt`):
+- With `node --jitless` (a runtime flag), every JavaScript call goes through
+  `Builtins_InterpreterEntryTrampoline`, which is file-backed in the official node binary. A uprobe
+  there sees all of them.
+- The callee is the JSFunction in `rdi`. The caller is the nearest frame below whose function has
+  bytecode: frames of V8's own functions (`Array.prototype.sort` calling a comparator) and of stubs
+  (`new`) are walked past, as the Python observer walks past C.
+- The offsets come from the binary's own V8 metadata (`v8dbg_*`, `tools/lab/v8_offsets.py`).
+- Functions are named from V8's code log (`--log-code`, one log per process), which gives each
+  function's name, `file:line:col`, and the address it is counted by.
+- `js_calls_to_trace.py` maps the functions to Optum's graph by the profiler tracer's own rules.
 
-At that point:
-- **The callee** is the JSFunction in `rdi`.
-- **The caller** is the JSFunction at `fp + v8dbg_off_fp_function` in the caller's frame.
-- **The call site** is the caller's bytecode offset at `fp + v8dbg_off_fp_bytecode_offset`.
+The profiler tracer ran on the plateau's recorded CPU profiles. Both were mapped to the same graph;
+the source graph judges where they disagree.
 
-Node builds carry V8's post-mortem debug metadata (`v8dbg_*` symbols: 531 in the official Node 20
-binary), which gives this binary's exact object and frame offsets (JSFunction → SharedFunctionInfo →
-name and script, string layout, frame types). So the observer reads V8's layout from each binary
-instead of hard-coding it.
+| Repo | Profiler's edges seen by the observer | Profiler-only edges that are calls in the source | Observer-only edges in the source graph | Observer |
+|---|---|---|---|---|
+| commander | 209 / 213 | 0 / 4 | 86 / 98 | 307 edges, 110 processes |
+| chalk | 16 / 16 | — | 10 / 12 | 28 |
+| marked | 131 / 138 | 0 / 7 | 42 / 57 | 188, 294 M calls |
+| semver | 242 / 258 | 0 / 16 | 42 / 56 | 298, 54 test processes |
+| yargs | 236 / 242 | 0 / 6 | 115 / 132 | 368 |
 
-Limits and work left:
-- **Speed:** `--jitless` is the interpreter only, so slower; acceptable for reference runs, not for
-  production.
-- **Ubuntu's Node** exports the metadata but not the trampoline's symbol; official builds (nodejs.org,
-  nvm, the official Docker images) have both.
-- **Names:** function names can sit in scope info rather than a string, and strings can be cons or thin
-  strings: readable, but more work than Python.
-- **Estimate:** a prototype in about a day, then the five JavaScript plateau repos against the profiler
-  tracer.
+**None of the 33 profiler-only edges is a call in the source.** They are sampling artifacts: an
+inlined function's callee credited to the function above it (`compare → SemVer.compareMain`, where
+`SemVer.compare` makes that call).
+
+**The observer adds 355 edges the profiler's sampling missed.**
+- **295 are in the source graph.**
+- **The other 60 are real calls that Optum's static JS frontend doesn't resolve.** They match the
+  round 1 report's hand-found gaps, now listed exactly: methods with symbol keys (`[kFreeze]()`,
+  yargs), calls on array elements (`set[i].test()`, semver), functions held in a variable or chosen
+  by a conditional (`ltefn = lte`, `blockType ? _Lexer.lex : _Lexer.lexInline`), and hooks
+  registered at run time (marked).
+
+**Limits:**
+- **Child processes started without the flags.** A test that spawns `node` itself doesn't pass on
+  `--log-code`, which Node won't take from `NODE_OPTIONS`, so its calls can't be named (commander's
+  executable-subcommand tests: 67 processes).
+- **Test runners that restart themselves.** mocha's `bin/mocha.js` restarts itself for node
+  options; its `lib/cli/cli.js` runs in place.
+- **Ubuntu's Node** lacks the trampoline's symbol.
+- **Speed:** `--jitless` makes runs slower (marked's suite took 19 minutes).
 
 ## What this means for the plateau loop
 
@@ -134,6 +152,6 @@ Limits and work left:
   on real use, not tests.
 - **Still per runtime:** CPython's layout (3.12 measured; 3.13+ publishes its own), and V8's (read from
   each Node binary's own metadata). Ruby and Java use their built-in probes. Not yet done: PHP (also
-  has built-in probes), and the JavaScript prototype (feasible, above).
+  has built-in probes).
 - **Prototype tooling:** bpftrace scripts plus Python converters. Moving them into `optum-observe` is
   the step after.
