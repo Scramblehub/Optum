@@ -135,6 +135,15 @@ kprobe:__x64_sys_SYSCALL
   // A MySQL command: a packet's 3-byte length and sequence 0, then COM_QUERY (3) or COM_STMT_PREPARE
   // (22); only on a connection to port 3306 (checked below), as these bytes alone could be anything.
   $my = *(uint8 *)uptr($buf + 3) == 0 && (*(uint8 *)uptr($buf + 4) == 3 || *(uint8 *)uptr($buf + 4) == 22);
+  // The Node preload's marker (Core/observe/lang/js/optum_node_preload.js), written to /dev/null just
+  // before a fetch request: "OPTUM-MADEBY1 <local port> <caller>". Recorded as is, with no socket and
+  // no stack ("OPTU" tells it from an OPTIONS request's "OPTI").
+  if ($b0 == 79 && $b1 == 80 && *(uint8 *)uptr($buf + 3) == 85 && *(uint8 *)uptr($buf + 5) == 45) {
+    $now = nsecs;
+    $lang = 2;
+    $la = (uint32)0; $lp = (uint16)0; $ra = (uint32)0; $rp = (uint16)0;  // the types the socket path gives them
+    RECORD(buf(uptr($buf), 160));
+  }
   if ($http || $pg || $resp || $my) {
     $now = nsecs;  // once: nsecs is read anew at each use, and the record and its stack must agree
     // The connection's two ends, from the kernel's socket behind the descriptor: a client's request

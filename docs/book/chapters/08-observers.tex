@@ -118,8 +118,11 @@ the request is written:
   \item \textbf{Node's \texttt{fetch}} writes from its own asynchronous code. Its synchronous start
         builds a Request object, whose URL Node parses in C++ while the caller is still running;
         that moment is recorded and matched, in order, to the requests written later. This is
-        exact for one caller at a time. Overlapping calls to several servers can be matched out of
-        order; an optional Node preload,\planned{} applied by the customer, will make it exact.
+        exact for one caller at a time; calls overlapping across several servers can be crossed.
+        For those, the customer can add Optum's Node preload to the service's start: it notes each
+        \texttt{fetch} call's caller, and just before undici writes the request it writes one line
+        naming the caller and the socket to \file{/dev/null}, where the observer reads it. On a test
+        of eight overlapping calls, the order alone credited 2 correctly; with the preload, all 8.
   \item \textbf{Python asyncio} tasks are credited to the code that created them.
   \item \textbf{TLS} records are read before encryption, where there is no socket yet; their
         addresses come from the encrypted write that follows.

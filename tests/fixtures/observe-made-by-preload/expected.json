@@ -1,0 +1,23 @@
+{
+ "about": "Node fetch calls overlapping across two servers, the client run with the Node preload (Core/observe/lang/js/optum_node_preload.js): each request credited exactly, from the preload's marker for its socket.",
+ "edges": [
+  [
+   "js:client.js#pushInvoice",
+   "http:127.0.0.1:9151/invoices",
+   "sends_to",
+   3
+  ],
+  [
+   "js:client.js#pushRefund",
+   "http:127.0.0.1:9151/refunds",
+   "sends_to",
+   1
+  ],
+  [
+   "js:client.js#lookUp",
+   "http:127.0.0.1:9152/customers/{}",
+   "sends_to",
+   4
+  ]
+ ]
+}

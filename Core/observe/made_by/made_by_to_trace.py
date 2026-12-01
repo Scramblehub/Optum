@@ -226,7 +226,9 @@ def main():
         return js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi) or ""
 
     def js_node(pid, sfi):
-        text = js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi)
+        return js_text_node(js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi))
+
+    def js_text_node(text):  # "name file:line:col" (V8's code log, the Node preload's marker) -> the graph's id
         m = re.match(r"^(.*?)\s*(\S+):(\d+):(\d+)$", text or "")
         path = own(m.group(2)) if m else None
         if not path:
@@ -292,6 +294,16 @@ def main():
             if node:
                 php_handler[(pid, wreq[(pid, ns)])] = node
 
+    # The Node preload's markers (optum_node_preload.js): by process and thread, in time order, each with
+    # the socket's local port and the caller, written just before the request on that socket.
+    markers = collections.defaultdict(list)
+    for head, data in records:
+        if data.startswith("OPTUM-MADEBY1 "):
+            _, _, pid, tid, ns = head.split()[:5]
+            # Up to its newline: the probe reads a fixed length, past the line are the buffer's old bytes.
+            f = unescape(data.rstrip("\n").lstrip(" ")).decode("utf-8", "replace").split("\n", 1)[0].split(" ", 2)
+            if len(f) == 3:
+                markers[(pid, tid)].append((int(ns), f[1], f[2]))
     named_line = {}  # an HTTP request line -> (time, process, Host) of its latest write with a Host header
     sql_kind = None
     for head, data in records:
@@ -381,6 +393,15 @@ def main():
                 if maker:
                     stats["by_the_task_creating_stack"] += 1
         edge_kind = None
+        if not maker and lang == "js" and markers.get((pid, tid)):
+            # The Node preload: the caller its marker named, the latest on this thread before the write,
+            # for this socket (its local port).
+            for t, port, site in reversed(markers[(pid, tid)]):
+                if t <= int(ns) and port == lp:
+                    maker = js_text_node(site)
+                    if maker:
+                        stats["by_the_preload"] += 1
+                    break
         if not maker and n8n.owns(pid) and target.startswith("http:"):
             # n8n: the flow step running when it was written, from n8n's own event log.
             maker, edge_kind = n8n.maker(pid, int(ns), target)
