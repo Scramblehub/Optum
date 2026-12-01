@@ -1,0 +1,50 @@
+// Plaintext of TLS traffic, read inside the process before encryption (docs/plans/kernel-observer.md):
+// OpenSSL's SSL_write/SSL_read and the _ex variants Python uses. Scoped in the kernel to one process
+// name (default-deny): only a process named "optumscenario" is ever copied out.
+//
+//   sudo BPFTRACE_MAX_STRLEN=200 bpftrace testco/observe/ebpf/tls_capture.bt -o /tmp/optum-tls.txt
+//
+// Each line: <nsecs> <pid> <tid> <W|R> <bytes> <the first bytes, escaped>.
+// A prototype: bpftrace copies at most BPFTRACE_MAX_STRLEN bytes of each buffer, enough for request
+// lines, headers and statuses; the real observer (optum observe) uses a ring buffer for whole bodies.
+
+uprobe:/lib/x86_64-linux-gnu/libssl.so.3:SSL_write,
+uprobe:/lib/x86_64-linux-gnu/libssl.so.3:SSL_write_ex
+/comm == "optumscenario"/
+{
+  printf("%llu %d %d W %d %r\n", nsecs, pid, tid, arg2, buf(arg1, arg2));
+}
+
+uprobe:/lib/x86_64-linux-gnu/libssl.so.3:SSL_read
+/comm == "optumscenario"/
+{
+  @rbuf[tid] = arg1;
+}
+uretprobe:/lib/x86_64-linux-gnu/libssl.so.3:SSL_read
+/comm == "optumscenario" && @rbuf[tid] && retval > 0/
+{
+  printf("%llu %d %d R %d %r\n", nsecs, pid, tid, retval, buf(@rbuf[tid], retval));
+  delete(@rbuf[tid]);
+}
+
+uprobe:/lib/x86_64-linux-gnu/libssl.so.3:SSL_read_ex
+/comm == "optumscenario"/
+{
+  @rexbuf[tid] = arg1;
+  @rexlen[tid] = arg3;
+}
+uretprobe:/lib/x86_64-linux-gnu/libssl.so.3:SSL_read_ex
+/comm == "optumscenario" && @rexbuf[tid] && retval == 1/
+{
+  $n = *(uint64 *)@rexlen[tid];
+  printf("%llu %d %d R %d %r\n", nsecs, pid, tid, $n, buf(@rexbuf[tid], $n));
+  delete(@rexbuf[tid]);
+  delete(@rexlen[tid]);
+}
+
+END
+{
+  clear(@rbuf);
+  clear(@rexbuf);
+  clear(@rexlen);
+}
