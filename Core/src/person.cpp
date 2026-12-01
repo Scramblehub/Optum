@@ -87,13 +87,21 @@ std::vector<Found> find_person(const PersonInputs& in, const std::set<std::pair<
   std::set<std::string> ids;                 // declared-id keys the person's records carry
   for (const auto& r : recs) {
     std::vector<std::string> how, fields;
+    bool only_shared = true;  // matched only through a shared mailbox
     for (const auto& k : r["keys"]) {
       if (wanted.count({k["kind"].get<std::string>(), k["value"].get<std::string>()})) {
         how.push_back(k["kind"].get<std::string>() + " in " + k["field"].get<std::string>());
         fields.push_back(k["field"].get<std::string>());
+        if (!(k["kind"] == "email" && shared_mailbox(k["value"].get<std::string>()))) only_shared = false;
       }
     }
     if (how.empty()) continue;
+    if (only_shared) {  // info@, sales@: several people use it, so this record may be anyone's
+      index[ref(r["tool"].get<std::string>(), r["id"])] = out.size();
+      out.push_back({r["tool"].get<std::string>(), r["id"],
+                     "holds the requested email, a shared mailbox (a role address several people use): theirs, or a colleague's?", true, fields});
+      continue;
+    }
     std::string h;
     for (const auto& x : how) h += (h.empty() ? "holds the requested " : ", ") + x;
     // It holds one requested key, but another email (or phone) than the request gave and not the

@@ -49,6 +49,10 @@ struct LinkOptions {
 nlohmann::ordered_json link_records(const std::vector<LinkSource>& sources, const LinkOptions& opt);
 std::string link_markdown(const nlohmann::ordered_json& report);
 
+// A role address (info@, sales@, support@, billing@, noreply@...): a mailbox several people share,
+// never one person's identity. It links nothing, and optum person asks about it rather than erasing.
+bool shared_mailbox(const std::string& email);
+
 // Each record's identity keys, found and normalised as link_records does, with no linking:
 // [{"tool", "id", "keys": [{"kind": "email"|"phone"|"id", "value", "field"}]}], in source order.
 nlohmann::ordered_json identity_keys(const std::vector<LinkSource>& sources, const LinkOptions& opt);
