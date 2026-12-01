@@ -124,6 +124,9 @@ Phone phone_value(const json& v, const std::string& country) {
   if (v.is_string()) s = trim(v.get<std::string>());
   else if (v.is_number_unsigned() || v.is_number_integer()) s = v.dump();
   else return {};
+  // "+44 (0)7700 900123": the trunk prefix in brackets after a country code is dialled only at home.
+  if (!s.empty() && s[0] == '+')
+    if (const auto t = s.find("(0)"); t != std::string::npos) s.erase(t, 3);
   std::string digits;
   bool plus = false;
   for (std::size_t i = 0; i < s.size(); ++i) {
@@ -498,6 +501,21 @@ class Linker {
   // person's. It links nothing (not even to other tools: which of the two would it be?).
   void find_ambiguous() {
     for (auto& key : keys_) {
+      // A role address (info@, sales@) is a mailbox several people share: never one person's identity.
+      if (key.kind == "email" && shared_mailbox(key.value)) {
+        key.ambiguous = true;
+        ojson ids = ojson::array();
+        for (const auto& [r, f] : key.holders) ids.push_back(ref(r));
+        if (key.holders.size() > 1)
+          conflicts_.push_back({{"conflict", "K" + std::to_string(conflicts_.size() + 1)},
+                                {"type", "a shared mailbox"},
+                                {"why", "a role address (" + key.value.substr(0, key.value.find('@')) +
+                                            "@) is used by several people: it links nothing; a person decides"},
+                                {"key", key.kind},
+                                {"value", shown(key)},
+                                {"records", ids}});
+        continue;
+      }
       std::map<std::string, std::vector<std::size_t>> by_tool;
       for (const auto& [r, f] : key.holders) by_tool[recs_[r].tool].push_back(r);
       for (const auto& [tool, rs] : by_tool) {
@@ -761,6 +779,22 @@ LinkKey parse_link_key(const std::string& spec) {
 ojson link_records(const std::vector<LinkSource>& sources, const LinkOptions& opt) {
   if (sources.empty()) throw IrError("link: give one or more sources");
   return Linker(sources, opt).run();
+}
+
+bool shared_mailbox(const std::string& email) {
+  static const std::set<std::string> roles = {
+      "info", "sales", "support", "admin", "administrator", "office", "hello", "hi", "contact", "contacts", "billing", "accounts",
+      "accounting", "finance", "invoices", "invoice", "noreply", "no-reply", "donotreply", "do-not-reply", "team", "help", "helpdesk",
+      "orders", "order", "enquiries", "enquiry", "inquiries", "inquiry", "service", "services", "customerservice", "customercare", "care",
+      "mail", "email", "webmaster", "postmaster", "hostmaster", "abuse", "security", "privacy", "legal", "hr", "jobs", "careers",
+      "recruiting", "marketing", "press", "media", "news", "newsletter", "reception", "frontdesk", "bookings", "booking",
+      "reservations", "appointments", "shop", "store", "team", "staff", "all", "everyone", "ops", "operations", "it", "tech"};
+  const auto at = email.find('@');
+  if (at == std::string::npos) return false;
+  std::string local = email.substr(0, at);
+  for (auto& c : local) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (const auto plus = local.find('+'); plus != std::string::npos) local.resize(plus);  // sales+eu@
+  return roles.count(local) > 0;
 }
 
 ojson identity_keys(const std::vector<LinkSource>& sources, const LinkOptions& opt) {

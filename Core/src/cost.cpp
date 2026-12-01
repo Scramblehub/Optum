@@ -42,7 +42,10 @@ ojson cost_case(const json& m, const json& in) {
   // Owning: running. Compute and memory as measured, scaled from the measured day to the month's
   // volume where they depend on it, priced at the host's rates, never below the smallest host.
   const json& containers = need(m, "containers");
-  const double measured_orders = std::max(1.0, (m.contains("cases") ? m["cases"] : need(m, "orders")).get<double>());
+  const double measured_cases = (m.contains("cases") ? m["cases"] : need(m, "orders")).get<double>();
+  if (measured_cases <= 0)
+    throw IrError("cost: the measurement saw no cases (\"cases\" or \"orders\" is 0): costs can't be scaled from nothing; measure a busier window");
+  const double measured_orders = measured_cases;
   const double window_h = need(m, "window_seconds").get<double>() / 3600.0;
   double vcpu_hours = 0, gb_ram = 0;
   std::vector<std::string> parts;
@@ -98,6 +101,7 @@ ojson cost_case(const json& m, const json& in) {
   for (const auto& s : need(in, "saas")) {
     // A bill, or staff time the old way costs (the plan: "staff time its quirks cost"), at the same rate.
     const double monthly = s.contains("hours_per_month") ? s["hours_per_month"].get<double>() * rate : s["monthly"].get<double>();
+    if (monthly < 0) throw IrError("cost: \"" + s.value("item", std::string("a SaaS line")) + "\" costs less than nothing (" + std::to_string(monthly) + ")");
     saas += line("SaaS today", s["item"].get<std::string>(), monthly, s.value("basis", "illustrative"), s.value("note", ""));
   }
   const json& once = need(in, "one_time");
@@ -131,6 +135,8 @@ ojson cost_case(const json& m, const json& in) {
   report["flips_if"] = flips;
   std::set<std::string> bases;
   for (const auto& l : lines) bases.insert(l["basis"].get<std::string>());
+  // How firm, in the decision itself: a decision on made-up bills says so where it's read first.
+  report["decision_firm"] = !bases.count("illustrative");
   report["firmness"] = bases.count("illustrative") ? "illustrative: some figures are made up (the test company's bills); replace them before deciding"
                        : bases.count("assumption") ? "rests on assumptions the company sets (staff hours, downtime cost)"
                                                    : "measured and quoted figures only";
@@ -147,7 +153,8 @@ std::string cost_markdown(const ojson& r) {
   };
   const std::string cur = r["currency"].get<std::string>();
   s << "# Business case: " << r["stage"].get<std::string>() << "\n\n"
-    << "**Decision: " << r["decision"].get<std::string>() << ".** " << r["why"].get<std::string>() << ".\n\n"
+    << "**Decision: " << r["decision"].get<std::string>()
+    << (r.value("decision_firm", true) ? "" : " (on illustrative figures: not a decision yet)") << ".** " << r["why"].get<std::string>() << ".\n\n"
     << "| | Owning | SaaS today | Saving |\n|---|---|---|---|\n"
     << "| per month | " << money(r["monthly"]["owning"]) << " | " << money(r["monthly"]["saas"]) << " | " << money(r["monthly"]["saving"]) << " |\n"
     << "| per year | " << money(r["yearly"]["owning"]) << " | " << money(r["yearly"]["saas"]) << " | " << money(r["yearly"]["saving"]) << " |\n\n"

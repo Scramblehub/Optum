@@ -247,8 +247,20 @@ if(Python3_FOUND)
   add_test(NAME function_store COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_store.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_generate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_generate.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_replay.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # plan-service ties lookups, per-item loops and conditions on another system to the case (audit W3, W4).
+  add_test(NAME plan_ties COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_ties.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # The observer's converter: decoding before pseudonymising, paths, destinations named by the vendor catalog.
+  add_test(NAME observe_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_observe_convert.py)
+  # optum-observe (optional: needs clang, bpftool, libbpf): its TLS hello reader, without privileges.
+  if(TARGET optum-observe)
+    add_test(NAME observe_tls_hello COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_tls_hello.py $<TARGET_FILE:optum-observe>)
+    add_test(NAME observe_identity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_observe_identity.py $<TARGET_FILE:optum-observe>)
+  endif()
   # plan, generate and replay where the cases are another kind of record (form responses, sheet rows).
   add_test(NAME testco_plan_cases COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_cases.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # No decision on no evidence or on garbage (docs/notes/2026-11-23-workshop-limits-audit.md, W1, W14, W15).
+  add_test(NAME no_evidence COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_no_evidence.py $<TARGET_FILE:optum>)
+  add_test(NAME model_text_links COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_links.py $<TARGET_FILE:optum>)
   add_test(NAME cost_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cost.py $<TARGET_FILE:optum>)
   # optum link on fresh test company data, scored against its ground truth (docs/link.md).
   add_test(NAME testco_link COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_link.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
