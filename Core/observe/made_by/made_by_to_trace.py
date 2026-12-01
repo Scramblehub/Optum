@@ -39,6 +39,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lang", "php"))
 import made_by_n8n  # noqa: E402
 import made_by_php  # noqa: E402
 
@@ -275,7 +276,7 @@ def main():
                 if ":" in h:
                     ports[h.rsplit(":", 1)[1]].add(h)
         by_port = {p: next(iter(hs)) for p, hs in ports.items() if len(hs) == 1}
-    # PHP: each request's handler (made_by_php.py), from any of its writes' stacks, by process and
+    # PHP: each request's handler (lang/php/made_by_php.py), from any of its writes' stacks, by process and
     # request number; a response (written once PHP has finished) is credited to it.
     wreq = {tuple(k.split(",")): int(v) for k, v in maps.get("@wreq", {}).items()}
     php_handler = {}

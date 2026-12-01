@@ -1,5 +1,5 @@
 // PHP (mod_php): where each process's executor globals are. One copy per PHP build (made_by_probe.sh,
-// PHPROOTS), its offsets from the build's own headers and symbols (tools/lab/php_offsets.py).
+// PHPROOTS), its offsets from the build's own headers and symbols (php_offsets.py).
 // At each request's start the instruction pointer is php_request_startup's address in this process,
 // so libphp's load address, and from it EG(current_execute_data)'s; the request's number names its
 // functions apart from the last request's (made_by_stack.bt.in). op_array.filename moves between PHP

@@ -5,7 +5,7 @@
 # PYTHONBIN: the file holding CPython's _PyEval_EvalFrameDefault (default /usr/bin/python3.12, Ubuntu's,
 # which is linked statically); a container's, through its root: /proc/<pid>/root/usr/local/lib/libpython3.12.so.1.0
 # PHPROOTS: roots holding a PHP build (mod_php) to name PHP functions, e.g. "/proc/<pid>/root ..." (add
-# apache2 to the process names); each build's offsets from its own headers (tools/lab/php_offsets.py).
+# apache2 to the process names); each build's offsets from its own headers (Core/observe/lang/php/php_offsets.py).
 set -euo pipefail
 D="$(dirname "$0")"
 # A container's binary (/proc/<pid>/root/...) as given: resolving it would leave the container.
@@ -20,7 +20,7 @@ PYTHONBIN="${PYTHONBIN:-/usr/bin/python3.12}"
 # PHP: the stack body's offsets, the same in every build given (checked); 0 with none (the PHP branch
 # never runs: @eg is set only by made_by_php.bt).
 PHPO=()
-for r in ${PHPROOTS:-}; do PHPO+=("$(python3 "$D/php_offsets.py" "$r")"); done
+for r in ${PHPROOTS:-}; do PHPO+=("$(python3 "$D/../../Core/observe/lang/php/php_offsets.py" "$r")"); done
 php() {  # php KEY: the stack body's offset KEY, equal across the builds
   [ ${#PHPO[@]} -eq 0 ] && { echo 0; return; }
   python3 -c "import json,sys; v={json.loads(o)[sys.argv[1]] for o in sys.argv[2:]}; assert len(v)==1, sys.argv[1]+' differs between PHP builds'; print(v.pop())" "$1" "${PHPO[@]}"
@@ -38,7 +38,7 @@ for o in "${PHPO[@]}"; do
   g() { python3 -c "import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])" "$o" "$1"; }
   echo
   sed "s#PHPLIB#$(g lib)#; s#COMMS#$COMMS#; s#PHP_REQUEST_STARTUP#$(g request_startup)#; s#PHP_EXECUTOR_GLOBALS#$(g executor_globals)#; s#PHP_EG_CURRENT_EXECUTE_DATA#$(g eg_current_execute_data)#; s#PHP_FN_FILENAME#$(g fn_filename)#; s#PHP_BUILD#$b#" \
-    "$D/../../testco/observe/ebpf/made_by_php.bt"
+    "$D/../../Core/observe/lang/php/made_by_php.bt"
   b=$((b + 1))
 done
 # Node keep-alive: the stack at each socket.ref() on a connected socket (made_by_keepalive.bt).

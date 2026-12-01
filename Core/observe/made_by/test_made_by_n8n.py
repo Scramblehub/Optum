@@ -1,4 +1,4 @@
-"""python3 -m unittest testco/observe/ebpf/test_made_by_n8n.py: the n8n layer on a hand-written event log."""
+"""python3 -m unittest Core/observe/made_by/test_made_by_n8n.py: the n8n layer on a hand-written event log."""
 import json
 import os
 import sys

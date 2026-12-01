@@ -63,12 +63,12 @@ done
 # The PHP tools: their own code (their document roots, in their containers), each request's tables.
 b=0
 for t in shop crm; do  # PHPROOTS' order
-  python3 testco/observe/ebpf/made_by_to_trace.py "$OUT/out.json" --root /var/www/html --php-build $b --deployment testco/deployment.json \
+  python3 Core/observe/made_by/made_by_to_trace.py "$OUT/out.json" --root /var/www/html --php-build $b --deployment testco/deployment.json \
     -o "$OUT/$t.edges.json" --ir "$OUT/$t.ir.json"
   b=$((b + 1))
 done
 # The automation glue: its flow steps.
-python3 testco/observe/ebpf/made_by_to_trace.py "$OUT/out.json" --root /automation --deployment testco/deployment.json \
+python3 Core/observe/made_by/made_by_to_trace.py "$OUT/out.json" --root /automation --deployment testco/deployment.json \
   --graph "$OUT/graph.json" --n8n "$N=$OUT/n8n-events.log" --clock "$(cat "$OUT/clock")" \
   -o "$OUT/automation.edges.json" --ir "$OUT/automation.ir.json"
 echo "written: $OUT"

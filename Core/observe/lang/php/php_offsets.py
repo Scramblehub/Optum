@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The PHP layer's offsets for one PHP build, from that build's own headers and its libphp's symbols.
 
-    sudo python3 tools/lab/php_offsets.py /proc/<pid>/root      (a container's root; / for the host)
+    sudo python3 Core/observe/lang/php/php_offsets.py /proc/<pid>/root      (a container's root; / for the host)
 
 Compiles a tiny offsetof() program against ROOT/usr/local/include/php (the official images install
 them; php-dev elsewhere), so the layouts are the build's own, whatever its version, and reads where
