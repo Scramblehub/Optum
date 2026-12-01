@@ -1,0 +1,60 @@
+// Method calls in a managed runtime from its own built-in probe points (USDT), from the kernel: a
+// prototype for replacing per-language tracers with the observer, for runtimes that announce each
+// method's entry and return (Ruby, Java's HotSpot). The probes name the method entered, not its
+// caller, so a stack per thread is kept here: pushed at entry, popped at return; the caller is the
+// frame below. Blocks and lambdas aren't methods: calls made in them are their enclosing method's,
+// as in the source. Counted in the kernel by (caller, callee) as the names' addresses (interned
+// strings: a method's or class's name lives at one address), names read once per address; Ruby's
+// class names are keyed by their text, as Ruby copies them for every call.
+//
+//   Ruby:  probes ruby:method__entry (class, method, file, line) and ruby:method__return. Ruby 3.2
+//          fires them for Ruby methods only while a call hook is enabled: run with
+//          RUBYOPT=-r testco/observe/ebpf/ruby_probes_on.rb (an empty TracePoint; a runtime option,
+//          no change to the program).
+//   Java:  run with -XX:+DTraceMethodProbes (JDK 21; ExtendedDTraceProbes is gone); probes hotspot:method__entry (thread, class, its
+//          length, method, its length, signature, its length) on libjvm.so
+//
+// Attach to the running process (-p PID): the probes are guarded by flags in its memory, which bpftrace
+// sets for a process it is given, not for every user of the library file.
+//
+// This file holds both; usdt_probe.sh keeps the runtime's part (RUBY or JAVA) with its library's path.
+
+//RUBY usdt:RUNTIME:ruby:method__entry
+//RUBY {
+//RUBY   // The class by its text: Ruby hands a new copy of the class name to every call (method names
+//RUBY   // are interned: one address each).
+//RUBY   $d = @depth[tid];
+//RUBY   $c = str(arg0);
+//RUBY   @calls[@sc[tid, $d], @sm[tid, $d], $c, arg1] = count();
+//RUBY   $d = $d + 1;
+//RUBY   @depth[tid] = $d;
+//RUBY   @sc[tid, $d] = $c;
+//RUBY   @sm[tid, $d] = arg1;
+//RUBY   if (@meth[arg1] == "") { @meth[arg1] = str(arg1); }
+//RUBY   if (@file[$c, arg1] == "") { @file[$c, arg1] = str(arg2); }
+//RUBY }
+//RUBY usdt:RUNTIME:ruby:method__return
+//RUBY {
+//RUBY   $d = @depth[tid];
+//RUBY   if ($d > 0) { delete(@sc[tid, $d]); delete(@sm[tid, $d]); @depth[tid] = $d - 1; }
+//RUBY }
+
+//JAVA usdt:RUNTIME:hotspot:method__entry
+//JAVA {
+//JAVA   $d = @depth[tid];
+//JAVA   @calls[@sc[tid, $d], @sm[tid, $d], arg1, arg3] = count();
+//JAVA   $d = $d + 1;
+//JAVA   @depth[tid] = $d;
+//JAVA   @sc[tid, $d] = arg1;
+//JAVA   @sm[tid, $d] = arg3;
+//JAVA   if (@seen[arg1, arg3] == 0) {
+//JAVA     @seen[arg1, arg3] = 1;
+//JAVA     @cls[arg1] = str(arg1, arg2);
+//JAVA     @meth[arg3] = str(arg3, arg4);
+//JAVA   }
+//JAVA }
+//JAVA usdt:RUNTIME:hotspot:method__return
+//JAVA {
+//JAVA   $d = @depth[tid];
+//JAVA   if ($d > 0) { delete(@sc[tid, $d]); delete(@sm[tid, $d]); @depth[tid] = $d - 1; }
+//JAVA }

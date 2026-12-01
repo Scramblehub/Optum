@@ -1,0 +1,87 @@
+{
+ "about": "The same program in C++, Go and Rust (native_calls.bt) and Ruby and Java (usdt_calls.bt, the runtimes' own probes); the call edges the native observer must see in each (testco/observe/ebpf/native_calls.bt), by function name with namespaces and signatures dropped. Includes a loop (3 calls), dynamic dispatch (virtual method, interface, trait object) and recursion (2 calls). names: how a function is named in each language where it differs (C++'s twice is a static member, Go's method is exported).",
+ "common": [
+  [
+   "main",
+   "run",
+   1
+  ],
+  [
+   "run",
+   "helper",
+   1
+  ],
+  [
+   "helper",
+   "inner",
+   3
+  ],
+  [
+   "run",
+   "apply",
+   1
+  ],
+  [
+   "apply",
+   "Twice.apply",
+   1
+  ],
+  [
+   "Twice.apply",
+   "twice",
+   1
+  ],
+  [
+   "run",
+   "fact",
+   1
+  ],
+  [
+   "fact",
+   "fact",
+   2
+  ]
+ ],
+ "extra": {
+  "cpp": [
+   [
+    "run",
+    "Twice.~Twice",
+    1
+   ],
+   [
+    "Twice.~Twice",
+    "Op.~Op",
+    1
+   ]
+  ],
+  "go": [],
+  "rust": [],
+  "ruby": [],
+  "java": [
+   [
+    "run",
+    "Twice.<init>",
+    1
+   ]
+  ]
+ },
+ "names": {
+  "cpp": {
+   "twice": "Twice.twice"
+  },
+  "go": {
+   "Twice.apply": "Twice.Apply"
+  },
+  "rust": {},
+  "ruby": {
+   "main": "<top>",
+   "Twice.apply": "Twice#apply",
+   "Twice.twice": "Twice#twice",
+   "twice": "Twice#twice"
+  },
+  "java": {
+   "twice": "Twice.twice"
+  }
+ }
+}
