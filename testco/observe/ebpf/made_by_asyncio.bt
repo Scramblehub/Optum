@@ -1,0 +1,46 @@
+// Python asyncio: who made a request that a task wrote from the event loop. Appended to made_by.bt by
+// made_by_probe.sh when MADE_BY_ASYNCIO=1 (the maps and the STACK macro are shared with it).
+//
+// What the stack shows. A coroutine that writes to a socket itself (writer.write under its own frame)
+// is on the stack at the write, as for any code. But the whole stack of an asyncio program also holds
+// the event loop's driver (`<module>` -> asyncio.run -> run_forever -> _run_once -> Handle._run), the
+// program's own frame at the bottom of it; so a write by a task of a library (aiohttp writes a request
+// from a task it creates) shows the program's own `<module>` (or whatever called asyncio.run) as the
+// nearest own frame. made_by_to_trace.py stops at Handle._run: below it is the loop, not the request.
+//
+// Whose request is it then. Every task starts with loop.call_soon(its first step, context=its context)
+// made by Task.__init__ (C), inside loop.create_task, still on the frame that asked for the task: the
+// stack here is the task's creator, and the creator's own chain of coroutines (CPython 3.12 coroutine
+// frames link back through the awaiting coroutines) names the function that asked. Each task has its
+// own contextvars Context (a copy of the creator's, made at creation), which is the same object in
+// tstate->context whenever the task runs, so the stack is kept with that context (@tstack, @tctx, by
+// time: the address of a freed Context is reused) and each write records the thread's current context
+// (@wctx, made_by_stamp.py).
+//
+// CPython 3.12 offsets (checked with ctypes in the lab VM): call_soon(self, callback, *args,
+// context=None) holds `context` in its third local slot (frame + 72 + 16); tstate->context is at 208;
+// the thread's current frame is tstate->cframe->current_frame (+56, then +0), as in made_by_stack.bt.in.
+
+uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
+/COMMS/
+{
+  $r = (struct pt_regs *)ctx;
+  $code = *(uint64 *)uptr(arg1);
+  if (@iscallsoon[$code] == 0) {
+    @iscallsoon[$code] = (str(uptr(*(uint64 *)uptr($code + 128) + 40)) == "BaseEventLoop.call_soon") ? 1 : 2;
+  }
+  if (@iscallsoon[$code] == 1) {
+    // Called from C, so the thread's current frame is still the caller's (this probe is at the entry).
+    // A task's creation is the call made from loop.create_task; a wakeup is made by whoever set a result.
+    $caller = *(uint64 *)uptr(*(uint64 *)uptr(arg0 + 56));
+    $ccode = *(uint64 *)uptr($caller);
+    if (@iscreate[$ccode] == 0) {
+      @iscreate[$ccode] = (str(uptr(*(uint64 *)uptr($ccode + 128) + 40)) == "BaseEventLoop.create_task") ? 1 : 2;
+    }
+    if (@iscreate[$ccode] == 1) {
+      $now = nsecs;
+      @tctx[pid, $now] = *(uint64 *)uptr(arg1 + 88);
+      STACK(@tstack, $now)
+    }
+  }
+}

@@ -89,6 +89,25 @@ def main():
     for k, v in maps.get("@hstack", {}).items():
         pid, tid, h, i = k.split(",")
         hstack[(pid, h)][int(i)] = int(v)
+    # Node keep-alive: the stack at each socket.ref() (made_by_keepalive.bt), by handle, in time order.
+    refs = collections.defaultdict(lambda: collections.defaultdict(dict))  # (pid, handle) -> ts -> {i: frame}
+    refh = {tuple(k.split(",")): str(v) for k, v in maps.get("@refh", {}).items()}
+    for k, v in maps.get("@rstack", {}).items():
+        pid, tid, ts, i = k.split(",")
+        if (pid, ts) in refh:
+            refs[(pid, refh[(pid, ts)])][int(ts)][int(i)] = int(v)
+    # TLS (made_by_tls.bt): the descriptor each SSL_write's ciphertext went out on, by the record's time.
+    sslfd = {tuple(k.split(",")): str(v) for k, v in maps.get("@sslfd", {}).items()}
+    # Python asyncio (made_by_asyncio.bt): the stack that created each task, by the task's context, and
+    # the context running at each write.
+    tctx = {tuple(k.split(",")): str(v) for k, v in maps.get("@tctx", {}).items()}
+    tstack = collections.defaultdict(lambda: collections.defaultdict(dict))  # (pid, context) -> ts -> {i: frame}
+    for k, v in maps.get("@tstack", {}).items():
+        pid, tid, ts, i = k.split(",")
+        if (pid, ts) in tctx:
+            tstack[(pid, tctx[(pid, ts)])][int(ts)][int(i)] = int(v)
+    wctx = {tuple(k.split(",")): str(v) for k, v in maps.get("@wctx", {}).items()}
+    sslfail = {tuple(k.split(",")) for k in maps.get("@sslfail", {})}
     fdhandle = {tuple(k.split(",")): str(v) for k, v in maps.get("@fdhandle", {}).items()}
     pyq, pyf = maps.get("@pyq", {}), maps.get("@pyf", {})
     peers = {}
@@ -152,7 +171,11 @@ def main():
     sql_kind = None
     for head, data in zip(printfs[::2], printfs[1::2]):
         _, lang, pid, tid, ns, fd, la, lp, ra, rp = head.split()
-        conn = (la, lp, ra, rp)  # this end's view: local, remote
+        conn = (la, lp, ra, rp)  # this end's view: local, remote (all 0 for a TLS record: no socket at SSL_write yet)
+        if (pid, ns) in sslfail:  # an SSL_write that wrote nothing (the handshake was not done)
+            stats["tls_retries_dropped"] += 1
+            continue
+        fd = sslfd.get((pid, ns), fd)  # an SSL_write's header holds the SSL object, not a descriptor
         raw = unescape(data.rstrip("\n").lstrip(" "))
         # What the write reached.
         m = HTTP.match(raw)
@@ -180,6 +203,8 @@ def main():
         # Who made it: the nearest frame that is the program's own.
         def first_own(frames):
             for fr in frames:
+                if lang == "py" and pyq.get(str(fr)) == "Handle._run":
+                    break  # asyncio's event loop: below it is whoever runs the loop, not the task's code
                 n = py_node(fr) if lang == "py" else js_node(pid, fr)
                 if n:
                     return n
@@ -195,12 +220,27 @@ def main():
         if maker:
             stats["by_the_writing_stack"] += 1
         else:
-            # Written later (Node's event loop): who opened the connection.
-            maker = first_own([cstack[(pid, fd)][i] for i in sorted(cstack.get((pid, fd), {}))])
-            if maker:
-                stats["by_the_connecting_stack"] += 1
-            else:
-                h = fdhandle.get((pid, fd))
+            # Python asyncio: a task wrote it from the event loop; the function that asked for the task
+            # (the stack at its creation, made_by_asyncio.bt).
+            made = tstack.get((pid, wctx.get((pid, ns))), {}) if lang == "py" else {}
+            for ts in sorted((t for t in made if t <= int(ns)), reverse=True)[:1]:
+                maker = first_own([made[ts][i] for i in sorted(made[ts])])
+                if maker:
+                    stats["by_the_task_creating_stack"] += 1
+        if not maker:
+            # Written later (Node's event loop). A socket reused from the keep-alive pool: the function
+            # that handed the request to it, at the socket.ref() just before (the latest before this write).
+            h = fdhandle.get((pid, fd))
+            for ts in sorted((t for t in refs.get((pid, h), {}) if t <= int(ns)), reverse=True)[:1]:
+                maker = first_own([refs[(pid, h)][ts][i] for i in sorted(refs[(pid, h)][ts])])
+                if maker:
+                    stats["by_the_reusing_stack"] += 1
+            # Otherwise who opened the connection.
+            if not maker:
+                maker = first_own([cstack[(pid, fd)][i] for i in sorted(cstack.get((pid, fd), {}))])
+                if maker:
+                    stats["by_the_connecting_stack"] += 1
+            if not maker:
                 maker = first_own([hstack[(pid, h)][i] for i in sorted(hstack.get((pid, h), {}))]) if h else None
                 if maker:
                     stats["by_the_socket_creating_stack"] += 1

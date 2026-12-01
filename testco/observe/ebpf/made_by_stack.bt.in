@@ -11,7 +11,7 @@
             MAP[pid, tid, KEY, $i] = $code;
             if (@pyq[$code] == "") {
               @pyq[$code] = str(uptr(*(uint64 *)uptr($code + 128) + 40));
-              @pyf[$code] = str(uptr(*(uint64 *)uptr($code + 112) + 40));
+              @pyf[$code] = str(uptr(*(uint64 *)uptr($code + 112) + 40), 128);  // a path: needs BPFTRACE_STRLEN=128 (default 64 cuts long paths)
             }
             $i = $i + 1;
           }
