@@ -55,3 +55,26 @@ TEST_CASE("infer: a status sent or returned over time is a status change", "[inf
   CHECK(spec["status_changes"]["orders"] == nlohmann::ordered_json{{"processing -> completed", 1}});
   CHECK(spec["operations"]["PUT /orders/{}"]["calls"] == 3);
 }
+
+namespace {
+json call(const char* t, const char* method, const char* path, json body, json resp) {
+  return json{{"tool", "stripe"}, {"started", t}, {"method", method}, {"path", path}, {"client", "app"},
+              {"request", {{"body", std::move(body)}}}, {"response", {{"status", 200}, {"body", std::move(resp)}}}};
+}
+}  // namespace
+
+TEST_CASE("infer: /x/{id}/verb answering with that same record is an action on x; a new record is a sub-collection", "[infer]") {
+  const auto spec = learn_spec({
+      call("2026-11-20T10:00:00Z", "POST", "/v1/invoices", {{"customer", "cus_VgBNrKYQFwtvu9"}}, {{"id", "in_1Uep0RGiwCJhuQSTN6wne7G9"}, {"status", "draft"}}),
+      call("2026-11-20T10:01:00Z", "POST", "/v1/invoices/in_1Uep0RGiwCJhuQSTN6wne7G9/finalize", nullptr, {{"id", "in_1Uep0RGiwCJhuQSTN6wne7G9"}, {"status", "open"}}),
+      call("2026-11-20T10:02:00Z", "POST", "/v1/invoices/in_1Uep0RGiwCJhuQSTN6wne7G9/pay", nullptr, {{"id", "in_1Uep0RGiwCJhuQSTN6wne7G9"}, {"status", "paid"}}),
+      call("2026-11-20T10:03:00Z", "POST", "/v1/customers/cus_VgBNrKYQFwtvu9/balance_transactions", {{"amount", -500}}, {{"id", "cbtxn_1UepAbGiwCJhuQSTq0k3Lmn8"}, {"amount", -500}}),
+  });
+  CHECK(spec["operations"]["POST /v1/invoices/{}/pay"]["resource"] == "invoices");
+  CHECK(spec["operations"]["POST /v1/invoices/{}/pay"]["action"] == "pay");
+  CHECK(spec["operations"]["POST /v1/customers/{}/balance_transactions"]["resource"] == "balance_transactions");
+  CHECK_FALSE(spec["operations"]["POST /v1/customers/{}/balance_transactions"].contains("action"));
+  // The actions' answers are the invoice's: its lifecycle, from the statuses returned.
+  CHECK(spec["status_changes"]["invoices"] == nlohmann::ordered_json{{"draft -> open", 1}, {"open -> paid", 1}});
+  CHECK(spec["statuses_seen"]["invoices"] == nlohmann::ordered_json{{"draft", 1}, {"open", 1}, {"paid", 1}});
+}

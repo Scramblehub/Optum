@@ -424,6 +424,7 @@ int main(int argc, char** argv) {
       "Recordings: JSON lines from the recording proxy (testco/observe); harness calls are left out.");
   infer_cmd->add_option("recordings", infer_opts.recordings, "Folder of <tool>.jsonl recordings")->required();
   infer_cmd->add_option("--n8n", infer_opts.n8n, "Folder of the automation tool's exported flows");
+  infer_cmd->add_option("--events", infer_opts.events, "The tools' event feeds, normalised by an adapter (JSON lines): writes a tool makes by itself");
   infer_cmd->add_option("--tool", infer_tools, "Only this tool (repeatable)");
   infer_cmd->add_option("--client", infer_clients, "Only calls made by this client (repeatable)");
   infer_cmd->add_option("-o,--out", infer_out, "Output folder")->required();

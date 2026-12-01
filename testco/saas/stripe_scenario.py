@@ -72,17 +72,34 @@ class Stripe:
         self.s.proxies = PROXY
         self.s.verify = CA
         self.run = run
-        self.calls = []  # the company's calls: (method, template, purpose)
+        self.calls = []  # the company's calls: (method, template, purpose) and the truth Stripe answered with
+        self.setup_requests, self.outside_requests = set(), set()
+        self.outside = requests.Session()  # around the recorder: a person in Stripe's dashboard, another integration
+        self.outside.auth = (key, "")
 
-    def call(self, method, path, data=None, purpose="", harness=False, idem=None, ok=(200,)):
+    def call(self, method, path, data=None, purpose="", harness=False, idem=None, ok=(200,), outside=False):
         headers = dict(HARNESS) if harness else {}
         if idem:
             headers["Idempotency-Key"] = f"{self.run}-{idem}"
-        r = self.s.request(method, API + path, data=form(data) if data and method != "GET" else None,
-                           params=form(data) if data and method == "GET" else None, headers=headers, timeout=60)
-        if not harness:
-            self.calls.append({"method": method, "operation": method + " " + re.sub(r"/(cus|pi|in|sub|re|prod|price|clock|pm|ii)_[A-Za-z0-9]+", "/{}", "/v1" + path),
-                               "purpose": purpose, "status": r.status_code})
+        session = self.outside if outside else self.s
+        r = session.request(method, API + path, data=form(data) if data and method != "GET" else None,
+                            params=form(data) if data and method == "GET" else None, headers=headers, timeout=60)
+        rid = r.headers.get("Request-Id")
+        if harness:
+            self.setup_requests.add(rid)
+        elif outside:
+            self.outside_requests.add(rid)
+        else:
+            body = r.json() if r.content else {}
+            template = method + " " + re.sub(r"/(cus|pi|in|sub|re|prod|price|clock|pm|ii|cbtxn|co|promo|seti)_[A-Za-z0-9]+", "/{}", "/v1" + path)
+            segs = path.strip("/").split("/")
+            # The truth of what the call acted on, from Stripe's answer: /x/{id}/verb answering with that
+            # same id is an action on x; anything else is the last named segment.
+            same = len(segs) >= 3 and isinstance(body, dict) and body.get("id") == segs[-2]
+            named = [seg for seg in template.split(" ", 1)[1].split("/") if seg and seg not in ("v1", "{}")]
+            self.calls.append({"method": method, "operation": template, "purpose": purpose, "status": r.status_code, "request": rid,
+                               "object": body.get("object") if isinstance(body, dict) else None,
+                               "resource": (named[-2] if same and len(named) >= 2 else named[-1]) if named else ""})
         if r.status_code not in ok:
             raise SystemExit(f"{method} {path} ({purpose or 'setup'}): {r.status_code} {r.text[:300]}")
         return r.status_code, r.json()
