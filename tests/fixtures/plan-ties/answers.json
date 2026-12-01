@@ -1,0 +1,59 @@
+{
+ "about": "Answers to the plan for py:invoice_sync on the plan-ties fixture (audit W3, W4).",
+ "target": "py:invoice_sync",
+ "service": "invoices-generated",
+ "systems": {
+  "shop": {
+   "kind": "rest",
+   "url_env": "SHOP_URL",
+   "url_default": "http://shop.example.internal"
+  },
+  "accounting": {
+   "kind": "rest",
+   "url_env": "ACCOUNTING_URL",
+   "url_default": "http://accounting.example.internal"
+  },
+  "crm": {
+   "kind": "rest",
+   "url_env": "CRM_URL",
+   "url_default": "http://crm.example.internal"
+  }
+ },
+ "case_read": {
+  "system": "shop",
+  "path": "/api/orders/{}",
+  "why": "each new order is read by id as the work starts"
+ },
+ "answers": {
+  "trigger": {
+   "poll": {
+    "system": "shop",
+    "path": "/api/orders",
+    "query": {
+     "status": "paid",
+     "after": "{last}"
+    },
+    "every_seconds": 600,
+    "start_after_env": "INVOICES_START_AFTER",
+    "start_after_default": "0"
+   },
+   "why": "no event is recorded; poll paid orders as the old script did"
+  },
+  "path: GET /api/orders/{} → GET /api/taxes → POST /api/invoices → POST /api/invoices/{}/lines → GET /api/contacts": {
+   "decision": "the same branch: the discount only for VIP customers",
+   "why": "the VIP discount is the company's rule"
+  },
+  "POST /api/invoices → body.tax_id": {
+   "when_not_found": "stop",
+   "why": "an invoice without its tax is wrong: alert"
+  },
+  "POST /api/invoices/{}/lines → body.tax_id": {
+   "when_not_found": "stop",
+   "why": "as for the invoice"
+  },
+  "shared client": {
+   "decision": "confirmed: the contact lookups between an invoice and its discount are this component's",
+   "why": "py:contact_report runs nightly, not per order"
+  }
+ }
+}
