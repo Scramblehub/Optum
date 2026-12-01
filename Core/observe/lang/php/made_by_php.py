@@ -12,11 +12,12 @@ DISPATCHERS = {
 }
 
 
-def handler(names):
+def handler(names, extra=()):
     """The handler in a stack (innermost first, each frame's name or None): the frame the dispatcher
-    called, if a known dispatcher is on the stack."""
+    called, if a known dispatcher is on the stack. extra: a company's own routers' dispatch frames
+    (made_by_to_trace.py --php-dispatcher Router::dispatch)."""
     for i, n in enumerate(names):
-        if n in DISPATCHERS and i > 0:
+        if (n in DISPATCHERS or n in extra) and i > 0:
             for callee in reversed(names[:i]):  # nearest the dispatcher first: the routed call
                 if callee:
                     return callee

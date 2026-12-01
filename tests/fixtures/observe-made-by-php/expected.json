@@ -1,0 +1,11 @@
+{
+ "about": "PHP under mod_php with MySQL: each endpoint to the handler its router dispatched (Router::dispatch, given as --php-dispatcher), each query to that handler (a plain query and a prepared statement); a script no router dispatches credited to its nearest PHP function. Requests: GET /customers x2, POST /invoices x2, GET /report.php x1 (app/, schema.sql).",
+ "edges": [
+  ["http:localhost/customers", "php:CustomerController::list", "triggers", 2],
+  ["php:CustomerController::list", "sql:customers", "reads", 2],
+  ["http:localhost/invoices", "php:InvoiceController::create", "triggers", 2],
+  ["php:InvoiceController::create", "sql:customers", "reads", 2],
+  ["php:InvoiceController::create", "sql:invoices", "writes", 2],
+  ["php:report", "sql:invoices", "reads", 1]
+ ]
+}

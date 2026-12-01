@@ -79,6 +79,8 @@ def main():
     ap.add_argument("--n8n", action="append", default=[], metavar="PID=EVENTLOG",
                     help="an n8n process and its event log (only its n8n.node.* lines are read)")
     ap.add_argument("--php-build", type=int, help="PHP: only the processes of this build (made_by_probe.sh's PHPROOTS, from 0)")
+    ap.add_argument("--php-dispatcher", action="append", default=[], metavar="CLASS::METHOD",
+                    help="PHP: a router's dispatch frame (the company's own); the frame it calls is the handler")
     ap.add_argument("--clock", type=float, default=0.0, help="wall clock minus the probe's clock, in seconds")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--ir", help="also write the edges as an Optum graph (docs/ir.md), to merge with the static one")
@@ -287,7 +289,7 @@ def main():
         if lang != "php" or (pid, ns) not in wreq:
             continue
         frames = [stack[(pid, tid, ns)][i] for i in sorted(stack.get((pid, tid, ns), {}))]
-        h = made_by_php.handler([php_name(pid, f) for f in frames])
+        h = made_by_php.handler([php_name(pid, f) for f in frames], set(a.php_dispatcher))
         if h:
             fr = next(f for f in frames if php_name(pid, f) == h)
             node = php_node(pid, fr)
