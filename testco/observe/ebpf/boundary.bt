@@ -1,0 +1,67 @@
+// Calls across the native boundary inside one Python process, from the kernel (multi-language plan,
+// step 3): Python calling into a C extension, C calling C, and C calling back into Python
+// (py:use.run -> c:fastmath.c#apply -> py:use.double). A prototype; EXT is the extension's .so
+// (boundary_probe.sh fills it in), run with PYTHONPERFSUPPORT=1 (as py_calls.bt).
+//
+// At each of the extension's functions:
+//   entry   counted by (its address, its return address, the thread's current Python frame's code):
+//           a return address outside the extension means the interpreter called it, so the caller is
+//           that Python frame (Python -> C); inside, another of its functions (C -> C). The function
+//           and the current Python frame are pushed on a per-thread stack.
+//   return  popped.
+// At each Python frame's start: if a C function of the extension is running on this thread and the
+// frame below the new one is the Python frame that called that C function, nothing ran in between:
+// the C function called this Python function (C -> Python). (A Python frame further down a callback's
+// own calls has another Python frame below it, and is the Python observer's to count.)
+//
+// CPython 3.12 offsets as in py_calls.bt: PyThreadState cframe 56, current_frame 0; frame f_code 0;
+// code co_firstlineno 68, co_filename 112, co_qualname 128; a str's text at 40.
+
+uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
+/pid == cpid/
+{
+  @ts[tid] = arg0;
+  $d = @depth[tid];
+  if ($d > 0) {
+    $below = *(uint64 *)(*(uint64 *)(arg0 + 56));  // the current frame: the new one's caller
+    if ($below == @pyframe[tid, $d]) {
+      $code = *(uint64 *)arg1;
+      @c2py[@fn[tid, $d], $code] = count();
+      if (@pyq[$code] == "") {
+        @pyq[$code] = str(*(uint64 *)($code + 128) + 40);
+        @pyf[$code] = str(*(uint64 *)($code + 112) + 40);
+      }
+    }
+  }
+}
+
+uprobe:EXT:*
+/pid == cpid/
+{
+  $cur = (uint64)0;
+  $code = (uint64)0;
+  if (@ts[tid] != 0) {
+    $cur = *(uint64 *)(*(uint64 *)(@ts[tid] + 56));
+    $code = *(uint64 *)$cur;
+    if (@pyq[$code] == "") {
+      @pyq[$code] = str(*(uint64 *)($code + 128) + 40);
+      @pyf[$code] = str(*(uint64 *)($code + 112) + 40);
+    }
+  }
+  @entry[reg("ip"), *(uint64 *)reg("sp"), $code] = count();
+  $d = @depth[tid] + 1;
+  @depth[tid] = $d;
+  @fn[tid, $d] = reg("ip");
+  @pyframe[tid, $d] = $cur;
+}
+
+uretprobe:EXT:*
+/pid == cpid/
+{
+  $d = @depth[tid];
+  if ($d > 0) {
+    delete(@fn[tid, $d]);
+    delete(@pyframe[tid, $d]);
+    @depth[tid] = $d - 1;
+  }
+}

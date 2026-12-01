@@ -1,0 +1,124 @@
+// Who made each request: at every write to a socket that starts an HTTP request or a Postgres message,
+// the function running in the program at that moment, in its own language. A prototype for the
+// multi-language plan (docs/plans/multi-language-observer.md, step 1): `py:client.push_order` made
+// `POST /api/invoices`, `js:service.js#saveInvoice` made `POST /ledger`.
+//
+// Also each response (a write starting "HTTP/1."): the handler that answered, on the server. Each
+// record carries its connection's addresses (local and remote, from the kernel's socket), so a request
+// and the response to it are joined across processes: py:client.push_order -> http:... ->
+// js:service.js#handleInvoice.
+//
+// At the kernel's entry of sendto, write, writev and sendmsg (their user registers in hand):
+//   Python  the thread's state is recorded at each frame evaluation (PYTHONPERFSUPPORT=1, as for
+//           py_calls.bt); its current frame and the 15 below it (frame->previous) give the stack, as
+//           code objects, named once each (urllib alone is a dozen frames deep)
+//   Node    the frame-pointer walk from the innermost live JavaScript-to-C++ entry (else the user's rbp), keeping frames whose function has bytecode
+//           (JS_* offsets from the binary's V8 metadata, filled in by made_by_probe.sh): ten
+//           SharedFunctionInfos, named from V8's code log (--log-code); the JIT can stay on
+// The frame nearest the write is usually a library (urllib,
+// psycopg, node's http); made_by_to_trace.py picks the nearest that is the program's own.
+//
+// COMMS: the processes looked at (by name).
+
+uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
+/COMMS/
+{
+  @ts[tid] = arg0;
+}
+
+// Where JavaScript calls into C++ (Node's bindings through CallApiCallbackGeneric and HandleApiCall,
+// V8's runtime through CEntry): at a builtin's first instruction rbp is still its JavaScript caller's
+// frame, and V8's own frames always chain by frame pointer. The C++ below may not (Alpine's node, built
+// against musl, keeps no frame pointers: the walk from a system call's rbp ends at once), so each
+// thread keeps a short stack of these entries (stack pointer, frame pointer, and the JavaScript frame's
+// own return address and function, which stay as they are while it runs: the builtin itself rewrites
+// the slot at its stack pointer, building its exit frame), entries at or below a new one's stack
+// pointer having returned; the stack body starts its walk from the innermost one still live (its frame
+// above the stack pointer it runs at, the frame's return address and function unchanged), else from rbp.
+uprobe:NODEBIN:Builtins_CallApiCallbackGeneric,
+uprobe:NODEBIN:Builtins_HandleApiCallOrConstruct,
+uprobe:NODEBIN:Builtins_CEntry_Return1_ArgvOnStack_BuiltinExit,
+uprobe:NODEBIN:Builtins_CEntry_Return1_ArgvOnStack_NoBuiltinExit
+/COMMS/
+{
+  $sp = reg("sp");
+  $n = @jn[tid];
+  unroll(8) {
+    if ($n > 0 && @jsp[tid, $n - 1] <= $sp) { $n = $n - 1; }
+  }
+  if ($n > 7) { $n = 7; }
+  @jsp[tid, $n] = $sp;
+  @jfp[tid, $n] = reg("bp");
+  @jret[tid, $n] = *(uint64 *)uptr(reg("bp") + 8) ^ *(uint64 *)uptr(reg("bp") + JS_FP_FUNCTION);
+  @jn[tid] = $n + 1;
+}
+
+// Node creates a socket's libuv handle synchronously, inside http.request() (net.Socket's connect
+// makes a new TCP handle), while the function making the request is still on the stack; the connect
+// itself, and the writes, come later from its event loop. So the stack is recorded when the handle's
+// wrapper is built (node::HandleWrap::HandleWrap(env, object, handle, provider): every libuv-backed
+// wrapper's base; uv_tcp_init and TCPWrap's own constructor are inlined in this build), keyed by the
+// handle; uv_tcp_connect names the handle, and the connect system call on that thread right after
+// gives the descriptor.
+uprobe:NODEBIN:_ZN4node10HandleWrapC2EPNS_11EnvironmentEN2v85LocalINS3_6ObjectEEEP11uv_handle_sNS_9AsyncWrap12ProviderTypeE
+/COMMS/
+{
+  $r = (struct pt_regs *)ctx;
+  $h = arg3;
+  STACK(@hstack, $h)
+}
+
+uprobe:NODEBIN:uv_tcp_connect
+/COMMS/
+{
+  @connecting[tid] = arg1;
+}
+
+// Where each socket connects (IPv4): the destination of the requests written to it, and the stack
+// that connected it.
+kprobe:__x64_sys_connect
+/COMMS/
+{
+  $r = (struct pt_regs *)arg0;
+  $sa = $r->si;
+  if (@connecting[tid] != 0) {
+    @fdhandle[pid, $r->di] = @connecting[tid];
+    delete(@connecting[tid]);
+  }
+  if (*(uint16 *)uptr($sa) == 2) {
+    @peer[pid, $r->di] = (bswap(*(uint16 *)uptr($sa + 2)), *(uint32 *)uptr($sa + 4));
+    // The stack that opened the connection: who made a request Node writes later, from its event
+    // loop, with no function of the program on the stack (connect itself runs inside http.request()).
+    $fd = $r->di;
+    STACK(@cstack, $fd)
+  }
+}
+
+// One copy of this block per syscall (made_by_probe.sh), each finding the bytes its own way:
+// sendto and write: the second argument; writev: the first iovec's base; sendmsg: msg_iov[0]'s base.
+kprobe:__x64_sys_SYSCALL
+/COMMS/
+{
+  $r = (struct pt_regs *)arg0;
+  $buf = BUFFER;
+  $b0 = *(uint8 *)uptr($buf);
+  $b1 = *(uint8 *)uptr($buf + 1);
+  // An HTTP request (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS) or a Postgres query ('Q') or parse ('P').
+  $http = ($b0 == 71 && $b1 == 69) || ($b0 == 80 && ($b1 == 79 || $b1 == 85 || $b1 == 65)) || ($b0 == 68 && $b1 == 69) ||
+          ($b0 == 72 && $b1 == 69) || ($b0 == 79 && $b1 == 80);
+  $pg = ($b0 == 81 || $b0 == 80) && $b1 == 0;
+  $resp = $b0 == 72 && $b1 == 84;  // "HT": a response (HTTP/1.x status line), written by the handler
+  if ($http || $pg || $resp) {
+    $now = nsecs;  // once: nsecs is read anew at each use, and the record and its stack must agree
+    // The connection's two ends, from the kernel's socket behind the descriptor: a client's request
+    // and the server's response on the same connection mirror each other (local is the other's remote).
+    $file = (struct file *)*(uint64 *)((uint64)curtask->files->fdt->fd + $r->di * 8);  // fdt->fd[fd]
+    $sk = ((struct socket *)$file->private_data)->sk;
+    $la = $sk->__sk_common.skc_rcv_saddr;
+    $lp = $sk->__sk_common.skc_num;
+    $ra = $sk->__sk_common.skc_daddr;
+    $rp = bswap($sk->__sk_common.skc_dport);
+    STACK(@stack, $now)
+    printf("%r\n", buf(uptr($buf), 160));  // with BPFTRACE_MAX_STRLEN=160: a long path pushes the Host header past 64 bytes
+  }
+}

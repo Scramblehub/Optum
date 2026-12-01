@@ -1,0 +1,41 @@
+{
+ "about": "Python asyncio: each request credited to the coroutine that made it, though a library task writes it in the event loop (client.py, vendor/site-packages/minihttp.py, server.py). And each request joined to the server coroutine that answered it (handle).",
+ "edges": [
+  [
+   "py:client.fetch_users",
+   "http:127.0.0.1:9131/users",
+   "sends_to",
+   1
+  ],
+  [
+   "py:client.fetch_orders",
+   "http:127.0.0.1:9131/orders",
+   "sends_to",
+   2
+  ],
+  [
+   "py:client.fetch_stock",
+   "http:127.0.0.1:9131/stock",
+   "sends_to",
+   2
+  ],
+  [
+   "http:127.0.0.1:9131/users",
+   "py:server.handle",
+   "triggers",
+   1
+  ],
+  [
+   "http:127.0.0.1:9131/orders",
+   "py:server.handle",
+   "triggers",
+   2
+  ],
+  [
+   "http:127.0.0.1:9131/stock",
+   "py:server.handle",
+   "triggers",
+   2
+  ]
+ ]
+}

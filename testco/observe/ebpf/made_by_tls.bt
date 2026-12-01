@@ -1,0 +1,94 @@
+// TLS: who made a request that the socket only shows as ciphertext. Appended to made_by.bt by
+// made_by_probe.sh when MADE_BY_TLS=1 (the maps and the STACK macro are shared with it).
+//
+// OpenSSL's SSL_write(ssl, buf, num) and SSL_write_ex(ssl, buf, num, &written) take the plaintext, so
+// the same test as for a plaintext socket (an HTTP request line, a Postgres 'Q' or 'P' message) applies
+// to arg1, and the stack is recorded the same way. Whose OpenSSL: the system's libssl.so.3 (Python's
+// ssl module calls SSL_write_ex, libpq calls SSL_write) and the node binary's own, which has OpenSSL
+// built in and exports both.
+//
+// The descriptor, for Node, whose frames at a write are never the program's (the write comes from the
+// event loop): SSL_write only fills OpenSSL's output; the ciphertext leaves in the next write system
+// call on that thread (OpenSSL's socket BIO right away, Node's TLSWrap a moment later, still in the
+// same turn of the event loop), on a connected socket. That call's descriptor is bound to the record,
+// and from there made_by_to_trace.py credits it as for a plaintext write: the stack at SSL_write if it
+// has the program's frames, else the handle's latest socket.ref() stack (keep-alive), else the stack
+// that created the socket.
+
+uprobe:LIBSSL:SSL_write,
+uprobe:LIBSSL:SSL_write_ex,
+uprobe:NODEBIN:SSL_write
+/COMMS/
+{
+  $r = (struct pt_regs *)ctx;
+  $buf = arg1;
+  $b0 = *(uint8 *)uptr($buf);
+  $b1 = *(uint8 *)uptr($buf + 1);
+  $http = ($b0 == 71 && $b1 == 69) || ($b0 == 80 && ($b1 == 79 || $b1 == 85 || $b1 == 65)) || ($b0 == 68 && $b1 == 69) ||
+          ($b0 == 72 && $b1 == 69) || ($b0 == 79 && $b1 == 80);
+  $pg = ($b0 == 81 || $b0 == 80) && $b1 == 0;
+  $resp = $b0 == 72 && $b1 == 84;  // a response ("HTTP/1."), written by the server's handler
+  if ($http || $pg || $resp) {
+    $now = nsecs;
+    // The header names the SSL object where a socket write names the descriptor; the descriptor, and
+    // the connection's addresses, come with the ciphertext's write below (@sslfd, @ssltup).
+    $la = (uint32)0; $lp = (uint32)0; $ra = (uint32)0; $rp = (uint32)0;
+    STACK(@stack, $now)
+    printf("%r\n", buf(uptr($buf), 160));
+    @sslpend[tid] = $now;
+    @sslcur[tid] = $now;
+  }
+}
+
+// Node calls SSL_write before the handshake is done too (it retries when it is); nothing is sent then.
+// A call that did not write (a return of 0 or less) is marked, and made_by_to_trace.py drops it.
+uretprobe:LIBSSL:SSL_write,
+uretprobe:LIBSSL:SSL_write_ex,
+uretprobe:NODEBIN:SSL_write
+/COMMS/
+{
+  if (@sslcur[tid] != 0) {
+    if ((int32)retval <= 0) {
+      @sslfail[pid, @sslcur[tid]] = 1;
+      delete(@sslpend[tid]);
+    }
+    delete(@sslcur[tid]);
+  }
+}
+
+kprobe:__x64_sys_connect
+/COMMS/
+{
+  $r = (struct pt_regs *)arg0;
+  @isconn[pid, $r->di] = 1;
+}
+
+// A server's sockets are accepted, not connected: its TLS responses leave on them.
+kretprobe:__x64_sys_accept4,
+kretprobe:__x64_sys_accept
+/COMMS/
+{
+  if ((int64)retval >= 0) { @isconn[pid, retval] = 1; }
+}
+
+// The ciphertext's write: its descriptor belongs to the SSL_write just before on this thread.
+kprobe:__x64_sys_sendto,
+kprobe:__x64_sys_write,
+kprobe:__x64_sys_writev,
+kprobe:__x64_sys_sendmsg
+/COMMS/
+{
+  if (@sslpend[tid] != 0) {
+    $r = (struct pt_regs *)arg0;
+    if (@isconn[pid, $r->di] == 1) {
+      @sslfd[pid, @sslpend[tid]] = $r->di;
+      // The connection's two ends, as for a plaintext write: a request over TLS joins the response
+      // to it on the mirrored connection, as plaintext requests do.
+      $file = (struct file *)*(uint64 *)((uint64)curtask->files->fdt->fd + $r->di * 8);
+      $sk = ((struct socket *)$file->private_data)->sk;
+      @ssltup[pid, @sslpend[tid]] = ($sk->__sk_common.skc_rcv_saddr, $sk->__sk_common.skc_num, $sk->__sk_common.skc_daddr,
+                                      bswap($sk->__sk_common.skc_dport));
+      delete(@sslpend[tid]);
+    }
+  }
+}
