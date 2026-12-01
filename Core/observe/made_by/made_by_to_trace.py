@@ -24,6 +24,10 @@ by_the_connecting_stack, by_the_socket_creating_stack); one with none is left un
 
 --v8-logs and --graph name JavaScript functions: V8's code log per process (node --log-code
 --logfile=DIR/v8-%p.log --no-logfile-per-isolate) and the graph of the same source (optum graph).
+
+--n8n PID=EVENTLOG (with --clock, the wall clock minus the probe's monotonic one, in seconds) credits
+the n8n process's requests to the flow step running when each was written (made_by_n8n.py); give the
+graph with the n8n adapter's steps (optum graph --adapter Core/adapters/n8n/optum_n8n.py).
 """
 import argparse
 import collections
@@ -33,6 +37,10 @@ import re
 import socket
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import made_by_n8n  # noqa: E402
+import made_by_php  # noqa: E402
 
 # The request line; its end (" HTTP/1.1") can be past the bytes captured (a long query string).
 HTTP = re.compile(rb"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (/\S*)")
@@ -67,6 +75,10 @@ def main():
     ap.add_argument("--v8-logs")
     ap.add_argument("--graph")
     ap.add_argument("--deployment", help="names a request's server by its port when its Host header wasn't captured")
+    ap.add_argument("--n8n", action="append", default=[], metavar="PID=EVENTLOG",
+                    help="an n8n process and its event log (only its n8n.node.* lines are read)")
+    ap.add_argument("--php-build", type=int, help="PHP: only the processes of this build (made_by_probe.sh's PHPROOTS, from 0)")
+    ap.add_argument("--clock", type=float, default=0.0, help="wall clock minus the probe's clock, in seconds")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--ir", help="also write the edges as an Optum graph (docs/ir.md), to merge with the static one")
     a = ap.parse_args()
@@ -136,9 +148,32 @@ def main():
 
     def own(path):
         path = os.path.realpath(path[7:] if path.startswith("file://") else path)
-        if not path.startswith(root + os.sep) or "/node_modules/" in path or "/site-packages/" in path:
+        if not path.startswith(root + os.sep) or "/node_modules/" in path or "/site-packages/" in path or "/vendor/" in path:
             return None
         return path
+
+    # PHP: each frame recorded as its zend_function's address with the request's number in the top 16
+    # bits (made_by_stack.bt.in); names by process, request and function.
+    phpn, phpc, phpf = (maps.get(m, {}) for m in ("@phpn", "@phpc", "@phpf"))
+    phpb = {str(k): int(v) for k, v in maps.get("@phpb", {}).items()}
+
+    def php_name(pid, v):  # a frame's own name, Class::function (or function), wherever it lives
+        k = f"{pid},{v >> 48},{v & ((1 << 48) - 1)}"
+        cls = phpc.get(k, "")
+        return (cls + "::" if cls else "") + phpn.get(k, "")
+
+    def php_node(pid, v):
+        if a.php_build is not None and phpb.get(pid) != a.php_build:
+            return None
+        k = f"{pid},{v >> 48},{v & ((1 << 48) - 1)}"
+        f = phpf.get(k, "")
+        path = own(f) if f else None
+        if not path:
+            return None
+        name, cls = phpn.get(k, ""), phpc.get(k, "")
+        if name == "{main}":
+            return "php:" + os.path.relpath(path, root)
+        return "php:" + (cls + "::" if cls else "") + name
 
     def py_node(code):
         f, q = pyf.get(str(code), ""), pyq.get(str(code), "")
@@ -182,6 +217,9 @@ def main():
         for n in json.load(open(a.graph))["nodes"]:
             if n.get("frontend") == "js" and "loc" in n and n["kind"] in ("function", "module"):
                 spans[n["loc"]["file"]].append((n["loc"].get("line", 1), n["loc"].get("end_line", 10**9), n["id"]))
+
+    graph_edges = [(e["from"], e["to"], e["kind"]) for e in json.load(open(a.graph))["edges"]] if a.graph else []
+    n8n = made_by_n8n.Layer(dict(x.split("=", 1) for x in a.n8n), int(a.clock * 1e9), graph_edges)
 
     def js_text(pid, sfi):
         return js_fns.get(pid, {}).get(sfi - 1 if sfi & 1 else sfi) or ""
@@ -237,6 +275,23 @@ def main():
                 if ":" in h:
                     ports[h.rsplit(":", 1)[1]].add(h)
         by_port = {p: next(iter(hs)) for p, hs in ports.items() if len(hs) == 1}
+    # PHP: each request's handler (made_by_php.py), from any of its writes' stacks, by process and
+    # request number; a response (written once PHP has finished) is credited to it.
+    wreq = {tuple(k.split(",")): int(v) for k, v in maps.get("@wreq", {}).items()}
+    php_handler = {}
+    for head, _ in records:
+        _, lang, pid, tid, ns = head.split()[:5]
+        if lang != "php" or (pid, ns) not in wreq:
+            continue
+        frames = [stack[(pid, tid, ns)][i] for i in sorted(stack.get((pid, tid, ns), {}))]
+        h = made_by_php.handler([php_name(pid, f) for f in frames])
+        if h:
+            fr = next(f for f in frames if php_name(pid, f) == h)
+            node = php_node(pid, fr)
+            if node:
+                php_handler[(pid, wreq[(pid, ns)])] = node
+
+    named_line = {}  # an HTTP request line -> (time, process, Host) of its latest write with a Host header
     sql_kind = None
     for head, data in records:
         _, lang, pid, tid, ns, fd, la, lp, ra, rp = head.split()
@@ -256,10 +311,31 @@ def main():
         elif m:
             method, path = m.group(1).decode(), m.group(2).decode().split("?")[0]
             host_m = re.search(rb"\r\n[Hh]ost: *([^\r\n]+)\r\n", raw)
-            host = host_m.group(1).decode() if host_m else host_of.get((ra, rp)) or by_port.get(rp) or \
-                (f"{socket.inet_ntoa(struct.pack('<I', int(ra)))}:{rp}" if ra != "0" else peers.get((pid, fd), "unknown"))
+            line = raw.split(b"\r\n", 1)[0]
+            host = host_m.group(1).decode() if host_m else host_of.get((ra, rp)) or by_port.get(rp)
+            if host:
+                named_line[line] = (int(ns), pid, host)
+            elif line in named_line and named_line[line][1] != pid and int(ns) - named_line[line][0] < 10**9:
+                # Not named by its own bytes (a long query string pushed the Host header past those
+                # captured): the same request line written by another process just before, which a proxy
+                # is forwarding, names it.
+                host = named_line[line][2]
+                stats["named_by_the_request_it_forwards"] += 1
+            else:
+                host = f"{socket.inet_ntoa(struct.pack('<I', int(ra)))}:{rp}" if ra != "0" else peers.get((pid, fd), "unknown")
             segs = ["{}" if ID_SEGMENT.match(s) else s for s in path.split("/")]
             target = "http:" + host.lower() + "/".join(segs).rstrip("/")
+        elif rp == "3306" and len(raw) > 5 and raw[3] == 0 and raw[4] in (3, 22):
+            # MySQL: COM_QUERY or COM_STMT_PREPARE, the statement after the packet's 5-byte head, cut at
+            # the packet's own length (mysqlnd reuses its buffer: past it are an older query's bytes).
+            n = raw[0] | raw[1] << 8 | raw[2] << 16
+            text = raw[5:4 + n].decode("utf-8", "replace")
+            t = TABLE.search(text.replace("`", ""))
+            if not t:
+                stats["sql_without_a_table"] += 1
+                continue
+            target = "sql:" + t.group(1).split(".")[-1]
+            sql_kind = "reads" if re.match(r"\s*(select|with|show)\b", text, re.I) else "writes"
         elif raw[:1] in (b"Q", b"P") and not response:
             n = struct.unpack(">I", raw[1:5])[0] if len(raw) >= 5 else 0
             text = raw[5:5 + max(n - 4, 0)].split(b"\0")[-2 if raw[:1] == b"P" else 0].decode("utf-8", "replace") if raw[:1] == b"P" \
@@ -277,12 +353,16 @@ def main():
             for fr in frames:
                 if lang == "py" and pyq.get(str(fr)) == "Handle._run":
                     break  # asyncio's event loop: below it is whoever runs the loop, not the task's code
-                n = py_node(fr) if lang == "py" else js_node(pid, fr)
+                n = py_node(fr) if lang == "py" else php_node(pid, fr) if lang == "php" else js_node(pid, fr)
                 if n:
                     return n
             return None
 
         maker = first_own([stack[(pid, tid, ns)][i] for i in sorted(stack.get((pid, tid, ns), {}))])
+        if lang == "php" and (pid, wreq.get((pid, ns))) in php_handler:
+            # PHP: the request's handler, not the database layer nearest the write.
+            maker = php_handler[(pid, wreq[(pid, ns)])]
+            stats["php_by_the_routed_handler"] += 1
         if response:
             # The handler: whoever is writing the response (a server writes it in its own handler).
             responses_on[(conn[2], conn[3], conn[0], conn[1])].append((int(ns), maker))  # keyed by the client's view
@@ -299,6 +379,10 @@ def main():
                 maker = first_own([made[ts][i] for i in sorted(made[ts])])
                 if maker:
                     stats["by_the_task_creating_stack"] += 1
+        edge_kind = None
+        if not maker and n8n.owns(pid) and target.startswith("http:"):
+            # n8n: the flow step running when it was written, from n8n's own event log.
+            maker, edge_kind = n8n.maker(pid, int(ns), target)
         if not maker and lang == "js" and any("undici" in js_text(pid, fr) for fr in stack.get((pid, tid, ns), {}).values()):
             # Written by undici (fetch): the next fetch call not yet matched, made before this write.
             q = fetches.get(pid, [])
@@ -331,7 +415,7 @@ def main():
             unattributed[target] += 1
             stats["made_by_no_function_of_the_program"] += 1
             continue
-        edges[(maker, target, sql_kind if target.startswith("sql:") else "sends_to")] += 1
+        edges[(maker, target, edge_kind or (sql_kind if target.startswith("sql:") else "sends_to"))] += 1
     # Each HTTP request joined to the response on the same connection, in order: the endpoint triggers
     # the function that answered.
     for conn, reqs in requests_on.items():
@@ -342,13 +426,15 @@ def main():
                 stats["requests_joined_to_their_handler"] += 1
             else:
                 stats["responses_by_no_function_of_the_program"] += 1
+    stats.update(n8n.stats)
     json.dump({"observed_by": "eBPF (made_by.bt): the function running when each request (or response) was written", "stats": dict(stats),
                "edges": [{"from": f, "to": t, "kind": k, "count": n} for (f, t, k), n in sorted(edges.items())],
                "unattributed": [{"to": t, "count": n} for t, n in sorted(unattributed.items())]}, open(a.out, "w"), indent=1)
     if a.ir:
         # As an Optum graph: functions, http: endpoints (external) and sql: tables (stores), with the
         # observed edges, so `optum merge static.json observed.json` adds them to the static graph.
-        kind_of = lambda i: "external" if i.startswith("http:") else "store" if i.startswith("sql:") else "function"  # noqa: E731
+        kind_of = lambda i: "external" if i.startswith("http:") else "store" if i.startswith("sql:") \
+            else "step" if i.startswith("n8n:") else "function"  # noqa: E731
         ids = sorted({x for f, t, _ in edges for x in (f, t)})
         json.dump({"ir_version": "0.1.0", "source": root,
                    "nodes": [{"id": i, "kind": kind_of(i), "name": i.split(":", 1)[1], "confidence": "observed", "frontend": "observe"}

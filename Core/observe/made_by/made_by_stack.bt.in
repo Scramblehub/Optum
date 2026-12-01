@@ -1,5 +1,32 @@
 // The stack-recording body made_by_probe.sh stamps into made_by.bt's STACK(MAP, KEY) lines.
-    if (@ts[tid] != 0) {
+    if (@eg[pid] != 0) {
+      // PHP: the executor's current call frame (EG(current_execute_data)) and those below it
+      // (prev_execute_data), user functions only (internal ones, such as mysqli's, are PHP's own C).
+      // Without opcache a request's functions are freed at its end, so a function's address can name
+      // another in the next request: each frame is recorded with the request's number (made_by.bt's
+      // php_request_startup) in its top 16 bits, and names are kept per process, request and function.
+      $ed = *(uint64 *)uptr(@eg[pid]);
+      $q = @phpreq[pid] & 0xffff;
+      $i = 0;
+      unroll(32) {
+        if ($ed != 0 && $i < 24) {
+          $fn = *(uint64 *)uptr($ed + PHP_ED_FUNC);
+          if ($fn != 0 && *(uint8 *)uptr($fn + PHP_FN_TYPE) == PHP_USER_FUNCTION) {
+            MAP[pid, tid, KEY, $i] = $fn | ($q << 48);
+            if (@phpf[pid, $q, $fn] == "") {
+              $nm = *(uint64 *)uptr($fn + PHP_FN_NAME);
+              $sc = *(uint64 *)uptr($fn + PHP_FN_SCOPE);
+              @phpn[pid, $q, $fn] = $nm != 0 ? str(uptr($nm + PHP_STR_VAL)) : "{main}";
+              if ($sc != 0) { @phpc[pid, $q, $fn] = str(uptr(*(uint64 *)uptr($sc + PHP_CE_NAME) + PHP_STR_VAL)); }
+              @phpf[pid, $q, $fn] = str(uptr(*(uint64 *)uptr($fn + @phpfo[pid]) + PHP_STR_VAL), 128);
+            }
+            $i = $i + 1;
+          }
+          $ed = *(uint64 *)uptr($ed + PHP_ED_PREV);
+        }
+      }
+      LANG_PHP
+    } else if (@ts[tid] != 0) {
       // Python: the current frame and those below it, the perf trampoline's shim frames (owner 3:
       // owned by the C stack) left out.
       $fr = *(uint64 *)uptr(*(uint64 *)uptr(@ts[tid] + 56));

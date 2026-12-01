@@ -9,6 +9,8 @@
 // js:service.js#handleInvoice.
 //
 // At the kernel's entry of sendto, write, writev and sendmsg (their user registers in hand):
+//   PHP     mod_php's executor globals (EG(current_execute_data), found at each request's
+//           php_request_startup, made_by_php.bt): the call frames, user functions only
 //   Python  the thread's state is recorded at each frame evaluation (PYTHONPERFSUPPORT=1, as for
 //           py_calls.bt); its current frame and the 15 below it (frame->previous) give the stack, as
 //           code objects, named once each (urllib alone is a dozen frames deep)
@@ -19,6 +21,15 @@
 // psycopg, node's http); made_by_to_trace.py picks the nearest that is the program's own.
 //
 // COMMS: the processes looked at (by name).
+
+// The PHP layer's maps, typed here: with no PHP build given (made_by_probe.sh, PHPROOTS) nothing else
+// writes them, and the stack body still reads them.
+BEGIN
+{
+  @eg[pid] = 0;
+  @phpfo[pid] = 0;
+  @phpreq[pid] = 0;
+}
 
 uprobe:/usr/bin/python3.12:_PyEval_EvalFrameDefault
 /COMMS/
@@ -121,7 +132,10 @@ kprobe:__x64_sys_SYSCALL
           ($b0 == 72 && $b1 == 69) || ($b0 == 79 && $b1 == 80);
   $pg = ($b0 == 81 || $b0 == 80) && $b1 == 0;
   $resp = $b0 == 72 && $b1 == 84;  // "HT": a response (HTTP/1.x status line), written by the handler
-  if ($http || $pg || $resp) {
+  // A MySQL command: a packet's 3-byte length and sequence 0, then COM_QUERY (3) or COM_STMT_PREPARE
+  // (22); only on a connection to port 3306 (checked below), as these bytes alone could be anything.
+  $my = *(uint8 *)uptr($buf + 3) == 0 && (*(uint8 *)uptr($buf + 4) == 3 || *(uint8 *)uptr($buf + 4) == 22);
+  if ($http || $pg || $resp || $my) {
     $now = nsecs;  // once: nsecs is read anew at each use, and the record and its stack must agree
     // The connection's two ends, from the kernel's socket behind the descriptor: a client's request
     // and the server's response on the same connection mirror each other (local is the other's remote).
@@ -131,7 +145,9 @@ kprobe:__x64_sys_SYSCALL
     $lp = $sk->__sk_common.skc_num;
     $ra = $sk->__sk_common.skc_daddr;
     $rp = bswap($sk->__sk_common.skc_dport);
-    STACK(@stack, $now)
-    RECORD(buf(uptr($buf), 160));  // with BPFTRACE_MAX_STRLEN=160: a long path pushes the Host header past 64 bytes
+    if ($http || $pg || $resp || $rp == 3306) {
+      STACK(@stack, $now)
+      RECORD(buf(uptr($buf), 160));  // with BPFTRACE_MAX_STRLEN=160: a long path pushes the Host header past 64 bytes
+    }
   }
 }
