@@ -82,6 +82,12 @@ def score(tool, run_dir):
         else:
             res_wrong.append(f"{op}: learnt as '{got}', acts on '{want}'")
     resources = {"correct": res_ok, "of": len(expected & found), "wrong": res_wrong}
+    # Refusals: an operation the tool always refused must not be taken as working.
+    want_refused = {op for op, v in key["operations"].items() if v.get("refused") and v["refused"] >= v["calls"]}
+    got_refused = {op for op, v in learned.items() if v.get("always_refused")}
+    refusals = {"expected": sorted(want_refused), "found": sorted(want_refused & got_refused), "wrongly_flagged": sorted(got_refused - want_refused)} \
+        if want_refused or got_refused else None
+    ops["refusals"] = refusals
 
     want_status = {}
     if "statuses" in key:  # answer key 0.2: by resource, from Stripe's answers
@@ -104,13 +110,22 @@ def score(tool, run_dir):
     for op, o in learned.items():
         for st in o.get("status_sent", []):
             got_status.setdefault(o.get("resource"), set()).add(st)
-    lc = {res: {"expected": sorted(v), "learned": sorted(got_status.get(res, set())), "found": len(v & got_status.get(res, set()))}
+    def learnt_for(res):  # the type's own status, and its other lifecycles (Order.displayFinancialStatus)
+        out = set(got_status.get(res, set()))
+        for k, v in got_status.items():
+            if k.startswith(res + "."):
+                out |= v
+        return out
+    lc = {res: {"expected": sorted(v), "learned": sorted(learnt_for(res)), "found": len(v & learnt_for(res))}
           for res, v in sorted(want_status.items())}
     lifecycles = {"statuses_expected": sum(len(v) for v in want_status.values()), "statuses_found": sum(x["found"] for x in lc.values()),
                   "by_resource": lc}
 
     v2 = key.get("answer_key_version") == "0.2"
     tool_n = (lambda v: v["tool"]) if v2 else (lambda v: v["by_stripe"])
+    if "by_type" not in key.get("events", {}):  # this round has no event feed to score against
+        return {"score_version": "0.1", "tool": tool, "run": key["run"], "recorded_lines": n, "operations": ops, "resources": resources,
+                "lifecycles": lifecycles, "writes_explained": None, "outside_calls": None, "usage": None}
     by_vendor = sum(tool_n(v) for v in key["events"]["by_type"].values())
     own = spec.get("own_writes") or {}
     outside = None
@@ -154,9 +169,12 @@ def markdown(s):
           "| Kind | Score |", "|---|---|",
           f"| operations | recall {o['recall']}, precision {o['precision']} ({o['learned']} learnt, {o['expected']} expected) |",
           f"| resources | {rs['correct']} of {rs['of']} right |",
-          f"| lifecycles | {lc['statuses_found']} of {lc['statuses_expected']} statuses |",
-          f"| writes explained | {w['explained']} of {w['by_the_tool_itself']} explained, {w['named_as_unseen']} named as unseen, "
-          f"{w['silently_missed']} silently missed |"]
+          *([f"| refused operations | {len(o['refusals']['found'])} of {len(o['refusals']['expected'])} seen as refused"
+             f"{', ' + str(len(o['refusals']['wrongly_flagged'])) + ' wrongly' if o['refusals']['wrongly_flagged'] else ''} |"] if o.get("refusals") else []),
+          f"| lifecycles | {lc['statuses_found']} of {lc['statuses_expected']} statuses |"]
+    if w:
+        md.append(f"| writes explained | {w['explained']} of {w['by_the_tool_itself']} explained, {w['named_as_unseen']} named as unseen, "
+                  f"{w['silently_missed']} silently missed |")
     if s.get("outside_calls"):
         oc = s["outside_calls"]
         md.append(f"| calls around the recorder | {oc['attributed_to_calls_not_recorded']} events attributed, {oc['expected']} expected |")
@@ -166,7 +184,8 @@ def markdown(s):
     md += [f"- resource: {x}" for x in rs["wrong"]]
     md += [f"- lifecycle, {res}: expected {v['expected']}, learnt {v['learned']}" for res, v in lc["by_resource"].items() if v["found"] < len(v["expected"])]
     md += [f"- operation missed: {x}" for x in o["missed"]] + [f"- operation extra: {x}" for x in o["extra"]]
-    md += [f"- writes: {w['why']}"]
+    if w:
+        md += [f"- writes: {w['why']}"]
     if s.get("outside_calls") and s["outside_calls"]["note"]:
         md += [f"- outside calls: {s['outside_calls']['note']}"]
     if u and u["unmatched"]:
@@ -186,8 +205,9 @@ def main():
                             "optum": subprocess.run(["git", "-C", TESTCO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip(),
                             "operations_recall": s["operations"]["recall"], "resources": [s["resources"]["correct"], s["resources"]["of"]],
                             "statuses": [s["lifecycles"]["statuses_found"], s["lifecycles"]["statuses_expected"]],
-                            "writes_explained_or_named": s["writes_explained"]["explained"] + s["writes_explained"]["named_as_unseen"],
-                            "writes_by_tool": s["writes_explained"]["by_the_tool_itself"]}) + "\n")
+                            "writes_explained_or_named": (s["writes_explained"]["explained"] + s["writes_explained"]["named_as_unseen"])
+                            if s["writes_explained"] else None,
+                            "writes_by_tool": s["writes_explained"]["by_the_tool_itself"] if s["writes_explained"] else None}) + "\n")
     print(markdown(s))
 
 
