@@ -78,3 +78,57 @@ TEST_CASE("infer: /x/{id}/verb answering with that same record is an action on x
   CHECK(spec["status_changes"]["invoices"] == nlohmann::ordered_json{{"draft -> open", 1}, {"open -> paid", 1}});
   CHECK(spec["statuses_seen"]["invoices"] == nlohmann::ordered_json{{"draft", 1}, {"open", 1}, {"paid", 1}});
 }
+
+namespace {
+json gql(const char* t, const char* query, json variables, json data, json errors = nullptr) {
+  json resp = {{"data", std::move(data)}};
+  if (!errors.is_null()) resp["errors"] = std::move(errors);
+  return json{{"tool", "shopify"}, {"started", t}, {"method", "POST"}, {"path", "/admin/api/2026-01/graphql.json"}, {"client", "app"},
+              {"request", {{"body", {{"query", query}, {"variables", std::move(variables)}}}}},
+              {"response", {{"status", 200}, {"body", std::move(resp)}}}};
+}
+}  // namespace
+
+TEST_CASE("infer: GraphQL: each top-level field is an operation; aliases and fragments read right", "[infer]") {
+  const auto spec = learn_spec({
+      gql("2026-11-20T10:00:00Z", "mutation two($a: P!, $b: P!) { first: productCreate(product: $a) { product { id status } } "
+                                  "second: productCreate(product: $b) { product { id status } } }",
+          json::object(), {{"first", {{"product", {{"id", "gid://shopify/Product/1"}, {"status", "ACTIVE"}}}}},
+                           {"second", {{"product", {{"id", "gid://shopify/Product/2"}, {"status", "DRAFT"}}}}}}),
+      gql("2026-11-20T10:01:00Z", "query both { shop { name } products(first: 5) { nodes { ...P } } } fragment P on Product { id status }",
+          json::object(), {{"shop", {{"name", "x"}}}, {"products", {{"nodes", json::array()}}}}),
+  });
+  CHECK(spec["operations"]["mutation productCreate"]["calls"] == 2);
+  CHECK(spec["operations"]["mutation productCreate"]["resource"] == "Product");
+  CHECK(spec["operations"].contains("query shop"));
+  CHECK(spec["operations"]["query products"]["resource"] == "Product");
+  CHECK(spec["statuses_seen"]["Product"] == nlohmann::ordered_json{{"ACTIVE", 1}, {"DRAFT", 1}});
+}
+
+TEST_CASE("infer: GraphQL: the record a mutation acts on, by its best evidence; refusals inside a 200", "[infer]") {
+  const auto spec = learn_spec({
+      // The answer names the refund after the mutation, though the order comes first.
+      gql("2026-11-20T10:00:00Z", "mutation refundCreate($input: RefundInput!) { refundCreate(input: $input) { order { id } refund { id } } }",
+          {{"input", {{"orderId", "gid://shopify/Order/9"}}}},
+          {{"refundCreate", {{"order", {{"id", "gid://shopify/Order/9"}}}, {"refund", {{"id", "gid://shopify/Refund/3"}}}}}}),
+      // A background job answers; the order is the one the call names.
+      gql("2026-11-20T10:01:00Z", "mutation orderCancel($orderId: ID!) { orderCancel(orderId: $orderId) { job { id } } }",
+          {{"orderId", "gid://shopify/Order/9"}}, {{"orderCancel", {{"job", {{"id", "gid://shopify/Job/5"}}}}}}),
+      // Refused first (no evidence), then answered: the later call corrects the type.
+      gql("2026-11-20T10:02:00Z", "mutation orderMarkAsPaid($input: I!) { orderMarkAsPaid(input: $input) { order { id displayFinancialStatus } } }",
+          json::object(), {{"orderMarkAsPaid", nullptr}}),
+      gql("2026-11-20T10:03:00Z", "mutation orderMarkAsPaid($input: I!) { orderMarkAsPaid(input: $input) { order { id displayFinancialStatus } } }",
+          json::object(), {{"orderMarkAsPaid", {{"order", {{"id", "gid://shopify/Order/9"}, {"displayFinancialStatus", "PAID"}}}}}}),
+      // Always refused, inside an HTTP 200.
+      gql("2026-11-20T10:04:00Z", "mutation customerCreate($input: C!) { customerCreate(input: $input) { customer { id } } }", json::object(),
+          {{"customerCreate", nullptr}},
+          json::array({{{"message", "not approved"}, {"path", {"customerCreate", "customer"}}, {"extensions", {{"code", "ACCESS_DENIED"}}}}})),
+  });
+  CHECK(spec["operations"]["mutation refundCreate"]["resource"] == "Refund");
+  CHECK(spec["operations"]["mutation orderCancel"]["resource"] == "Order");
+  CHECK(spec["operations"]["mutation orderMarkAsPaid"]["resource"] == "Order");
+  CHECK(spec["statuses_seen"]["Order.displayFinancialStatus"] == nlohmann::ordered_json{{"PAID", 1}});
+  CHECK(spec["operations"]["mutation customerCreate"]["errors"]["ACCESS_DENIED"] == 1);
+  CHECK(spec["operations"]["mutation customerCreate"]["always_refused"] == true);
+  CHECK(spec["operations"]["mutation customerCreate"]["resource"] == "Customer");
+}
