@@ -1,5 +1,6 @@
 #include "optum/replay.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -57,6 +58,33 @@ std::string first_difference(const json& a, const json& b, const std::string& at
 }  // namespace
 
 ojson replay_prepare(const PlanInputs& in) { return plan_cases(in); }
+
+void replay_follow_plan(PlanInputs& in, const ojson& plan) {
+  const std::string pcase = plan.value("case", "");
+  if (pcase.empty()) throw IrError("replay prepare --plan: the plan names no case kind");
+  if (!in.case_kind.empty() && in.case_kind != pcase)
+    throw IrError("replay prepare: --case " + in.case_kind + " but the plan's cases are " + pcase + "; a replay must check the plan's unit of work");
+  in.case_kind = pcase;
+  // The plan's target: one component, several (replaces), or a capability.
+  const std::string ptarget = plan.value("target", "");
+  std::string pcap;
+  std::vector<std::string> ptargets;
+  if (ptarget.starts_with("capability:")) pcap = ptarget.substr(11);
+  else if (plan.contains("replaces")) ptargets = plan["replaces"].get<std::vector<std::string>>();
+  else if (!ptarget.empty()) ptargets = {ptarget};
+  std::vector<std::string> given = in.targets;
+  if (!in.target.empty()) given.push_back(in.target);
+  if (given.empty() && in.capability.empty()) {
+    in.targets = ptargets;
+    in.capability = pcap;
+    return;
+  }
+  std::sort(given.begin(), given.end());
+  given.erase(std::unique(given.begin(), given.end()), given.end());
+  std::sort(ptargets.begin(), ptargets.end());
+  if (in.capability != pcap || (pcap.empty() && given != ptargets))
+    throw IrError("replay prepare: the target given isn't the plan's (" + ptarget + ")");
+}
 
 json replay_run(const std::filesystem::path& service, const std::filesystem::path& mirror, const std::string& python) {
   const auto out = std::filesystem::temp_directory_path() / ("optum_replay_" + std::to_string(::getpid()) + ".json");

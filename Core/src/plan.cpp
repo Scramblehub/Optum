@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <regex>
 #include <sstream>
 
 #include "optum/infer.hpp"
@@ -427,6 +428,32 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   }
   auto is_target = [&](const Rec& e) { return clients.count(e.client) && target_ops.count(e.tool + "|" + e.op); };
 
+  // Other components run by the same client that make some of the same operations: the recordings
+  // can't tell their calls from the target's (a client is a machine or container, not a program).
+  // Said, and asked, never silently mixed in. Telling them apart takes a client per component, or
+  // the kernel observer's process for each call.
+  ojson sharing = ojson::object();
+  const json no_runs = json::object();
+  const json& runs = dep.contains("runs") ? dep["runs"] : no_runs;
+  for (const auto& comp : m.value("components", ojson::array())) {
+    const std::string id = comp.value("id", "");
+    if (std::find(targets.begin(), targets.end(), id) != targets.end()) continue;
+    bool same_client = false;
+    for (const auto& [client, pats] : runs.items()) {
+      if (!clients.count(client)) continue;
+      for (const auto& pt : pats) {
+        const std::string pat = pt.get<std::string>();
+        same_client = same_client || (!pat.empty() && pat.back() == '*' ? id.starts_with(pat.substr(0, pat.size() - 1)) : pat == id);
+      }
+    }
+    if (!same_client) continue;
+    ojson both = ojson::array();
+    for (const auto& o : comp.value("operations", ojson::array()))
+      if (target_ops.count(o["system"].get<std::string>() + "|" + o["operation"].get<std::string>()))
+        both.push_back(o["system"].get<std::string>() + " " + o["operation"].get<std::string>());
+    if (!both.empty()) sharing[id] = both;
+  }
+
   // The kind of case: what one unit of the target's work is about (docs/plans/generator.md, "Case
   // kinds"). Named with --case, or chosen by evidence: of the record collections the target itself
   // reads (over HTTP), the one whose records' unique values (an email, a name) turn up in the
@@ -624,6 +651,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   std::map<std::string, std::string> linked;  // "model|id" -> case
   std::map<std::string, long long> unlinked;
   std::map<std::string, long long> link_basis;
+  std::map<std::string, std::string> made_at;  // "tool|/collection/id" a call made for a case -> the case
   std::vector<Rec> poll_calls;  // copies: target grows below
   for (auto& e : target) {
     if (case_call(e) == 2 && e.method == "GET") {
@@ -637,6 +665,19 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     if (case_call(e) == 1) {
       c = e.raw_path.substr(e.raw_path.rfind('/') + 1);
       why = "its own id";
+    }
+    if (c.empty() && !e.rpc) {
+      // A record an earlier call made for a case, named in this call's path (POST /invoices answered
+      // id 901; /invoices/901/lines is that case's): the longest prefix that is such a record.
+      for (std::string pre = e.raw_path; !pre.empty(); pre = pre.substr(0, pre.rfind('/'))) {
+        const auto it = made_at.find(e.tool + "|" + pre);
+        if (it != made_at.end()) {
+          c = it->second;
+          why = "a record an earlier call made for it, named in the path";
+          break;
+        }
+        if (pre.find('/') == std::string::npos) break;
+      }
     }
     if (c.empty() && e.rpc && !e.values.empty()) {
       // The record a call acts on: the first id in its first argument, however deeply it is nested
@@ -700,27 +741,67 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     e.case_id = c;
     link_basis[why]++;
     if (e.rpc && e.rmethod == "create" && !id_text(e.resp).empty()) linked[e.model + "|" + id_text(e.resp)] = c;
+    if (!e.rpc && e.method == "POST" && e.resp.is_object()) {
+      const std::string made = id_text(at(e.resp, "id"));
+      if (!made.empty()) made_at.emplace(e.tool + "|" + e.raw_path + "/" + made, c);
+    }
   }
 
   // Calls not yet tied (a customer search for an email several orders share) are tied by how their
   // result is used: the result of the search is the partner a later call sends for that order.
   // A result used for several orders ties the call to each of them.
   std::vector<Rec> shared;
+  std::map<std::string, std::set<std::string>> requests_of;  // label -> the distinct requests its untied calls made
+  for (const auto& e : target)
+    if (e.case_id.empty()) requests_of[e.label].insert(e.values.dump() + "|" + e.query.dump());
   for (const auto& e : target) {
-    if (!e.case_id.empty()) continue;
+    if (!e.case_id.empty() || case_call(e) == 2) continue;  // the poll found the cases; it isn't a lookup for one
     std::vector<json> results;
     if (e.resp.is_array()) {
       for (const auto& x : e.resp) if (x.is_number_integer()) results.push_back(x);
     } else if (e.resp.is_number_integer()) {
       results.push_back(e.resp);
     }
+    if (e.resp.is_object() || e.resp.is_array()) {
+      // The ids of the records a lookup answered (items[0].id): a later call sending one as a *_id
+      // field used this lookup's result.
+      Flat rf;
+      flatten(e.resp, "", rf);
+      for (const auto& [p, v] : rf) {
+        const std::string last = p.substr(p.find_last_of(".]") == std::string::npos ? 0 : p.find_last_of(".]") + 1);
+        if ((last == "id" || last == "Id" || last == "ID") && !id_text(v).empty()) results.push_back(v);
+      }
+    }
     if (results.empty()) continue;
     // The order whose call next uses the result (a search made for one order, reused later for
-    // another order of the same customer, belongs to the first).
+    // another order of the same customer, belongs to the first). A lookup that asks nothing about
+    // any case (the tax named "VAT"), made once and reused for every order of a run, belongs to
+    // each order that uses it, until the same lookup is made again.
+    // About a case: it asks something that differs from one call to the next (a partner searched by
+    // each order's customer), or names a value only cases have. A lookup asking the same each time is not.
+    bool about_a_case = requests_of[e.label].size() > 1;
+    {
+      Flat mine;
+      flatten(e.values, "", mine);
+      flatten(e.query, "", mine);
+      for (const auto& [p, v] : mine) {
+        if (v.is_string() && (where.count(v.get<std::string>()) || where_norm.count(norm_text(v.get<std::string>())))) about_a_case = true;
+        if (!id_text(v).empty() && snap.count(id_text(v))) about_a_case = true;
+      }
+    }
+    // A lookup about no case serves until it is made again; one about a case keeps the hour's window
+    // (n8n runs each node over every item: all the searches first, then all the writes).
+    double until = e.t + 3600;
+    for (const auto& f : target)
+      if (!about_a_case && f.t > e.t && f.label == e.label && f.case_id.empty() && &f != &e) {
+        until = std::min(until, f.t);
+        break;
+      }
     std::set<std::string> users;
+    std::map<std::string, double> used_at;  // a lookup about no case: where each case first used it
     double first_use = 1e300;
     for (const auto& f : target) {
-      if (f.case_id.empty() || f.t < e.t || f.t > e.t + 3600 || &f == &e) continue;
+      if (f.case_id.empty() || f.t < e.t || f.t > until || &f == &e) continue;
       Flat ff;
       flatten(f.values, "", ff);
       bool uses = false;
@@ -728,14 +809,21 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
         for (const auto& r : results) uses = uses || (v == r && !id_text(v).empty() && p.find("_id") != std::string::npos);
       }
       if (!uses) continue;
+      if (!about_a_case) {
+        if (users.insert(f.case_id).second) used_at[f.case_id] = f.t;
+        continue;
+      }
       if (f.t < first_use) first_use = f.t, users.clear();
       if (f.t == first_use) users.insert(f.case_id);
     }
     for (const auto& c : users) {
       Rec copy = e;
       copy.case_id = c;
+      // Made once for the run, it is each case's step just before that case first uses it.
+      if (!about_a_case && used_at.count(c)) copy.t = std::max(e.t, used_at[c] - 1e-3);
       shared.push_back(std::move(copy));
-      link_basis["its result is used by a later call for that " + singular]++;
+      link_basis[about_a_case || users.size() == 1 ? "its result is used by a later call for that " + singular
+                                                   : "a lookup about no " + singular + " in particular, its result used for each"]++;
     }
     if (!users.empty()) unlinked[e.label]--;
   }
@@ -762,10 +850,12 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
 
   // Each case's steps (repeats collapsed); the path most cases follow is the plan's.
   std::map<std::string, std::vector<const Rec*>> per_case;
+  std::map<const Rec*, std::vector<const Rec*>> repeats;  // a step's first call -> every call of that run, in order
   for (const auto& e : target) {
     if (e.case_id.empty()) continue;
     auto& v = per_case[e.case_id];
     if (v.empty() || v.back()->label != e.label) v.push_back(&e);
+    repeats[v.back()].push_back(&e);
   }
   std::map<std::vector<std::string>, std::vector<std::string>> paths;  // labels -> cases
   for (const auto& [c, v] : per_case) {
@@ -792,9 +882,39 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     for (const Rec* e : v) by_label.emplace(e->label, e);
   }
   auto is_write_label = [&](const std::string& l) { return !is_read_rec(*by_label.at(l)); };
+  struct Guard {
+    std::size_t step = 0;  // the read before the write that decides it
+    std::string field;     // empty: "found nothing"; else a field of its answer...
+    json equals;           // ...equal to this in every case that made the write, never where it was skipped
+  };
   struct Branch {
     std::vector<std::size_t> removed;   // steps of the long path the short one skips
-    std::map<std::size_t, std::size_t> guard;  // skipped step -> the read before it that decides
+    std::map<std::size_t, Guard> guard;  // skipped step -> what decides it
+  };
+  // A field of a read's answer whose value is the same in every case that made the write and that
+  // value in none that skipped it ("tier" is "vip" where a discount was made). Shortest path first.
+  auto value_rule = [&](const std::vector<const json*>& made, const std::vector<const json*>& skipped) -> std::optional<std::pair<std::string, json>> {
+    if (made.empty() || skipped.empty()) return std::nullopt;
+    Flat f0;
+    flatten(*made[0], "", f0);
+    std::stable_sort(f0.begin(), f0.end(), [](const auto& a, const auto& b) { return a.first.size() < b.first.size(); });
+    auto value_at = [](const json& r, const std::string& path) -> std::optional<json> {
+      Flat f;
+      flatten(r, "", f);
+      for (const auto& [p, v] : f)
+        if (p == path) return v;
+      return std::nullopt;
+    };
+    for (const auto& [path, v] : f0) {
+      if (!(v.is_string() || v.is_boolean() || v.is_number_integer())) continue;
+      const std::string key = path.substr(path.find_last_of(".]") == std::string::npos ? 0 : path.find_last_of(".]") + 1);
+      if (key == "id" || key == "Id" || key == "ID" || key.ends_with("_id") || (key.size() > 2 && key.ends_with("Id"))) continue;  // an id decides nothing
+      bool ok = true;
+      for (const json* r : made) ok = ok && value_at(*r, path) == std::optional<json>(v);
+      for (const json* r : skipped) ok = ok && value_at(*r, path) != std::optional<json>(v);
+      if (ok) return std::make_pair(path, v);
+    }
+    return std::nullopt;
   };
   // How `s` is `l` without some writes, each decided by an earlier read (by what it found).
   auto branch_of = [&](const std::vector<std::string>& l, const std::vector<std::string>& s, const std::vector<std::string>& l_cases,
@@ -809,24 +929,29 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     }
     if (j != s.size()) return std::nullopt;
     for (const std::size_t r : b.removed) {
-      std::optional<std::size_t> g;
-      for (std::size_t k = r; k-- > 0;) {
-        if (std::find(b.removed.begin(), b.removed.end(), k) != b.removed.end()) continue;
-        if (!is_write_label(l[k]) && by_label.at(l[k])->tool == by_label.at(l[r])->tool) {
-          g = k;
-          break;
+      // The deciding read: the nearest earlier read, on the write's own system first, then any.
+      // Its rule: it found nothing where the write was made and something where it wasn't (the
+      // same system only), or a field of its answer holds one value exactly where the write was made.
+      std::optional<Guard> found;
+      for (int pass = 0; pass < 2 && !found; ++pass) {
+        for (std::size_t k = r; k-- > 0 && !found;) {
+          if (std::find(b.removed.begin(), b.removed.end(), k) != b.removed.end() || is_write_label(l[k])) continue;
+          const bool same_tool = by_label.at(l[k])->tool == by_label.at(l[r])->tool;
+          if ((pass == 0) != same_tool) continue;
+          const std::size_t ks = k - static_cast<std::size_t>(std::count_if(b.removed.begin(), b.removed.end(), [&](std::size_t x) { return x < k; }));
+          std::vector<const json*> made, skipped;
+          for (const auto& c : l_cases) made.push_back(&per_case[c][k]->resp);
+          for (const auto& c : s_cases) skipped.push_back(&per_case[c][ks]->resp);
+          if (same_tool && std::none_of(made.begin(), made.end(), [](const json* x) { return found_any(*x); }) &&
+              std::all_of(skipped.begin(), skipped.end(), [](const json* x) { return found_any(*x); })) {
+            found = Guard{k, "", json()};
+          } else if (auto rule = value_rule(made, skipped)) {
+            found = Guard{k, rule->first, rule->second};
+          }
         }
       }
-      if (!g) return std::nullopt;
-      b.guard[r] = *g;
-      // The decisive read's result: nothing where the write was made, something where it wasn't.
-      for (const auto& c : l_cases) {
-        if (found_any(per_case[c][*g]->resp)) return std::nullopt;
-      }
-      const std::size_t gs = *g - static_cast<std::size_t>(std::count_if(b.removed.begin(), b.removed.end(), [&](std::size_t x) { return x < *g; }));
-      for (const auto& c : s_cases) {
-        if (!found_any(per_case[c][gs]->resp)) return std::nullopt;
-      }
+      if (!found) return std::nullopt;
+      b.guard[r] = *found;
     }
     return b;
   };
@@ -839,7 +964,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   }
   std::map<std::string, std::vector<const Rec*>> aligned;  // case -> per main-path step, the call (null: skipped)
   for (const auto& c : main_cases) aligned[c] = per_case[c];
-  std::map<std::size_t, std::pair<std::size_t, std::size_t>> only_if;  // step -> (deciding read, cases that skipped it)
+  std::map<std::size_t, std::pair<Guard, std::size_t>> only_if;  // step -> (what decides it, cases that skipped it)
   std::map<std::vector<std::string>, Branch> branches;
   for (const auto& [labels, cs] : paths) {
     if (labels == main_path) continue;
@@ -864,6 +989,18 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   for (const auto& [c, v] : aligned) main_cases.push_back(c);
 
   ojson questions = ojson::array();
+  if (!sharing.empty()) {
+    std::string who, ops;
+    for (const auto& [id, both] : sharing.items()) {
+      who += (who.empty() ? "" : ", ") + id;
+      for (const auto& o : both) ops += (ops.find(o.get<std::string>()) == std::string::npos ? std::string(ops.empty() ? "" : ", ") + o.get<std::string>() : "");
+    }
+    questions.push_back({{"about", "shared client"},
+                         {"question", "the same client also runs " + who + ", which make" + (sharing.size() == 1 ? "s" : "") + " " + ops +
+                                          " too: the recordings can't tell those calls apart, so this plan may hold another component's work. "
+                                          "Confirm the steps are this component's, or record with a client per component (or the kernel "
+                                          "observer, which names the process of each call) and plan again."}});
+  }
   for (const auto& [labels, cs] : paths) {
     if (labels == main_path) continue;
     std::string seq;
@@ -871,12 +1008,22 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     std::string q = std::to_string(cs.size()) + " " + case_resource + " took this path instead. Should the replacement do that too, and when?";
     if (branches.count(labels)) {
       q.clear();
+      bool by_value = false;
       for (const auto& [r, g] : branches[labels].guard) {
-        q += (q.empty() ? "" : " ") + std::string("In all ") + std::to_string(cs.size()) + " " + case_resource + " on this path, step " +
-             std::to_string(g + 1) + " (" + main_path[g] + ") found something and step " + std::to_string(r + 1) + " (" + main_path[r] +
-             ") was not made; in all " + std::to_string(base_cases) + " where it found nothing, it was.";
+        const std::string read = "step " + std::to_string(g.step + 1) + " (" + main_path[g.step] + ")";
+        const std::string write = "step " + std::to_string(r + 1) + " (" + main_path[r] + ")";
+        if (g.field.empty()) {
+          q += (q.empty() ? "" : " ") + std::string("In all ") + std::to_string(cs.size()) + " " + case_resource + " on this path, " + read +
+               " found something and " + write + " was not made; in all " + std::to_string(base_cases) + " where it found nothing, it was.";
+        } else {
+          by_value = true;
+          q += (q.empty() ? "" : " ") + std::string("In all ") + std::to_string(base_cases) + " " + case_resource + " where " + write +
+               " was made, " + read + " answered " + g.field + " = " + g.equals.dump() + "; in all " + std::to_string(cs.size()) +
+               " where it wasn't, it answered something else.";
+        }
       }
-      q += " The plan makes those steps only when the read before them finds nothing: is that the rule?";
+      q += by_value ? " The plan makes those steps only when that answer holds that value: is that the rule?"
+                    : " The plan makes those steps only when the read before them finds nothing: is that the rule?";
     }
     questions.push_back({{"about", "path: " + seq},  // the path itself: each one answered on its own
                          {"question", q}});
@@ -891,14 +1038,57 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     bool is_rpc = false;
     std::string system, op;
     // First the raw values, then the data lists among them, then the general paths.
-    std::vector<std::tuple<std::string, Flat, Flat, bool>> raw;  // case, target values, source values, rpc
+    // A step made more than once in a row for a case is a loop when, in every case, it was made once
+    // per item of one list of the case (an invoice line per order line). Repeats no list explains
+    // stay one step, and are asked about.
+    std::string loop_over;  // the case's list, as a source path ("order.lines"); empty: not a loop
+    bool repeated = false;
+    std::map<std::string, std::size_t> runs;  // case -> calls in its run
     for (const auto& c : main_cases) {
       const Rec* e = aligned[c][k];
-      if (!e) continue;  // a step this case's branch skipped
+      if (!e) continue;
+      runs[c] = repeats.count(e) ? repeats.at(e).size() : 1;
+      repeated = repeated || runs[c] > 1;
+    }
+    if (repeated) {
+      std::map<std::string, std::size_t> lists_ok;  // list path -> cases where its length is the run's
+      for (const auto& [c, n] : runs) {
+        std::function<void(const json&, const std::string&, int)> walk = [&](const json& v, const std::string& path, int depth) {
+          if (depth > 4) return;
+          if (v.is_array()) {
+            if (v.size() == n) lists_ok[path]++;
+            return;
+          }
+          if (v.is_object())
+            for (const auto& [key, x] : v.items()) walk(x, path + "." + key, depth + 1);
+        };
+        walk(snapshot_at(c, aligned[c][k]->t + 1e-6), singular, 0);
+      }
+      for (const auto& [lp, n] : lists_ok)
+        if (n == runs.size() && (loop_over.empty() || lp.size() < loop_over.size())) loop_over = lp;
+      if (loop_over.empty()) {
+        std::size_t most = 0;
+        for (const auto& [c, n] : runs) most = std::max(most, n);
+        if (!is_read_rec(*aligned[runs.begin()->first][k]))
+          questions.push_back({{"about", "repeats: " + main_path[k]},
+                               {"question", "made up to " + std::to_string(most) + " times in a row for one " + singular +
+                                                ", and no list of the " + singular + " has that many items in every case: a retry, or once per "
+                                                "something the recordings don't show? The plan makes it once."}});
+      }
+    }
+    std::vector<std::tuple<std::string, Flat, Flat, bool, std::vector<long>>> raw;  // case, target values, source values, rpc, each value's item
+    for (const auto& c : main_cases) {
+      const Rec* first = aligned[c][k];
+      if (!first) continue;  // a step this case's branch skipped
+      const std::vector<const Rec*> run = loop_over.empty() ? std::vector<const Rec*>{first} : repeats.at(first);
+      Flat tf;
+      std::vector<long> item;
+      for (std::size_t ri = 0; ri < run.size(); ++ri) {
+      const Rec* e = run[ri];
+      const std::size_t before = tf.size();
       is_rpc = e->rpc;
       system = e->tool;
       op = e->op;
-      Flat tf;
       flatten(e->values, e->rpc ? "args" : "body", tf);
       if (!e->rpc) {
         // The path's own values: the last placeholder is "path.id" (the record acted on), others
@@ -916,6 +1106,10 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
         flatten(e->query, "query", tf);
         flatten(e->headers, "headers", tf);
       }
+      item.resize(tf.size(), loop_over.empty() ? -1 : static_cast<long>(ri));
+      (void)before;
+      }
+      const Rec* e = first;
       Flat sf;
       flatten(snapshot_at(c, e->t), singular, sf);
       const Rec* ev = nullptr;
@@ -929,7 +1123,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
         if (prev->resp.is_object() || prev->resp.is_array()) flatten(prev->resp, "step" + std::to_string(j + 1) + ".result", sf);
         else if (!prev->resp.is_null()) sf.emplace_back("step" + std::to_string(j + 1) + ".result", prev->resp);
       }
-      raw.emplace_back(c, std::move(tf), std::move(sf), e->rpc);
+      raw.emplace_back(c, std::move(tf), std::move(sf), e->rpc, std::move(item));
     }
     // A list position is a data list when its elements are records (the path goes on after it)
     // and some case has a second element there.
@@ -955,7 +1149,34 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     };
     std::vector<const Flat*> tfs, sfs;
     for (const auto& r : raw) tfs.push_back(&std::get<1>(r)), sfs.push_back(&std::get<2>(r));
-    const std::set<std::string> t_lists = data_lists(tfs, is_rpc ? 1 : 0), s_lists = data_lists(sfs, 0);
+    std::set<std::string> t_lists = data_lists(tfs, is_rpc ? 1 : 0);
+    const std::set<std::string> s_lists = data_lists(sfs, 0);
+    // A list sent the same, element for element, in every case (a search's domain, [["name", "=",
+    // "VAT"], ...]) is a fixed structure, not data: its parts are constants, not items.
+    if (tfs.size() >= 3) {
+      auto skeleton = [](const std::string& p) {
+        std::string k;
+        for (std::size_t i = 0; i < p.size();) {
+          if (p[i] != '[') { k += p[i++]; continue; }
+          k += "[#]";
+          i = p.find(']', i) + 1;
+        }
+        return k;
+      };
+      for (auto it = t_lists.begin(); it != t_lists.end();) {
+        std::optional<Flat> first;
+        bool same = true;
+        for (const Flat* f : tfs) {
+          Flat sub;
+          for (const auto& [p, v] : *f)
+            if (skeleton(p).starts_with(*it)) sub.emplace_back(p, v);
+          if (!first) first = std::move(sub);
+          else if (sub != *first) same = false;
+          if (!same) break;
+        }
+        it = same ? t_lists.erase(it) : std::next(it);
+      }
+    }
     auto gen = [](const std::string& p, const std::set<std::string>& lists) -> std::pair<std::string, long> {
       std::string skel;
       std::size_t i = 0;
@@ -968,11 +1189,12 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       }
       return {p, -1};
     };
-    for (const auto& [c, tf, sf, rpc] : raw) {
+    for (const auto& [c, tf, sf, rpc, item] : raw) {
       (void)rpc;
-      for (const auto& [p, v] : tf) {
+      for (std::size_t j = 0; j < tf.size(); ++j) {
+        const auto& [p, v] = tf[j];
         const auto [g, i] = gen(p, t_lists);
-        targets_v[g][c][i] = v;
+        targets_v[g][c][item[j] >= 0 ? item[j] : i] = v;  // in a loop, the item the call was made for
       }
       for (const auto& [p, v] : sf) {
         const auto [g, i] = gen(p, s_lists);
@@ -1004,10 +1226,13 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
         s.of = of;
         for (const auto& [c, elems] : per) {
           const auto sit = sper.find(c);
-          bool ok = sit != sper.end() && sit->second.size() == elems.size();
+          // A source outside the list the target is in (the invoice the lines go on, in a loop; the
+          // tax a search found, on every invoice line) is the same for every item.
+          const bool every_item = sit != sper.end() && sit->second.size() == 1 && sit->second.count(-1) && !elems.count(-1);
+          bool ok = sit != sper.end() && (every_item || sit->second.size() == elems.size());
           for (const auto& [i, v] : elems) {
             if (!ok) break;
-            const auto vit = sit->second.find(i);
+            const auto vit = sit->second.find(every_item ? -1 : i);
             bool conv = false;
             ok = vit != sit->second.end() && same(v, vit->second, conv);
             s.converted = s.converted || conv;
@@ -1023,12 +1248,26 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
           else if (s.contradicted.size() < 5) s.contradicted.push_back(c);
         }
         // A source that never varies is no evidence that values flow from it (a field that is always
-        // 0 "matches" every 0): only a varying source makes a copy or a lookup.
+        // 0 "matches" every 0): only a varying source makes a copy or a lookup. The exception: a record
+        // id a lookup answered, sent as an id field (the tax a search found by its name, sent as
+        // tax_id). That is how the lookup was tied to the case, and a constant would hide the lookup
+        // and copy an id that differs between installations (audit W4).
         std::set<std::string> distinct;
         for (const auto& [c, el] : sper) {
           for (const auto& [i, v] : el) distinct.insert(v.dump());
         }
-        if (s.support > 0 && distinct.size() >= 2) consider(s);
+        auto last_key = [](const std::string& x) { return x.substr(x.find_last_of(".]") == std::string::npos ? 0 : x.find_last_of(".]") + 1); };
+        const std::string sk = last_key(sp), tk = last_key(tp);
+        // The id: an id field of the answer (items[0].id), or the answer itself when it is bare ids
+        // (an RPC search's [3]); sent as an id field, or inside one (Odoo's tax_ids: [[6, 0, [3]]]).
+        const bool bare_ids = std::regex_match(sp, std::regex(R"(step\d+\.result(\[\d+\])+)"));  // a search's list, not a count
+        bool real_ids = true;  // ids, never 0 (a count's 0 matches every 0 the call sends)
+        for (const auto& [c, el] : sper)
+          for (const auto& [i, v] : el) real_ids = real_ids && !id_text(v).empty() && id_text(v) != "0";
+        const bool id_fed = sp.starts_with("step") && real_ids && (sk == "id" || sk == "Id" || sk == "ID" || bare_ids) &&
+                            ((tk.size() > 3 && (tk.ends_with("_id") || tk.ends_with("Id"))) || tp.find("_ids") != std::string::npos ||
+                             tp.find("_id.") != std::string::npos || tp.find("_id[") != std::string::npos);
+        if (s.support > 0 && (distinct.size() >= 2 || id_fed)) consider(s);
       }
       // Patterns: the target text is a source's value with a fixed text before and after it.
       for (const auto& [sp, sper] : sources) {
@@ -1131,13 +1370,27 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       access = "read";
     }
     s["access"] = access;
+    if (!loop_over.empty()) {
+      std::size_t calls = 0;
+      for (const auto& [c, n] : runs) calls += n;
+      s["for_each"] = {{"over", loop_over},
+                       {"support", "made once per item of " + loop_over + " in all " + std::to_string(runs.size()) + " " + case_resource +
+                                       " (" + std::to_string(calls) + " calls)"}};
+    }
     if (only_if.count(k)) {
-      const auto [g, skipped] = only_if.at(k);
+      const auto& [g, skipped] = only_if.at(k);
       std::size_t made = 0;
       for (const auto& c : main_cases) made += aligned[c][k] ? 1 : 0;
-      s["only_if"] = {{"step", g + 1}, {"found", "nothing"},
-                      {"support", "made in " + std::to_string(made) + " " + case_resource + " where step " + std::to_string(g + 1) +
-                                      " found nothing; skipped in " + std::to_string(skipped) + " where it found something"}};
+      const std::string gs = std::to_string(g.step + 1);
+      if (g.field.empty()) {
+        s["only_if"] = {{"step", g.step + 1}, {"found", "nothing"},
+                        {"support", "made in " + std::to_string(made) + " " + case_resource + " where step " + gs +
+                                        " found nothing; skipped in " + std::to_string(skipped) + " where it found something"}};
+      } else {
+        s["only_if"] = {{"step", g.step + 1}, {"field", g.field}, {"equals", ojson::parse(g.equals.dump())},
+                        {"support", "made in " + std::to_string(made) + " " + case_resource + " where step " + gs + " answered " + g.field +
+                                        " = " + g.equals.dump() + "; skipped in " + std::to_string(skipped) + " where it answered otherwise"}};
+      }
     }
     s["fields"] = fields;
     steps.push_back(s);
@@ -1193,9 +1446,24 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
     std::set<std::string> poll_labels;
     for (const auto& e : poll_calls) poll_labels.insert(e.label);
     ojson polls = ojson::object(), untied = ojson::object();
-    for (const auto& [l, n] : unlinked) (poll_labels.empty() || poll_labels.count(l) ? polls : untied)[l] = n;
+    // Only the reads that found the work are "how it found work". Every other call the component made
+    // that no case explains is part of the work the plan doesn't hold (a call per line item, a lookup
+    // feeding a value, a write on another system), or unrelated. A person says which, before anything
+    // is generated: never dropped in silence.
+    for (const auto& [l, n] : unlinked) {
+      if (n <= 0) continue;
+      (poll_labels.count(l) ? polls : untied)[l] = n;
+    }
     if (!polls.empty()) trigger["old_found_work_by"] = polls;
-    if (!untied.empty()) trigger["calls_tied_to_no_case"] = untied;
+    if (!untied.empty()) {
+      trigger["calls_tied_to_no_case"] = untied;
+      for (const auto& [l, n] : untied.items())
+        questions.push_back({{"about", "untied: " + l},
+                             {"question", n.dump() + " calls of " + l + " by this component aren't tied to any " + singular +
+                                              ": part of the work this plan doesn't hold yet (a call per item, a lookup that feeds a "
+                                              "value, a write on another system), or unrelated? The plan can't generate them until "
+                                              "a person says"}});
+    }
   }
   if (!after.empty()) {
     trigger["work_follows"] = after;
@@ -1357,6 +1625,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   plan["lifecycle"] = lifecycle;
   plan["steps"] = steps;
   plan["standards"] = standards;
+  if (!sharing.empty()) plan["shares_its_client_with"] = sharing;
   plan["questions"] = questions;
   plan["approval"] = "two people approve a plan before code is generated from it (docs/plans/generator.md)";
   if (cases_out) {
@@ -1379,7 +1648,14 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       ojson cj = ojson::object();
       cj["id"] = c;
       cj["start"] = start;
-      cj["state"] = ojson::parse(snapshot_at(c, start).dump());  // as known strictly before the old component's first step
+      // As known strictly before the old component's first step, and what its own first reads of the
+      // case by id answered (reading the order it was about to work on is how it learned that state).
+      double known = start;
+      for (const Rec* e : per_case[c]) {
+        if (case_call(*e) != 1 || e->method != "GET" || e->raw_path.substr(e->raw_path.rfind('/') + 1) != c) break;
+        known = e->t + 1e-6;
+      }
+      cj["state"] = ojson::parse(snapshot_at(c, known).dump());
       // The triggering event: the latest typed event recorded for this case before its work started.
       const Rec* ev = nullptr;
       for (const auto& e : typed_events) {

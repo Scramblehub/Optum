@@ -1,0 +1,13 @@
+{
+ "about": "plan-ties fixture: the company's scripts run as \"company\".",
+ "systems": {
+  "shop": {},
+  "accounting": {},
+  "crm": {}
+ },
+ "runs": {
+  "company": [
+   "py:*"
+  ]
+ }
+}

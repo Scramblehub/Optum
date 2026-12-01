@@ -247,6 +247,8 @@ if(Python3_FOUND)
   add_test(NAME function_store COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_store.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_generate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_generate.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   add_test(NAME testco_replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_replay.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
+  # plan-service ties lookups, per-item loops and conditions on another system to the case (audit W3, W4).
+  add_test(NAME plan_ties COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_ties.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # plan, generate and replay where the cases are another kind of record (form responses, sheet rows).
   add_test(NAME testco_plan_cases COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plan_cases.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   # No decision on no evidence or on garbage (docs/notes/2026-11-23-workshop-limits-audit.md, W1, W14, W15).
