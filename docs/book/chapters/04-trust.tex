@@ -1,0 +1,48 @@
+\chapter{Safety, privacy and control}
+\label{ch:trust}
+
+\begin{takeaway}
+Optum looks very closely at how a business runs, so how it handles what it sees is part of the
+product. Safety and improving people's work are what earn trust; ease of conversion is what makes
+Optum deliverable. The customer always holds the keys.
+\end{takeaway}
+
+\section{The principles}
+
+\begin{description}
+  \item[Read-only, scoped by the customer] Optum observes only the systems the customer
+        approves. Nothing outside that scope is collected.
+  \item[The customer controls security] Optum never grants itself access and never creates
+        permissions or security tooling on its own. It proposes access and security configuration
+        as reviewable changes, and the customer applies them. This applies to Optum's own
+        observer too, which needs kernel privileges (chapter~\ref{ch:observers}).
+  \item[Privacy at capture] Personal data is pseudonymised before anything is stored, and
+        credentials and secrets are redacted. Query strings are decoded first, so an encoded
+        email address is caught too: a gap that was found and fixed in November 2026.
+  \item[People are measured as teams] Usage is reported per team, department or organisation.
+        Figures for individuals stay anonymous. Frontends built by Optum show both layers: the
+        team's, and each person's own, anonymous to everyone else.
+  \item[Every decision recorded] A hash-chained audit log keeps what was observed, proposed,
+        approved and changed. It can be verified, and a broken chain is refused.
+  \item[Two people for what matters] Generating a replacement service needs two people's
+        approval of that exact plan, identified by its hash.
+\end{description}
+
+\section{What is built}
+
+\begin{itemize}
+  \item Redaction and pseudonymisation in both capture paths: the recording proxy and the kernel
+        observer's converter.
+  \item Retention and deletion with proof: removed records' hashes, and the files' hashes before
+        and after, go into the audit log in one entry (\cmd{optum recordings}).
+  \item Personal data requests: one person's records across every tool, exported, or erased by
+        the customer's rules after two approvals, with a check afterwards (\cmd{optum person}).
+  \item Approvals by plan hash in \cmd{optum generate}.
+\end{itemize}
+
+\begin{towrite}
+The audit chain's format and verification; the drills that prove each platform standard on the
+running system; how the customer reviews and applies the observer's permissions in practice.
+Sources: \file{docs/plans/access-and-permissions.md}, \file{docs/person-requests.md},
+\file{docs/plans/phase3.md}.
+\end{towrite}

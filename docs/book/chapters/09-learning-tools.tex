@@ -1,0 +1,34 @@
+\chapter{Learning the tools from their traffic}
+\label{ch:learning}
+
+\begin{takeaway}
+Most of a company's tools are bought, not written, so there is no code to read. Workshop learns
+each one from what passes between it and the company: its operations, who calls them, which
+fields are used, how records change state, and how much of what the vendor offers is ever used.
+\end{takeaway}
+
+\section{What is built}
+
+\begin{description}
+  \item[Behaviour from traffic] \cmd{optum infer}: each tool's operations, callers, fields and
+        status changes, from recorded traffic alone, and automation flows that never ran.
+  \item[The company model] \cmd{optum model}: what each component does to which data, and
+        whether it could go (removable, essential, unknown, \ldots), with reasons, evidence and
+        confidence. It refuses to call something unused on no evidence: what was not observed is
+        reported as ``wasn't observed''.
+  \item[Simplicity figures] Services paid for, places a customer is kept, lines of glue,
+        integrations; two models compared side by side, refusing when they can't be compared.
+  \item[How much of each service is used] The kinds of record, operations and fields the company
+        touches, against what the service publishes it offers, least used first, with its price.
+  \item[Record linking] \cmd{optum link}: records about the same person across tools, linked by
+        identity only (an email, a phone with its country code, a declared id; never a name).
+  \item[Answers and bridges] Interviews and declared facts as evidence, and where a process
+        leaves the software for hours or days and comes back.
+\end{description}
+
+\begin{towrite}
+Each of these in depth, with the test company's numbers; the gaps (staff screens, email and
+calendars, seasonal work, services without a published API description). Sources:
+\file{testco/README.md}, \file{docs/simplicity.md}, \file{docs/link.md}, \file{docs/answers.md},
+\file{docs/plans/capabilities.md}.
+\end{towrite}

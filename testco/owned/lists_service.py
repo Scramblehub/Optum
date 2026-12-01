@@ -34,10 +34,29 @@ import urllib.parse
 
 import requests
 
-sys.path.insert(0, "/company")
 sys.path.insert(0, "/platform")
 from optum_platform import Platform  # noqa: E402
-from common import CRM, CRM_AUTH, FORMS, SHEETS, SHOP, SHOP_AUTH, tool_tokens  # noqa: E402
+
+# --- configuration: from the environment (the URLs default to the tools' internal names; secrets
+# only from the environment, never in code, so the service can be handed over as it is)
+def _secret(name):
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"{name} isn't set: secrets come from the environment")
+    return value
+
+
+SHOP = os.environ.get("SHOP_URL", "http://shop.testco.internal:8080/wp-json/wc/v3")
+SHOP_AUTH = (os.environ.get("SHOP_USER", "admin"), _secret("SHOP_PASSWORD"))
+CRM = os.environ.get("CRM_URL", "http://crm.testco.internal:8090/api/v1")
+CRM_AUTH = (os.environ.get("CRM_USER", "admin"), _secret("CRM_PASSWORD"))
+SHEETS = os.environ.get("SHEETS_URL", "http://sheets.testco.internal:8484/api")  # retired: the fallback's write-through only
+FORMS = os.environ.get("FORMS_URL", "http://forms.testco.internal:8086/api/v2")
+
+
+def tool_tokens():
+    """The retired tools' API keys (for the fallback's write-through), kept where the company keeps secrets."""
+    return json.load(open(os.environ.get("TOOL_TOKENS", "/data/tool_tokens.json")))
 
 STATE = "/data/stage2"
 ACTOR = "lists-service"

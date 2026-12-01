@@ -1,0 +1,32 @@
+\chapter{Optum Suite}
+\label{ch:suite}
+
+\begin{takeaway}
+Suite is where people build on what Workshop hands off: the screens and workflows of the
+replacement, over a mock back end made from the company's own pseudonymised records. Optum
+proposes the frontend's architecture; developers build it.
+\end{takeaway}
+
+\section{What is built}
+
+\begin{itemize}
+  \item \cmd{optum serve}: the suite as a web app on the local machine, with Optum's own sign-in
+        (admin and viewer), the mock back end in memory, and hot reload.
+  \item The builder's view: what is used today, the entities, each lifecycle with the actions
+        possible per state, and what never ran; \file{openapi.json} and \file{types.ts} for the
+        operations in use.
+  \item The console: one self-contained page over a saved model, for the architect.
+\end{itemize}
+
+\section{Planned}
+
+Compare (today against the proposal),\planned{} a developers' view with live checks marked on
+the preview,\planned{} services per team, linked,\planned{} and A/B checks on real cases.\planned{}
+A trial of the suite on a semi-real company by the founder and Claude is planned for December
+2026, with the final Suite design after it.
+
+\begin{towrite}
+The suite's layout and data flow; the two data layers (team and per-person, anonymous); what the
+founder designs and what Workshop supplies. Sources: \file{docs/plans/builders-suite.md},
+\file{docs/plans/workbench.md}, \file{docs/serve.md}.
+\end{towrite}
