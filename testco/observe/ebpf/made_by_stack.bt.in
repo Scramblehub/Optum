@@ -1,0 +1,53 @@
+// The stack-recording body made_by_probe.sh stamps into made_by.bt's STACK(MAP, KEY) lines.
+    if (@ts[tid] != 0) {
+      // Python: the current frame and those below it, the perf trampoline's shim frames (owner 3:
+      // owned by the C stack) left out.
+      $fr = *(uint64 *)uptr(*(uint64 *)uptr(@ts[tid] + 56));
+      $i = 0;
+      unroll(40) {
+        if ($fr != 0 && $i < 16) {
+          if (*(uint8 *)uptr($fr + 70) != 3) {
+            $code = *(uint64 *)uptr($fr);
+            MAP[pid, tid, KEY, $i] = $code;
+            if (@pyq[$code] == "") {
+              @pyq[$code] = str(uptr(*(uint64 *)uptr($code + 128) + 40));
+              @pyf[$code] = str(uptr(*(uint64 *)uptr($code + 112) + 40), 128);  // a path: needs BPFTRACE_STRLEN=128 (default 64 cuts long paths)
+            }
+            $i = $i + 1;
+          }
+          $fr = *(uint64 *)uptr($fr + 8);
+        }
+      }
+      LANG_PY
+    } else {
+      // Node: the frame-pointer walk, frames whose function has bytecode, from the innermost
+      // JavaScript-to-C++ entry still live (made_by.bt), else from rbp.
+      $fp = $r->bp;
+      $n = @jn[tid];
+      $found = 0;
+      unroll(8) {
+        if ($found == 0 && $n > 0) {
+          $n = $n - 1;
+          $s = @jfp[tid, $n];
+          if ($s > $r->sp && (*(uint64 *)uptr($s + 8) ^ *(uint64 *)uptr($s + JS_FP_FUNCTION)) == @jret[tid, $n]) {
+            $fp = $s;
+            $found = 1;
+          }
+        }
+      }
+      $i = 0;
+      // Node's own streams and fetch (undici) alone are ten frames deep under the program's.
+      unroll(48) {
+        if ($fp != 0 && $i < 24) {
+          if ((*(uint64 *)uptr($fp + JS_FP_CONTEXT) & 1) == 1) {
+            $sfi = *(uint64 *)uptr(*(uint64 *)uptr($fp + JS_FP_FUNCTION) - JS_TAG + JS_SHARED);
+            if ((*(uint64 *)uptr($sfi - JS_TAG + JS_FUNCTION_DATA) & 1) == 1) {
+              MAP[pid, tid, KEY, $i] = $sfi;
+              $i = $i + 1;
+            }
+          }
+          $fp = *(uint64 *)uptr($fp);
+        }
+      }
+      LANG_JS
+    }

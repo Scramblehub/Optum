@@ -1,0 +1,23 @@
+{
+ "about": "Node fetch (undici): each request credited to the function that called fetch, matched in order from the stack at fetch's URL parse (client.js, server.js).",
+ "edges": [
+  [
+   "js:client.js#pushInvoice",
+   "http:127.0.0.1:9131/invoices",
+   "sends_to",
+   2
+  ],
+  [
+   "js:client.js#lookUp",
+   "http:127.0.0.1:9131/customers/{}",
+   "sends_to",
+   2
+  ],
+  [
+   "js:client.js#pushRefund",
+   "http:127.0.0.1:9131/refunds",
+   "sends_to",
+   1
+  ]
+ ]
+}
