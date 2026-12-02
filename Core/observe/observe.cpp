@@ -55,7 +55,8 @@ namespace {
 using json = nlohmann::ordered_json;
 
 constexpr int kChunk = 16384;
-enum Kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6, K_OPEN = 7, K_RENAME = 8, K_UNLINK = 9 };
+enum Kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6, K_OPEN = 7, K_RENAME = 8, K_UNLINK = 9,
+            K_ADOPT = 10 };
 constexpr size_t kPathCopy = 2048;  // as the kernel side's PATH_MAX_COPY
 
 struct Event {  // as observe.bpf.c lays it out
@@ -72,7 +73,7 @@ volatile sig_atomic_t stop = 0;
 double wall_offset = 0;  // realtime - monotonic, so kernel times become wall times
 std::map<uint64_t, std::string> cgroup_names;
 std::map<uint32_t, json> procs;  // pid -> {pid, name, exe, container}
-long long exchanges = 0, sql_messages = 0, desyncs = 0, events_seen = 0;
+long long exchanges = 0, sql_messages = 0, desyncs = 0, events_seen = 0, adopted = 0;
 std::string last_sql;  // for the self-test
 std::vector<std::string> last_file_ops;  // for the self-test
 std::map<std::string, long long> by_kind;
@@ -87,6 +88,7 @@ const char* kind_name(uint32_t k) {
     case K_OPEN: return "file_open";
     case K_RENAME: return "file_rename";
     case K_UNLINK: return "file_delete";
+    case K_ADOPT: return "adopted_connection";
   }
   return "other";
 }
@@ -293,12 +295,15 @@ struct Stream {
   std::deque<Message> requests;
   bool http = false, postgres = false, other = false, pg_started = false;
   bool pg_asked_encryption = false;  // an SSL or GSSAPI request went first; the server's one-byte answer decides
+  bool adopted = false;  // already open when first seen: no startup message, maybe mid-exchange
+  bool seen_write = false;
   uint32_t expect_out = 0, expect_in = 0;  // the offset the next chunk must have (0: a new call)
 };
 
 std::map<std::tuple<uint32_t, uint64_t, int>, Stream> streams;  // (pid, stream, tls?) -> state
 std::map<std::pair<uint32_t, uint64_t>, uint16_t> fd_port;      // (pid, fd) -> the port connected to
 std::map<std::pair<uint32_t, uint64_t>, std::string> fd_addr;  // (pid, fd) -> the address connected to
+std::set<std::pair<uint32_t, uint64_t>> adopted_fds;             // (pid, fd): open before it was seen
 long long tls_hellos = 0;
 std::string last_server_name;  // for the self-test
 
@@ -391,6 +396,15 @@ void on_data(const Event& e) {
   const bool tls = e.kind == K_TLS_WRITE || e.kind == K_TLS_READ;
   const bool write = e.kind == K_TLS_WRITE || e.kind == K_SOCK_SEND;
   Stream& s = streams[{e.pid, e.stream, tls ? 1 : 0}];
+  if (!tls && adopted_fds.count({e.pid, e.stream})) {
+    // A connection already open when first seen: start at the next exchange this end writes (a read
+    // before it is the end of one whose request wasn't seen).
+    adopted_fds.erase({e.pid, e.stream});
+    s = Stream{};
+    s.adopted = true;
+  }
+  if (s.adopted && !write && !s.seen_write) return;
+  if (write) s.seen_write = true;
   std::string& buf = write ? s.out : s.in;
   uint32_t& expect = write ? s.expect_out : s.expect_in;
   if (e.offset != expect && e.offset != 0) {  // a chunk went missing (the ring buffer was full)
@@ -430,7 +444,10 @@ void on_data(const Event& e) {
   }
   if (!s.http && !s.postgres && !s.other) {
     if (write && looks_like_request(s.out)) s.http = true;
-    else if (!tls && fd_port[{e.pid, e.stream}] == 5432) s.postgres = true;
+    else if (s.adopted && write && s.out.size() >= 5 && (s.out[0] == 'Q' || s.out[0] == 'P') &&
+             ntohl(*reinterpret_cast<const uint32_t*>(s.out.data() + 1)) >= 4 && ntohl(*reinterpret_cast<const uint32_t*>(s.out.data() + 1)) < (64u << 20))
+      s.postgres = true, s.pg_started = true;  // an open Postgres connection: typed messages from the first byte
+    else if (!tls && fd_port[{e.pid, e.stream}] == 5432) s.postgres = true, s.pg_started = s.pg_started || s.adopted;
     else if (!tls && write && s.out.size() >= 8) {
       // A startup message, or an encryption request, by its protocol code (any port).
       const uint32_t code = ntohl(*reinterpret_cast<const uint32_t*>(s.out.data() + 4));
@@ -540,6 +557,18 @@ int on_event(void*, void* data, size_t) {
       fd_addr[{e.pid, e.stream}] = addr;
       streams.erase({e.pid, e.stream, 0});  // a new connection on this descriptor: whatever was on it before (a DNS socket) is gone
       std::cout << json({{"kind", "connect"}, {"process", process_of(e)}, {"at", iso(e.ts)}, {"address", addr}, {"port", e.port}}).dump() << "\n";
+      break;
+    }
+    case K_ADOPT: {
+      // A connection open before it was seen: its peer, for naming its stream (not reported as a
+      // connect: a server's accepted connections are adopted too, their peer being the client).
+      char addr[64] = "";
+      if (e.family == AF_INET) inet_ntop(AF_INET, e.addr, addr, sizeof addr);
+      else if (e.family == AF_INET6) inet_ntop(AF_INET6, e.addr, addr, sizeof addr);
+      fd_port[{e.pid, e.stream}] = e.port;
+      fd_addr[{e.pid, e.stream}] = addr;
+      adopted_fds.insert({e.pid, e.stream});
+      ++adopted;
       break;
     }
     case K_EXEC:
@@ -673,6 +702,22 @@ int main(int argc, char** argv) {
   libbpf_set_print([](enum libbpf_print_level level, const char* fmt, va_list args) -> int {
     return level == LIBBPF_DEBUG ? 0 : vfprintf(stderr, fmt, args);
   });
+  // --selftest: a connection opened before the probes are loaded, as a long-lived pool's is: its
+  // traffic must still be read (adopted at its first write).
+  int pre_srv = -1, pre_cli = -1;
+  if (selftest_mode) {
+    pre_srv = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in pa{};
+    pa.sin_family = AF_INET;
+    pa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t palen = sizeof pa;
+    if (pre_srv < 0 || bind(pre_srv, reinterpret_cast<sockaddr*>(&pa), sizeof pa) != 0 || listen(pre_srv, 1) != 0 ||
+        getsockname(pre_srv, reinterpret_cast<sockaddr*>(&pa), &palen) != 0 || (pre_cli = socket(AF_INET, SOCK_STREAM, 0)) < 0 ||
+        connect(pre_cli, reinterpret_cast<sockaddr*>(&pa), sizeof pa) != 0) {
+      std::cerr << "optum-observe --selftest: no connection opened before loading: " << strerror(errno) << "\n";
+      return 1;
+    }
+  }
   observe_bpf* skel = observe_bpf__open_and_load();
   if (!skel) {
     std::cerr << "optum-observe: couldn't load the eBPF programs (" << strerror(errno) << "); it needs CAP_BPF and CAP_PERFMON\n";
@@ -851,6 +896,13 @@ int main(int argc, char** argv) {
       }
       recv(th, buf, 1, 0);
       close(th);
+      // Then a request on the connection opened before the probes were loaded.
+      {
+        const char preq[] = "GET /optum/adopted HTTP/1.1\r\nHost: selftest.invalid\r\nContent-Length: 0\r\n\r\n";
+        if (write(pre_cli, preq, sizeof preq - 1) < 0) _exit(8);
+        recv(pre_cli, buf, sizeof buf, 0);
+        close(pre_cli);
+      }
       // Then a file, as an export is written: created, renamed into place, deleted.
       const std::string tmp = "/tmp/optum-selftest-" + std::to_string(getpid()) + ".csv.part";
       const std::string done = "/tmp/optum-selftest-" + std::to_string(getpid()) + ".csv";
@@ -882,16 +934,24 @@ int main(int argc, char** argv) {
     recv(hc, pbuf, sizeof pbuf, 0);
     send(hc, "x", 1, 0);
     close(hc);
+    {
+      int ac = accept(pre_srv, nullptr, nullptr);
+      recv(ac, rbuf, sizeof rbuf, 0);
+      send(ac, resp, sizeof resp - 1, 0);
+      close(ac);
+      close(pre_srv);
+    }
     close(srv);
     int status = 0;
     waitpid(child, &status, 0);
-    for (int i = 0; i < 15 && (exchanges == 0 || sql_messages == 0 || file_events < 3 || tls_hellos == 0); ++i) ring_buffer__poll(rb, 200);
+    for (int i = 0; i < 15 && (exchanges < 2 || sql_messages == 0 || file_events < 3 || tls_hellos == 0); ++i) ring_buffer__poll(rb, 200);
     const bool reused = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     const bool files_ok = last_file_ops == std::vector<std::string>{"write", "rename", "delete"};
     const bool hello_ok = tls_hellos == 1 && last_server_name == "selftest.example";
-    const bool ok = exchanges == 1 && sql_messages == 1 && last_sql == "select 42" && files_ok && hello_ok;
+    const bool ok = exchanges == 2 && adopted == 1 && sql_messages == 1 && last_sql == "select 42" && files_ok && hello_ok;
     std::cerr << "optum-observe --selftest: " << (ok ? "ok" : "FAIL") << ": " << exchanges
-              << " HTTP exchange captured over plain sockets (want 1); the descriptor " << (reused ? "was" : "wasn't")
+              << " HTTP exchanges captured over plain sockets (want 2: one on a connection opened before loading, adopted: "
+              << adopted << ", want 1); the descriptor " << (reused ? "was" : "wasn't")
               << " reused after a UDP send; " << sql_messages << " SQL statement after an SSL request was refused (want 1: \"select 42\", got \""
               << last_sql << "\"); files: ";
     for (const auto& op : last_file_ops) std::cerr << op << " ";
@@ -901,12 +961,12 @@ int main(int argc, char** argv) {
     std::cerr << "\n";
     {
       static const char* what[] = {"dropped (ring full)", "bytes not copied", "opens in scope", "their returns", "opens emitted",
-                                   "writes in scope", "writes on a known socket", "sockets noted at connect"};
+                                   "writes in scope", "writes on a known socket", "sockets noted at connect", "connections adopted"};
       std::cerr << "optum-observe --selftest: in the kernel:";
-      for (uint32_t k = 0; k < 8; ++k) {
+      for (uint32_t k = 0; k < 9; ++k) {
         uint64_t v = 0;
         bpf_map__lookup_elem(skel->maps.stats, &k, sizeof k, &v, sizeof v, 0);
-        std::cerr << " " << what[k] << "=" << v << (k < 7 ? ";" : "\n");
+        std::cerr << " " << what[k] << "=" << v << (k < 8 ? ";" : "\n");
       }
     }
     ring_buffer__free(rb);
@@ -939,7 +999,7 @@ int main(int argc, char** argv) {
   for (const auto& [k, n] : by_kind) kinds[k] = n;
   json stats = {{"kind", "stats"}, {"events", events_seen}, {"events_by_kind", kinds}, {"http_exchanges", exchanges},
                       {"sql_messages", sql_messages}, {"file_events", file_events}, {"tls_hellos", tls_hellos}, {"events_dropped_ring_full", dropped}, {"bytes_not_copied", not_copied},
-                      {"streams_desynced", desyncs}};
+                      {"streams_desynced", desyncs}, {"connections_adopted", adopted}};
   if (made_by) stats["made_by"] = optum_observe::made_by_stats();
   if (!selftest_mode) std::cout << stats.dump() << std::endl;
   std::cerr << "optum-observe: " << stats.dump() << "\n";  // also here, so stopping the pipe can't lose it

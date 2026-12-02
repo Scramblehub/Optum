@@ -12,6 +12,9 @@
 //              accepted in scope): plaintext protocols (HTTP, Postgres), and the hello that opens a
 //              TLS connection (its server name), whatever library or runtime encrypts it
 //   connect    where each process connects (IPv4/IPv6 address and port)
+//   adopted    a connection already open when the observer started (or opened unseen): a write or
+//              read on a descriptor not yet known is checked against the kernel's socket, and a
+//              connected TCP socket is taken on, with its peer, from then on
 //   exec       every program started in scope: what runs, from where, by whom
 //   files      files opened (read or written), renamed and deleted: their paths, never their contents
 #include "vmlinux.h"
@@ -26,7 +29,7 @@ char LICENSE[] SEC("license") = "GPL";
 #define COMM_LEN 16
 
 enum kind { K_TLS_WRITE = 1, K_TLS_READ = 2, K_SOCK_SEND = 3, K_SOCK_RECV = 4, K_CONNECT = 5, K_EXEC = 6,
-            K_OPEN = 7, K_RENAME = 8, K_UNLINK = 9 };
+            K_OPEN = 7, K_RENAME = 8, K_UNLINK = 9, K_ADOPT = 10 };
 #define PATH_MAX_COPY 2048  // a path; a rename's second path starts here
 
 struct event {
@@ -108,7 +111,7 @@ struct {
 // Counters the loader reports: events dropped when the ring buffer was full, bytes not copied.
 struct {
   __uint(type, BPF_MAP_TYPE_ARRAY);
-  __uint(max_entries, 16);  // 0 dropped, 1 bytes not copied; 2.. how far each hook got, for --selftest
+  __uint(max_entries, 16);  // 0 dropped, 1 bytes not copied; 2.. how far each hook got, for --selftest; 8 adopted
   __type(key, __u32);
   __type(value, __u64);
 } stats SEC(".maps");
@@ -219,14 +222,19 @@ int BPF_URETPROBE(ssl_read_ex_exit, int ret) {
 
 // -------------------------------------------------------------------------------------- sockets
 
+static __always_inline int is_sock(__u64 fd);
+static __always_inline int adopt(__u64 fd);
+
 static __always_inline int tp_sendto(const __u64* args) {
   if (!in_scope()) return 0;
+  if (!is_sock((__u64)args[0])) adopt((__u64)args[0]);  // an open connection's peer (a UDP socket isn't taken on)
   emit(K_SOCK_SEND, (__u64)args[0], (const void*)args[1], (__u64)args[2]);
   return 0;
 }
 
 static __always_inline int tp_recvfrom_enter(const __u64* args) {
   if (!in_scope()) return 0;
+  if (!is_sock((__u64)args[0])) adopt((__u64)args[0]);
   __u64 id = bpf_get_current_pid_tgid();
   struct pending p = {.buf = (__u64)args[1], .len_ptr = 0, .stream = (__u64)args[0]};
   bpf_map_update_elem(&sock_reads, &id, &p, BPF_ANY);
@@ -431,12 +439,63 @@ static __always_inline int is_sock(__u64 fd) {
   return bpf_map_lookup_elem(&sock_fds, &k) != 0;
 }
 
-static __always_inline int tp_write(const __u64* args) {
-  if (in_scope()) {
-    count(5, 1);  // a write in scope
-    if (is_sock((__u64)args[0])) count(6, 1);  // ...on a known socket
+// A descriptor not seen connected or accepted: a connected TCP socket (IPv4 or IPv6) is taken on, and
+// its peer reported (K_ADOPT, laid out as a connect). Called only in scope.
+static __always_inline int adopt(__u64 fd) {
+  struct task_struct* t = bpf_get_current_task_btf();
+  struct file** fds = BPF_CORE_READ(t, files, fdt, fd);
+  struct file* f = 0;
+  if (bpf_probe_read_kernel(&f, sizeof(f), &fds[fd & 0xFFFFF]) != 0 || !f) return 0;
+  if ((BPF_CORE_READ(f, f_inode, i_mode) & 00170000) != 0140000) return 0;  // S_IFSOCK
+  struct socket* so = BPF_CORE_READ(f, private_data);
+  struct sock* sk = so ? BPF_CORE_READ(so, sk) : 0;
+  if (!sk || BPF_CORE_READ(sk, sk_type) != 1) return 0;  // SOCK_STREAM
+  __u16 family = BPF_CORE_READ(sk, __sk_common.skc_family);
+  if ((family != 2 && family != 10) || !BPF_CORE_READ(sk, __sk_common.skc_dport)) return 0;  // connected IPv4/IPv6
+  __u64 k = fd_key(fd);
+  __u8 one = 1;
+  bpf_map_update_elem(&sock_fds, &k, &one, BPF_ANY);
+  count(8, 1);  // a connection adopted
+  struct event* e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count(0, 1);
+    return 1;
   }
-  if (!is_sock((__u64)args[0]) || !in_scope()) return 0;
+  __u64 id = bpf_get_current_pid_tgid();
+  e->kind = K_ADOPT;
+  e->pid = id >> 32;
+  e->tid = (__u32)id;
+  e->uid = (__u32)bpf_get_current_uid_gid();
+  e->ts = bpf_ktime_get_ns();
+  e->cgroup = bpf_get_current_cgroup_id();
+  e->stream = fd;
+  e->total = e->offset = e->len = 0;
+  bpf_get_current_comm(&e->comm, sizeof(e->comm));
+  e->family = family;
+  e->port = __builtin_bswap16(BPF_CORE_READ(sk, __sk_common.skc_dport));
+  __builtin_memset(e->addr, 0, sizeof(e->addr));
+  if (family == 2) {
+    __u32 a = BPF_CORE_READ(sk, __sk_common.skc_daddr);
+    __builtin_memcpy(e->addr, &a, 4);
+  } else {
+    BPF_CORE_READ_INTO(&e->addr, sk, __sk_common.skc_v6_daddr.in6_u.u6_addr8);
+  }
+  bpf_ringbuf_submit(e, 0);
+  return 1;
+}
+
+// A socket this observer copies: known, or adopted now. In scope only (checked first: adopting reads
+// the task's file table).
+static __always_inline int sock_in_scope(__u64 fd) {
+  if (!in_scope()) return 0;
+  return is_sock(fd) || adopt(fd);
+}
+
+static __always_inline int tp_write(const __u64* args) {
+  if (!in_scope()) return 0;
+  count(5, 1);  // a write in scope
+  if (!is_sock((__u64)args[0]) && !adopt((__u64)args[0])) return 0;
+  count(6, 1);  // ...on a known socket
   emit(K_SOCK_SEND, (__u64)args[0], (const void*)args[1], (__u64)args[2]);
   return 0;
 }
@@ -446,7 +505,7 @@ struct iov {
 };
 
 static __always_inline int tp_writev(const __u64* args) {
-  if (!is_sock((__u64)args[0]) || !in_scope()) return 0;
+  if (!sock_in_scope((__u64)args[0])) return 0;
   const struct iov* v = (const struct iov*)args[1];
   __u64 n = (__u64)args[2];
   for (int i = 0; i < 4; i++) {  // the first buffers of a gathered write (headers, then body)
@@ -459,7 +518,7 @@ static __always_inline int tp_writev(const __u64* args) {
 }
 
 static __always_inline int tp_read_enter(const __u64* args) {
-  if (!is_sock((__u64)args[0]) || !in_scope()) return 0;
+  if (!sock_in_scope((__u64)args[0])) return 0;
   __u64 id = bpf_get_current_pid_tgid();
   struct pending p = {.buf = (__u64)args[1], .len_ptr = 0, .stream = (__u64)args[0]};
   bpf_map_update_elem(&sock_reads, &id, &p, BPF_ANY);
