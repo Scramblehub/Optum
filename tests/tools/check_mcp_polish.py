@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """optum mcp polish (docs/plans/polish-layer.md): the polish session's MCP server on a stack, driven
 as a client would. A generated service in a git repository; the session opens a working branch.
-files leaves out secrets and recordings; read serves code but not a secret; gate passes (security
+files leaves out secrets and recordings; structure compares the graph at the start with now; read serves code but not a secret; gate passes (security
 and provenance); write commits a rename with its reason on the working branch and logs it in the
 service's polish.jsonl (provenance then counts it); writes to the access policy, plan.json, a secret
 or outside the stack are refused; test runs the stack's tests; changes lists the session; main is
@@ -67,7 +67,8 @@ with tempfile.TemporaryDirectory() as d:
             call(11, "write", {"path": ".env", "content": "x", "why": "x"}),
             call(12, "test"),
             call(13, "changes"),
-            call(14, "read", {"path": "recordings/shop.jsonl"})]
+            call(14, "read", {"path": "recordings/shop.jsonl"}),
+            call(15, "structure")]
     p = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--branch", "polish/s1", "--test", sys.executable + " test_ok.py",
                         "--store", STORE, "--audit", audit, "--as", "Optum engineer"],
                        input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True, text=True, timeout=120)
@@ -78,7 +79,10 @@ with tempfile.TemporaryDirectory() as d:
     val = lambda i: json.loads(text(i)) if not res(i).get("isError") else None  # noqa: E731
 
     names = sorted(t["name"] for t in res(2).get("tools", []))
-    check(names == ["changes", "files", "gate", "read", "test", "write"], f"the tools: {names}")
+    check(names == ["changes", "files", "gate", "read", "structure", "test", "write"], f"the tools: {names}")
+    st = val(15) or {}
+    check(st.get("same") is True, f"a comment added: the structure is the same: {text(15)[:400]}")
+    check("optum-structure" not in g("worktree", "list"), "the structure check's worktree is gone")
     files = val(3) or []
     check("sync/service.py" in files and ".env" not in files and not any("recordings" in f for f in files), f"files, no secrets or recordings: {files}")
     check("def " in text(4) and not res(4).get("isError"), "read serves the code")
@@ -108,7 +112,7 @@ with tempfile.TemporaryDirectory() as d:
 
     v = run("audit", "verify", audit)
     entries = [json.loads(x) for x in open(audit)]
-    check(v.returncode == 0 and len(entries) == 12, f"every tool call in the audit chain, which verifies: {len(entries)}")
+    check(v.returncode == 0 and len(entries) == 13, f"every tool call in the audit chain, which verifies: {len(entries)}")
     check(sum(1 for e in entries if e.get("detail", {}).get("failed")) == 6, "the refusals are recorded as failed")
 
     open(os.path.join(stack, "sync", "service.py"), "a").write("# dirty\n")

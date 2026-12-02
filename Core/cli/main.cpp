@@ -36,6 +36,7 @@
 #include "optum/request_check.hpp"
 #include "optum/mcp.hpp"
 #include "optum/gate.hpp"
+#include "optum/structure.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -833,6 +834,16 @@ int main(int argc, char** argv) {
   mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
+  std::string st_before, st_after, st_format = "md";
+  auto* st_cmd = app.add_subcommand("structure", "The structure check: two versions of code equal apart from names and places (renames, moves)");
+  st_cmd->footer(
+      "Example: optum structure before/ after/   (folders, or graph JSON from optum graph)\n"
+      "Exits 1 on a behaviour change: then the replay must agree before the change is approved (docs/plans/polish-layer.md).");
+  st_cmd->add_option("before", st_before, "The code before (a folder or a graph JSON file)")->required();
+  st_cmd->add_option("after", st_after, "The code after")->required();
+  st_cmd->add_option("-f,--format", st_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  st_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string gate_dir, gate_replay, gate_format = "md";
   std::vector<std::string> gate_stores, gate_licences, gate_modules;
   auto* gate_cmd = app.add_subcommand("gate", "The gate as one command: plan, contracts, standards, secrets, security, syntax, provenance, replay");
@@ -1489,7 +1500,9 @@ int main(int argc, char** argv) {
       require_exists(mcp_stack, "folder");
       optum::McpServer server;
       server.name = "optum-polish";
-      server.tools = optum::mcp_polish_tools({mcp_stack, mcp_branch, mcp_test, mcp_actor, {mcp_stores.begin(), mcp_stores.end()}});
+      optum::McpPolishOptions po{mcp_stack, mcp_branch, mcp_test, mcp_actor, {mcp_stores.begin(), mcp_stores.end()}, {}};
+      po.build_graph = [&](const std::filesystem::path& p) { return build_graph(p.string(), adapters, threads, adapter_timeout, true, compile_commands); };
+      server.tools = optum::mcp_polish_tools(po);
       server.audit_log = mcp_audit;
       server.actor = mcp_actor;
       server.subject = mcp_stack + " @ " + mcp_branch;
@@ -1506,6 +1519,16 @@ int main(int argc, char** argv) {
       server.subject = mcp_answers;
       optum::mcp_serve(server, std::cin, std::cout);
       return 0;
+    }
+    if (*st_cmd) {
+      auto load_any = [&](const std::string& p) {
+        if (std::filesystem::is_directory(p)) return build_graph(p, adapters, threads, adapter_timeout, true, compile_commands);
+        require_exists(p, "file");
+        return optum::load_graph(p);
+      };
+      const auto r = optum::structure_diff(load_any(st_before), load_any(st_after));
+      const int rc = write_text(st_format == "json" ? r.dump(1) + "\n" : optum::structure_markdown(r), out_path);
+      return rc ? rc : (r["same"].get<bool>() ? 0 : 1);
     }
     if (*gate_cmd) {
       require_exists(gate_dir, "folder");
