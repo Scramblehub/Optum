@@ -1,6 +1,7 @@
 #include "optum/infer.hpp"
 
 #include <algorithm>
+#include <regex>
 #include <unordered_set>
 #include <cstring>
 #include <array>
@@ -103,6 +104,255 @@ const json& member(const json& obj, const char* key) {
   if (!obj.is_object()) return null_value;
   const auto it = obj.find(key);
   return it == obj.end() ? null_value : *it;
+}
+
+// ------------------------------------------------------------------------ SOAP and gRPC
+//
+// Both hide the operation in the body (the audit's W7 and W8): one URL for every SOAP operation, an
+// opaque binary body for gRPC. Each is read into an operation, a resource, and the request's and the
+// answer's values, as JSON, so the rest of infer treats them as it treats REST and JSON-RPC.
+
+struct Enveloped {
+  std::string op, endpoint, resource;
+  json request, response;
+};
+
+// An operation's noun: CreateOrder -> Order, ListCustomersResponse -> Customers, GetInvoice -> Invoice.
+std::string noun_of(std::string n) {
+  for (const char* suf : {"Response", "Request", "Result"})
+    if (n.size() > std::strlen(suf) && n.compare(n.size() - std::strlen(suf), std::strlen(suf), suf) == 0) n.resize(n.size() - std::strlen(suf));
+  for (const char* verb : {"Create", "Get", "Update", "Delete", "Remove", "List", "Find", "Search", "Cancel", "Add", "Set", "Submit", "Fetch",
+                           "Upsert", "Confirm", "Close", "Open", "Approve", "Reject", "Mark", "Send", "Post", "Read", "Start", "Stop", "Complete"}) {
+    const std::size_t v = std::strlen(verb);
+    if (n.size() > v && n.compare(0, v, verb) == 0 && std::isupper(static_cast<unsigned char>(n[v]))) return n.substr(v);
+  }
+  return n;
+}
+
+// A minimal XML reader, enough for SOAP: elements, text, CDATA; attributes, comments and
+// declarations skipped; namespace prefixes dropped. An element with only text is a value (a
+// number when it reads as one), with children an object, repeated children a list.
+struct XmlNode {
+  std::string name, text;
+  std::vector<XmlNode> kids;
+};
+
+std::optional<XmlNode> xml_parse(const std::string& x, std::size_t& i, int depth = 0) {
+  if (depth > 40) return std::nullopt;
+  auto skip_misc = [&] {
+    while (i < x.size()) {
+      while (i < x.size() && std::isspace(static_cast<unsigned char>(x[i]))) ++i;
+      if (x.compare(i, 4, "<!--") == 0) {
+        const auto e = x.find("-->", i);
+        i = e == std::string::npos ? x.size() : e + 3;
+      } else if (x.compare(i, 2, "<?") == 0 || x.compare(i, 2, "<!") == 0) {
+        const auto e = x.find('>', i);
+        i = e == std::string::npos ? x.size() : e + 1;
+      } else {
+        break;
+      }
+    }
+  };
+  skip_misc();
+  if (i >= x.size() || x[i] != '<') return std::nullopt;
+  XmlNode n;
+  std::size_t j = i + 1;
+  while (j < x.size() && !std::isspace(static_cast<unsigned char>(x[j])) && x[j] != '>' && x[j] != '/') ++j;
+  n.name = x.substr(i + 1, j - i - 1);
+  if (const auto c = n.name.find(':'); c != std::string::npos) n.name = n.name.substr(c + 1);
+  const auto close = x.find('>', j);
+  if (close == std::string::npos) return std::nullopt;
+  i = close + 1;
+  if (x[close - 1] == '/') return n;  // <empty/>
+  while (i < x.size()) {
+    if (x.compare(i, 2, "</") == 0) {
+      const auto e = x.find('>', i);
+      i = e == std::string::npos ? x.size() : e + 1;
+      break;
+    }
+    if (x.compare(i, 9, "<![CDATA[") == 0) {
+      const auto e = x.find("]]>", i);
+      n.text += x.substr(i + 9, (e == std::string::npos ? x.size() : e) - i - 9);
+      i = e == std::string::npos ? x.size() : e + 3;
+      continue;
+    }
+    if (x[i] == '<') {
+      if (x.compare(i, 4, "<!--") == 0 || x.compare(i, 2, "<?") == 0) {
+        skip_misc();
+        continue;
+      }
+      auto kid = xml_parse(x, i, depth + 1);
+      if (!kid) return std::nullopt;
+      n.kids.push_back(std::move(*kid));
+      continue;
+    }
+    const auto lt = x.find('<', i);
+    n.text += x.substr(i, (lt == std::string::npos ? x.size() : lt) - i);
+    i = lt == std::string::npos ? x.size() : lt;
+  }
+  return n;
+}
+
+json xml_value(const XmlNode& n) {
+  if (n.kids.empty()) {
+    std::string t = n.text;
+    t.erase(0, t.find_first_not_of(" \t\r\n"));
+    t.erase(t.find_last_not_of(" \t\r\n") + 1);
+    char* end = nullptr;
+    const double d = std::strtod(t.c_str(), &end);
+    if (!t.empty() && end == t.c_str() + t.size()) return d;
+    return t;
+  }
+  json o = json::object();
+  for (const auto& k : n.kids) {
+    json v = xml_value(k);
+    if (!o.contains(k.name)) o[k.name] = std::move(v);
+    else {
+      if (!o[k.name].is_array()) o[k.name] = json::array({o[k.name]});
+      o[k.name].push_back(std::move(v));
+    }
+  }
+  return o;
+}
+
+// The first element inside a SOAP envelope's Body.
+const XmlNode* soap_operation(const XmlNode& env) {
+  if (env.name != "Envelope") return nullptr;
+  for (const auto& b : env.kids)
+    if (b.name == "Body" && !b.kids.empty()) return &b.kids[0];
+  return nullptr;
+}
+
+std::string b64_decode(const std::string& in) {
+  static const std::string t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  uint32_t v = 0;
+  int bits = 0;
+  for (char c : in) {
+    const auto p = t.find(c);
+    if (p == std::string::npos) continue;
+    v = v << 6 | static_cast<uint32_t>(p);
+    bits += 6;
+    if (bits >= 8) bits -= 8, out.push_back(static_cast<char>((v >> bits) & 0xFF));
+  }
+  return out;
+}
+
+// Protobuf's wire format, read without its schema: numbered fields ("#1"), numbers, strings (valid,
+// printable UTF-8) and nested messages (when the bytes read as one); nullopt when they don't read.
+std::optional<json> protobuf_value(std::string_view b, int depth = 0) {
+  if (depth > 12) return std::nullopt;
+  json o = json::object();
+  std::size_t i = 0;
+  auto varint = [&](uint64_t& v) {
+    v = 0;
+    for (int shift = 0; shift < 64 && i < b.size(); shift += 7) {
+      const auto c = static_cast<unsigned char>(b[i++]);
+      v |= static_cast<uint64_t>(c & 0x7F) << shift;
+      if (!(c & 0x80)) return true;
+    }
+    return false;
+  };
+  while (i < b.size()) {
+    uint64_t key = 0;
+    if (!varint(key) || key >> 3 == 0) return std::nullopt;
+    const std::string name = "#" + std::to_string(key >> 3);
+    json v;
+    switch (key & 7) {
+      case 0: {
+        uint64_t n = 0;
+        if (!varint(n)) return std::nullopt;
+        v = n;
+        break;
+      }
+      case 1:
+      case 5: {
+        const std::size_t w = (key & 7) == 1 ? 8 : 4;
+        if (i + w > b.size()) return std::nullopt;
+        uint64_t n = 0;
+        std::memcpy(&n, b.data() + i, w);
+        i += w;
+        v = n;
+        break;
+      }
+      case 2: {
+        uint64_t len = 0;
+        if (!varint(len) || len > b.size() - i) return std::nullopt;
+        const std::string_view sub = b.substr(i, len);
+        i += len;
+        const bool text = !sub.empty() && std::all_of(sub.begin(), sub.end(), [](char c) {
+          const auto u = static_cast<unsigned char>(c);
+          return u >= 0x20 || c == '\n' || c == '\t' || c == '\r';
+        });
+        if (text) v = std::string(sub);
+        else if (auto m = protobuf_value(sub, depth + 1)) v = std::move(*m);
+        else v = "(bytes)";
+        break;
+      }
+      default:
+        return std::nullopt;
+    }
+    if (!o.contains(name)) o[name] = std::move(v);
+    else {
+      if (!o[name].is_array()) o[name] = json::array({o[name]});
+      o[name].push_back(std::move(v));
+    }
+  }
+  return o;
+}
+
+// A gRPC body (base64 in the recording): its frames (a compressed flag, a 4-byte length, the message),
+// the first message read. Compressed: not read.
+json grpc_message(const json& body) {
+  if (!body.is_object() || !member(body, "base64").is_string()) return json();
+  const std::string raw = b64_decode(body["base64"].get<std::string>());
+  if (raw.size() < 5) return json::object();
+  if (raw[0] != 0) return {{"(compressed)", true}};
+  const uint32_t len = static_cast<uint32_t>(static_cast<unsigned char>(raw[1])) << 24 | static_cast<uint32_t>(static_cast<unsigned char>(raw[2])) << 16 |
+                       static_cast<uint32_t>(static_cast<unsigned char>(raw[3])) << 8 | static_cast<unsigned char>(raw[4]);
+  if (len > raw.size() - 5) return json::object();
+  auto m = protobuf_value(std::string_view(raw).substr(5, len));
+  return m ? *m : json::object();
+}
+
+std::string header_of(const json& rec, const char* side, const std::string& name) {
+  const json& h = member(member(rec, side), "headers");
+  if (!h.is_object()) return "";
+  for (const auto& [k, v] : h.items()) {
+    std::string lk = k;
+    for (auto& c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lk == name && v.is_string()) return v.get<std::string>();
+  }
+  return "";
+}
+
+// A SOAP or gRPC call, read into an operation; nullopt for anything else.
+std::optional<Enveloped> enveloped(const json& r) {
+  const std::string method = text_of(member(r, "method")), path = text_of(member(r, "path"));
+  const json& req = member(member(r, "request"), "body");
+  const json& resp = member(member(r, "response"), "body");
+  // gRPC: POST /package.Service/Method, application/grpc, a binary body.
+  const std::string ct = header_of(r, "request", "content-type");
+  static const std::regex grpc_path(R"(^/[A-Za-z_][\w.]*/[A-Za-z_]\w*$)");
+  if (method == "POST" && (ct.rfind("application/grpc", 0) == 0 || (req.is_object() && member(req, "base64").is_string() && std::regex_match(path, grpc_path)))) {
+    const std::string m = path.substr(path.rfind('/') + 1);
+    return Enveloped{"grpc " + path.substr(1), "POST " + path + " (gRPC)", noun_of(m), grpc_message(req), grpc_message(resp)};
+  }
+  // SOAP: an XML envelope; the operation is the first element in its Body.
+  if (method == "POST" && req.is_string() && req.get_ref<const std::string&>().find("Envelope") != std::string::npos) {
+    std::size_t i = 0;
+    const auto env = xml_parse(req.get_ref<const std::string&>(), i);
+    const XmlNode* op = env ? soap_operation(*env) : nullptr;
+    if (!op) return std::nullopt;
+    json answer;
+    if (resp.is_string()) {
+      std::size_t k = 0;
+      const auto renv = xml_parse(resp.get_ref<const std::string&>(), k);
+      if (const XmlNode* rop = renv ? soap_operation(*renv) : nullptr) answer = xml_value(*rop);
+    }
+    return Enveloped{"soap " + op->name, "POST " + template_path(path) + " (SOAP " + op->name + ")", noun_of(op->name), xml_value(*op), answer};
+  }
+  return std::nullopt;
 }
 
 struct RpcCall {
@@ -745,14 +995,20 @@ ojson learn_spec_of(std::vector<const json*> recs) {
       if (handled) continue;
     }
     const auto call = rpc_call(r);
+    const auto env = call ? std::nullopt : enveloped(r);
     std::string op;
     json values;
     json resource;
-    const std::string endpoint = r.at("method").get<std::string>() + " " + template_path(r.at("path").get<std::string>());
+    std::string endpoint = r.at("method").get<std::string>() + " " + template_path(r.at("path").get<std::string>());
     if (call) {
       op = call->op;
       if (call->model) resource = *call->model;
       values = call->values;
+    } else if (env) {  // SOAP, gRPC: the operation inside the body
+      op = env->op;
+      endpoint = env->endpoint;
+      resource = env->resource;
+      values = env->request;
     } else {
       const std::string path = template_path(r.at("path").get<std::string>());
       const std::string method = r.at("method").get<std::string>();
@@ -815,7 +1071,7 @@ ojson learn_spec_of(std::vector<const json*> recs) {
         for (const auto& [k, kinds] : f) resources[res][k].insert(kinds.begin(), kinds.end());
       }
     }
-    json resp = member(r.at("response"), "body");
+    json resp = env ? env->response : member(r.at("response"), "body");
     if (call && resp.is_object() && resp.contains("result")) resp = resp["result"];
     if (resp.is_object() || resp.is_array()) {
       fields_of(resp, "", o.response);
