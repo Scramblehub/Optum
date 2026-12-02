@@ -68,7 +68,8 @@ with tempfile.TemporaryDirectory() as d:
             call(12, "test"),
             call(13, "changes"),
             call(14, "read", {"path": "recordings/shop.jsonl"}),
-            call(15, "structure")]
+            call(15, "structure"),
+            call(16, "summary", {"note": "names only, one comment"})]
     p = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--branch", "polish/s1", "--test", sys.executable + " test_ok.py",
                         "--store", STORE, "--audit", audit, "--as", "Optum engineer"],
                        input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True, text=True, timeout=120)
@@ -79,7 +80,10 @@ with tempfile.TemporaryDirectory() as d:
     val = lambda i: json.loads(text(i)) if not res(i).get("isError") else None  # noqa: E731
 
     names = sorted(t["name"] for t in res(2).get("tools", []))
-    check(names == ["changes", "files", "gate", "read", "structure", "test", "write"], f"the tools: {names}")
+    check(names == ["changes", "files", "gate", "read", "structure", "summary", "test", "write"], f"the tools: {names}")
+    sm = val(16) or {}
+    check(sm.get("written") == "POLISH-SUMMARY.md" and sm.get("gate_passed") is True and sm.get("structure_same") is True and sm.get("changes") == 1,
+          f"the session's summary: {text(16)[:400]}")
     st = val(15) or {}
     check(st.get("same") is True, f"a comment added: the structure is the same: {text(15)[:400]}")
     check("optum-structure" not in g("worktree", "list"), "the structure check's worktree is gone")
@@ -101,6 +105,9 @@ with tempfile.TemporaryDirectory() as d:
     check(t.get("passed") is True and "stack tests ran" in t.get("out", ""), f"the stack's tests ran: {t}")
     ch = val(13) or {}
     check([c["message"] for c in ch.get("commits", [])] == ["polish: say what the contact is"], f"changes: the session's commits: {ch}")
+    summ = g("show", "polish/s1:POLISH-SUMMARY.md")
+    check("say what the contact is" in summ and "gate: passed" in summ and "names and places only" in summ and "names only, one comment" in summ,
+          f"the summary on the branch: {summ[:500]}")
 
     check(g("rev-parse", "main").strip() == main_head, "main is untouched")
     check(g("rev-parse", "--abbrev-ref", "HEAD").strip() == "polish/s1", "the stack is on the working branch")
@@ -112,7 +119,7 @@ with tempfile.TemporaryDirectory() as d:
 
     v = run("audit", "verify", audit)
     entries = [json.loads(x) for x in open(audit)]
-    check(v.returncode == 0 and len(entries) == 13, f"every tool call in the audit chain, which verifies: {len(entries)}")
+    check(v.returncode == 0 and len(entries) == 14, f"every tool call in the audit chain, which verifies: {len(entries)}")
     check(sum(1 for e in entries if e.get("detail", {}).get("failed")) == 6, "the refusals are recorded as failed")
 
     open(os.path.join(stack, "sync", "service.py"), "a").write("# dirty\n")
