@@ -81,12 +81,12 @@ ojson access_plan(const AccessPlanInputs& in) {
     ojson g = ojson::array(), notes = ojson::array();
     for (const auto& name : live) {
       const std::string t = terms_for(dep, name, "observe");
-      if (t == "forbidden") {
+      if (t != "allowed") {  // fail closed: only terms read and allowing it grant a place to observe it
         withheld.push_back(name);
-        notes.push_back("left out: " + name + " (its terms don't allow observing it)");
+        notes.push_back(t == "not recorded" ? "left out: " + name + " (no terms recorded: read them, record them, then it can be observed; optum terms)"
+                                            : "left out: " + name + " (its terms don't allow observing it)");
         continue;
       }
-      if (t == "not recorded") notes.push_back("no terms recorded for " + name + ": read them before it is observed (optum terms)");
       g.push_back({{"system", name}, {"hosts", systems[name].value("hosts", json::array())}, {"access", "a place on the network path"},
                    {"credentials", "none of its own"}, {"evidence", "deployment: systems." + name + ".hosts"}});
     }

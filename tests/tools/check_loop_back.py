@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as d:
     lines.sort(key=lambda r: r["started"])
     with open(os.path.join(recs, "shop.jsonl"), "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in lines)
-    dep = {"systems": {"shop": {"subscription": True, "hosts": ["shop.example.internal:8080"]}},
+    dep = {"systems": {"shop": {"subscription": True, "hosts": ["shop.example.internal:8080"], "terms": {"observe": "allowed"}}},
            "runs": {"svc": ["py:svc"]}, "built": {"py:svc": "stage 9 (test)"},
            "actors": {"driver": "customers"}}
     json.dump(dep, open(os.path.join(d, "deployment.json"), "w"))
