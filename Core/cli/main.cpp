@@ -456,6 +456,8 @@ int main(int argc, char** argv) {
   model_cmd->add_option("--recordings", model_recordings, "Folder of recorded traffic (<tool>.jsonl)");
   model_cmd->add_option("--n8n", model_n8n, "Folder of the automation tool's exported flows");
   model_cmd->add_option("--deployment", model_deployment, "What runs where: systems, hosts, clients (JSON)");
+  std::string model_answers;
+  model_cmd->add_option("--answers", model_answers, "The company answers file: its confirmed workflow edits shape the processes (docs/answers.md)");
   model_cmd->add_option("--contracts", model_contracts,
                         "Folder of <tool>.json: what each service publishes it offers (operations, kinds of record, fields); "
                         "adds how much of each is used (docs/simplicity.md)");
@@ -1017,6 +1019,10 @@ int main(int argc, char** argv) {
       mi.recordings = model_recordings;
       mi.n8n = model_n8n;
       mi.deployment = model_deployment;
+      if (!model_answers.empty()) {
+        require_exists(model_answers, "file");
+        mi.answers = model_answers;
+      }
       mi.contracts = model_contracts;
       const auto m = optum::build_model(mi);
       if (model_format == "json") return write_text(m.dump(indent) + "\n", out_path);

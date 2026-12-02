@@ -210,7 +210,7 @@ it is marketing in itself.
 ### 10. Product work already known
 
 Each stays on its own list:
-- the model applying confirmed workflow edits;
+- the model applying confirmed workflow edits (done: `optum model --answers`);
 - staff screens and seasonal work (after a real run);
 - email capture;
 - Shopify's schema;

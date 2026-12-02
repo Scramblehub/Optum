@@ -52,4 +52,15 @@ struct BridgeOptions {
 nlohmann::ordered_json find_bridges(const BridgeOptions& opt);
 std::string bridges_markdown(const nlohmann::ordered_json& report);
 
+// The answers file's workflow edits, each with its evidence in these recordings (as optum bridges
+// reports them): pairs joined and the gap for a bridge or join, the records per part for a divide,
+// the records per workflow for a merge.
+nlohmann::ordered_json workflow_edit_evidence(const std::map<std::string, std::vector<nlohmann::json>>& by_tool,
+                                              const nlohmann::json& answers, double min_gap_seconds = 60.0);
+
+// A divide's parts, each as the recordings without the other parts' cases (a case in no part is
+// left out of every part): part name -> recordings, for the model to derive each part's workflow.
+std::map<std::string, std::map<std::string, std::vector<nlohmann::json>>> divide_recordings(
+    const std::map<std::string, std::vector<nlohmann::json>>& by_tool, const nlohmann::json& edit);
+
 }  // namespace optum
