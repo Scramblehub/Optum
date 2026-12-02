@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -480,18 +481,67 @@ std::map<std::string, double> case_totals(const std::map<std::string, std::vecto
 
 struct Event {
   double at;
-  std::string actor, action;
+  std::string client, actor, action;
   std::string step, record, refs_field, refs_text;  // record: "system|resource|id"
   std::string resource_key;                          // "system|resource" of its own record
   bool lifecycle = false;                            // it sets a status on its record
   json created;                                      // for a create: the fields of the new record
 };
 
+// A read (REST GET, an RPC read) with the distinctive values its answer held: value -> field.
+struct Read {
+  double at;
+  std::string client, actor, system, resource, own;
+  std::unordered_map<std::string, std::string> values;
+  std::set<std::string> ids;  // the records a list answer held (their "id"s)
+};
+
+// A value distinctive enough to follow from a read into a write: a number other than a tiny one, a
+// string of 3 to 200 characters. Numbers and numeric strings meet in one form ("15.00" is 15).
+std::string flow_key(const json& v) {
+  double d = 0;
+  if (v.is_number()) d = v.get<double>();
+  else if (v.is_string()) {
+    const auto& s = v.get_ref<const std::string&>();
+    char* end = nullptr;
+    d = std::strtod(s.c_str(), &end);
+    if (s.empty() || end != s.c_str() + s.size()) return s.size() >= 3 && s.size() <= 200 ? "s:" + s : "";
+  } else {
+    return "";
+  }
+  if (std::fabs(d) < 3 || std::isnan(d)) return "";
+  char buf[48];
+  std::snprintf(buf, sizeof buf, "n:%.2f", d);
+  return buf;
+}
+
 // Every kind of case's workflow, the most records first (an empty array when no record has a lifecycle).
 ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
                        const std::map<std::string, std::string>& actor_of) {
   std::vector<Event> events;
+  std::vector<Read> reads;
   std::vector<std::vector<std::pair<std::string, json>>> values;  // per event: its fields, flattened
+  // A read's actor and what it read: its answer's distinctive values (at most 2000), for value flow.
+  auto add_read = [&](const json& r, const std::string& tool, const std::string& method, const std::string& path,
+                      const std::string& resource, const std::string& own, const json& answer) {
+    const json& cl = r.contains("client") ? r["client"] : json();
+    const std::string client = cl.is_string() ? cl.get<std::string>() : "unknown";
+    const auto ait = actor_of.find(client + "|" + tool + "|" + method + " " + path);
+    Read rd{epoch_seconds(r.value("started", "")), client, ait == actor_of.end() ? client : ait->second, tool, resource, own, {}, {}};
+    if (answer.is_array())
+      for (const auto& x : answer)
+        if (x.is_object() && x.contains("id")) {
+          const std::string id = id_text(x["id"]);
+          if (!id.empty()) rd.ids.insert(id);
+        }
+    std::vector<std::pair<std::string, json>> flat;
+    flatten(answer, "", flat);
+    for (std::size_t k = 0; k < flat.size() && rd.values.size() < 2000; ++k) {
+      const std::string key = flow_key(flat[k].second);
+      if (!key.empty()) rd.values.emplace(key, flat[k].first.empty() ? "(the answer)" : flat[k].first);
+    }
+    reads.push_back(std::move(rd));
+  };
   std::map<std::string, std::set<std::string>> records;           // "system|resource" -> ids
   std::map<std::string, std::set<std::string>> lifecycle_records;  // the same, for records whose status is set
   for (const auto& [tool, recs] : by_tool) {
@@ -510,7 +560,12 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
         const json& args = params["args"];
         resource = args[3].is_string() ? args[3].get<std::string>() : "";
         const std::string m = args[4].is_string() ? args[4].get<std::string>() : "";
-        if (access_of("rpc " + resource + "." + m, "POST") != "write") continue;
+        if (access_of("rpc " + resource + "." + m, "POST") != "write") {
+          const json first = args.size() > 5 && args[5].is_array() && !args[5].empty() ? args[5][0] : json();
+          add_read(r, tool, method, path, resource, id_text(first.is_array() && !first.empty() ? first[0] : first),
+                   resp.is_object() && resp.contains("result") ? resp["result"] : json());
+          continue;
+        }
         const json rest = args.size() > 5 ? args[5] : json::array();
         if (m == "create") {
           action = "create " + resource;
@@ -527,7 +582,15 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
           }
         }
       } else {
-        if (method == "GET" || method == "HEAD" || method == "OPTIONS" || method.empty()) continue;
+        if (method == "GET") {
+          const bool has_id = path.ends_with("/{}");
+          const std::string rp = has_id ? path.substr(0, path.size() - 3) : path;
+          const auto rc = rp.find_last_of('/');
+          add_read(r, tool, method, path, rc == std::string::npos ? rp : rp.substr(rc + 1),
+                   has_id ? raw_path.substr(raw_path.find_last_of('/') + 1) : "", resp);
+          continue;
+        }
+        if (method == "HEAD" || method == "OPTIONS" || method.empty()) continue;
         std::string last_raw;
         {
           const auto cut = raw_path.find_last_of('/');
@@ -551,6 +614,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       const auto ait = actor_of.find(client + "|" + tool + "|" + method + " " + path);
       Event e;
       e.at = epoch_seconds(r.value("started", ""));
+      e.client = client;
       e.actor = ait == actor_of.end() ? client : ait->second;
       e.action = action;
       e.step = e.actor + ": " + action;
@@ -595,6 +659,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return events[a].at < events[b].at; });
     std::map<std::string, std::vector<std::pair<double, std::string>>> steps;  // case id -> (time, step)
+    std::map<std::size_t, std::string> case_of;  // event -> its case
     std::map<std::string, long long> basis;
     std::map<std::string, std::map<std::string, std::set<std::string>>> by_actor;  // actor -> action -> cases
     long long unlinked = 0;
@@ -675,6 +740,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       if (!e.record.empty() && !linked.count(e.record)) linked[e.record] = c;
       basis[why]++;
       steps[c].emplace_back(e.at, e.step);
+      case_of[i] = c;
       by_actor[e.actor][e.action].insert(c);
       const std::string e_system = e.resource_key.substr(0, e.resource_key.find('|'));
       if (e.action.starts_with("create ") && e_system != case_system)
@@ -745,6 +811,61 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       amounts.push_back(a);
     }
     out["created_records"] = amounts;
+    // Reads in the workflow (the audit's #12). A read of a case's record, or of a record linked to
+    // one, followed by a write for the same case by the same actor within 10 minutes: read then
+    // write. And value flow: a value a write sends that the same actor read in the 10 minutes before,
+    // from which resource and field into which.
+    std::map<std::string, std::vector<const Read*>> reads_of_case;
+    for (const auto& rd : reads) {
+      const std::string key = rd.system + "|" + rd.resource;
+      std::string c;
+      if (!rd.own.empty() && key == case_key && case_ids.count(rd.own)) c = rd.own;
+      else if (!rd.own.empty() && linked.count(key + "|" + rd.own)) c = linked[key + "|" + rd.own];
+      if (!c.empty()) reads_of_case[c].push_back(&rd);
+      else if (key == case_key)  // a list of the cases' records: a read of each case it holds
+        for (const auto& id : rd.ids)
+          if (case_ids.count(id)) reads_of_case[id].push_back(&rd);
+    }
+    // By the client that made the calls: a read and the write it feeds come from one client, though
+    // its actor (the components whose code reaches each endpoint) can differ between them.
+    std::map<std::string, std::vector<const Read*>> reads_by_actor;
+    for (const auto& rd : reads) reads_by_actor[rd.client].push_back(&rd);
+    for (auto& [a, v] : reads_by_actor)
+      std::stable_sort(v.begin(), v.end(), [](const Read* x, const Read* y) { return x->at < y->at; });
+    std::map<std::tuple<std::string, std::string, std::string>, std::set<std::string>> read_then_write;  // (actor, read, write) -> cases
+    std::map<std::pair<std::string, std::string>, std::set<std::string>> flows;                          // (from, to) -> cases
+    constexpr double kWindow = 600;
+    for (const auto& [i, c] : case_of) {
+      const Event& e = events[i];
+      for (const Read* rd : reads_of_case[c])
+        if (rd->client == e.client && rd->at <= e.at && e.at - rd->at <= kWindow)
+          read_then_write[{e.actor, "read " + rd->system + " " + rd->resource, e.action}].insert(c);
+      const auto rit = reads_by_actor.find(e.client);
+      if (rit == reads_by_actor.end()) continue;
+      const std::string to_res = e.resource_key.substr(0, e.resource_key.find('|')) + " " + e.resource_key.substr(e.resource_key.find('|') + 1);
+      for (const auto& [field, v] : values[i]) {
+        const std::string key = flow_key(v);
+        if (key.empty()) continue;
+        for (auto it = rit->second.rbegin(); it != rit->second.rend(); ++it) {  // the latest read first
+          const Read* rd = *it;
+          if (rd->at > e.at) continue;
+          if (e.at - rd->at > kWindow) break;
+          const auto f = rd->values.find(key);
+          if (f == rd->values.end()) continue;
+          flows[{rd->system + " " + rd->resource + "." + f->second, to_res + "." + field}].insert(c);
+          break;
+        }
+      }
+    }
+    ojson rtw = ojson::array();
+    for (const auto& [k, cs] : read_then_write)
+      rtw.push_back({{"actor", std::get<0>(k)}, {"read", std::get<1>(k)}, {"then", std::get<2>(k)}, {"cases", static_cast<long long>(cs.size())}});
+    std::stable_sort(rtw.begin(), rtw.end(), [](const ojson& a, const ojson& b) { return a["cases"].get<long long>() > b["cases"].get<long long>(); });
+    out["read_then_write"] = rtw;
+    ojson vf = ojson::array();
+    for (const auto& [k, cs] : flows) vf.push_back({{"from", k.first}, {"to", k.second}, {"cases", static_cast<long long>(cs.size())}});
+    std::stable_sort(vf.begin(), vf.end(), [](const ojson& a, const ojson& b) { return a["cases"].get<long long>() > b["cases"].get<long long>(); });
+    out["value_flows"] = vf;
     out["case_total_field"] = total_field.empty() ? ojson(nullptr) : ojson(total_field);
     return out;
   };
@@ -1564,6 +1685,21 @@ std::string model_markdown(const ojson& m) {
       std::string steps;
       for (const auto& st : v["steps"]) steps += (steps.empty() ? "" : " → ") + st.get<std::string>();
       s << "- " << v["cases"].dump() << " cases: " << steps << "\n";
+    }
+    if (w.contains("read_then_write") && !w["read_then_write"].empty()) {
+      s << "\nRead, then written (by the same actor, within 10 minutes, for the same case):\n\n";
+      for (std::size_t k = 0; k < w["read_then_write"].size() && k < 6; ++k) {
+        const auto& x = w["read_then_write"][k];
+        s << "- " << x["actor"].get<std::string>() << ": " << x["read"].get<std::string>() << " → " << x["then"].get<std::string>() << " ("
+          << x["cases"].dump() << " cases)\n";
+      }
+    }
+    if (w.contains("value_flows") && !w["value_flows"].empty()) {
+      s << "\nValues carried from a read into a write:\n\n";
+      for (std::size_t k = 0; k < w["value_flows"].size() && k < 8; ++k) {
+        const auto& x = w["value_flows"][k];
+        s << "- " << x["from"].get<std::string>() << " → " << x["to"].get<std::string>() << " (" << x["cases"].dump() << " cases)\n";
+      }
     }
     s << "\n| From | To | Cases | Median time |\n|---|---|---|---|\n";
     for (std::size_t k = 0; k < w["transitions"].size() && k < 12; ++k) {
