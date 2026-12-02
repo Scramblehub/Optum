@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""py_calls.bt's counts (bpftrace -f json) into an Optum trace, by the rules of the per-language
+"""The observer's Python call counts (optum-observe --calls; or py_calls.bt's, bpftrace -f json) into an Optum trace, by the rules of the per-language
 tracer it is meant to replace (Core/tracers/python_trace.py), so `optum verify` and the plateau
 comparisons read both the same way:
 
@@ -42,6 +42,8 @@ def package_base(root):
 
 
 def load_maps(path):
+    """The counts and names, from optum-observe --calls (its calls.* lines), or from py_calls.bt
+    (bpftrace -f json: its maps), in the bpftrace maps' shape."""
     maps = {}
     for line in open(path):
         line = line.strip()
@@ -50,6 +52,19 @@ def load_maps(path):
         d = json.loads(line)
         if d.get("type") == "map":
             maps.update(d["data"])
+        k = d.get("kind")
+        if k == "calls.py":
+            key = f"{d['pcode']},{d['pline']},{d['offset']},{d['code']},{d['line']},{d['tp']},{d['start']}"
+            maps.setdefault("@calls", {})[key] = maps.get("@calls", {}).get(key, 0) + d["count"]
+        elif k == "calls.py_code":
+            key = f"{d['code']},{d['line']}"
+            maps.setdefault("@file", {})[key] = d["file"]
+            maps.setdefault("@qual", {})[key] = d["qual"]
+            maps.setdefault("@flags", {})[key] = d["flags"]
+        elif k == "calls.py_type":
+            maps.setdefault("@tpname", {})[str(d["tp"])] = d["name"]
+        elif k == "calls.stats":
+            maps["full"] = d.get("not_counted_map_full", 0) > 0
     return maps
 
 
@@ -149,7 +164,7 @@ def main():
 
                 walk(tree, "")
 
-    full = len(m.get("@calls", {})) >= int(os.environ.get("BPFTRACE_MAX_MAP_KEYS", "0") or 0) > 0
+    full = m.get("full") or len(m.get("@calls", {})) >= int(os.environ.get("BPFTRACE_MAX_MAP_KEYS", "0") or 0) > 0
     metaclasses = {"type", "ABCMeta"}
     changed = True
     while changed:
@@ -216,7 +231,7 @@ def main():
         if call_line and len(rec[1]) < 20:
             rec[1].add(call_line)
 
-    json.dump({"trace_version": "0.1", "source": root, "language": "python", "observed_by": "eBPF (py_calls.bt), no tracer in the process",
+    json.dump({"trace_version": "0.1", "source": root, "language": "python", "observed_by": "eBPF (optum-observe --calls), no tracer in the process",
                "stats": stats,
                "calls": [dict({"from": x, "to": y, "count": c, "lines": sorted(ls)}, **({"from_c": fc} if fc else {}))
                          for (x, y), (c, ls, fc) in sorted(calls.items())]}, open(a.out, "w"), indent=1)

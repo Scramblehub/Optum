@@ -22,6 +22,8 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <grp.h>
+#include <pwd.h>
 #include <bpf/libbpf.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -49,6 +51,7 @@
 #include "identity.hpp"
 #include "tls_hello.hpp"
 #include "made_by.hpp"
+#include "calls.hpp"
 
 namespace {
 
@@ -598,7 +601,7 @@ uint64_t cgroup_id(const std::string& path) {
 void usage() {
   std::cerr << "usage: optum-observe [--comm NAME]... [--cgroup NAME=PATH]... [--libssl PATH]... [--seconds N]\n"
                "                     [--made-by | --made-by-only] [--python PATH]... [--node PATH]... [--php FILE]...\n"
-               "                     [--native PATH]...\n"
+               "                     [--native PATH]... [--calls | --calls-only] [-- COMMAND...]\n"
                "  Scope (default-deny): processes named NAME, and the cgroups (containers) at PATH.\n"
                "  --libssl: the OpenSSL libraries to probe (default /lib/x86_64-linux-gnu/libssl.so.3; a container's\n"
                "            own is /proc/<pid>/root/usr/lib/x86_64-linux-gnu/libssl.so.3).\n"
@@ -609,6 +612,8 @@ void usage() {
                "            offsets (Core/observe/lang/php/php_offsets.py ROOT > FILE), one per build, in order.\n"
                "            --native: a native program (Go, C, C++, Rust) whose frames are named from its symbols and\n"
                "            debug information; a Go program's TLS is read at crypto/tls.(*Conn).Write.\n"
+               "  --calls: which function called which, counted in the kernel (calls.hpp); --calls-only: that layer alone.\n"
+               "  -- COMMAND: run it (as the user who ran sudo), observe its process tree (calls layer), stop when it ends.\n"
                "  Writes JSON lines to standard output only: plaintext. Pipe it to the converter.\n";
 }
 
@@ -617,7 +622,8 @@ void usage() {
 int main(int argc, char** argv) {
   std::vector<std::string> comms, libssl, python, node, native;
   std::vector<nlohmann::json> php;
-  bool made_by = false, layer1 = true;
+  bool made_by = false, layer1 = true, calls = false;
+  std::vector<std::string> command;  // after --: run it, observe its process tree (the calls layer), stop when it ends
   std::vector<std::pair<std::string, std::string>> cgroups;
   double seconds = 0;
   for (int i = 1; i < argc; ++i) {
@@ -660,6 +666,12 @@ int main(int argc, char** argv) {
     if (a == "--comm") comms.push_back(next());
     else if (a == "--libssl") libssl.push_back(next());
     else if (a == "--seconds") seconds = std::stod(next());
+    else if (a == "--") {
+      for (++i; i < argc; ++i) command.push_back(argv[i]);
+      break;
+    }
+    else if (a == "--calls") calls = true;
+    else if (a == "--calls-only") calls = true, layer1 = false;
     else if (a == "--made-by") made_by = true;
     else if (a == "--made-by-only") made_by = true, layer1 = false;
     else if (a == "--python") python.push_back(next());
@@ -688,7 +700,7 @@ int main(int argc, char** argv) {
     }
   }
   if (selftest_mode) comms = {"optumselftest"};  // only the self-test's own child is in scope
-  if (comms.empty() && cgroups.empty()) {
+  if (comms.empty() && cgroups.empty() && command.empty()) {
     std::cerr << "optum-observe: give a scope (--comm, --cgroup): nothing is observed outside it\n";
     return 2;
   }
@@ -808,6 +820,13 @@ int main(int argc, char** argv) {
   if (!rb) {
     std::cerr << "optum-observe: no ring buffer\n";
     return 1;
+  }
+  if (calls) {
+    optum_observe::CallsOptions co;
+    co.comms = comms;
+    for (const auto& [id, name] : cgroup_names) co.cgroups.push_back(id);
+    co.python = python.empty() ? std::vector<std::string>{"/usr/bin/python3.12"} : python;
+    if (!optum_observe::calls_start(co, &rb)) return 1;
   }
   if (made_by) {
     optum_observe::MadeByOptions mo;
@@ -978,12 +997,50 @@ int main(int argc, char** argv) {
   signal(SIGTERM, [](int) { stop = 1; });
   std::cerr << "optum-observe: attached (" << links.size() << " probes, " << tls_attached << " on TLS libraries); scope: "
             << comms.size() << " process names, " << cgroups.size() << " cgroups. Ctrl-C to stop.\n";
+  // -- COMMAND: started once its process is in scope (a pipe holds it until then), as the user who
+  // ran sudo (the observer's privileges stay here); the observation ends when it does.
+  pid_t child = -1;
+  if (!command.empty()) {
+    int go[2];
+    if (pipe(go) != 0) return 1;
+    child = fork();
+    if (child == 0) {
+      close(go[1]);
+      char c;
+      if (read(go[0], &c, 1) != 1) _exit(127);
+      close(go[0]);
+      if (getuid() == 0) {
+        if (const char* su = getenv("SUDO_UID")) {
+          const uid_t uid = static_cast<uid_t>(std::stoul(su));
+          const gid_t gid = getenv("SUDO_GID") ? static_cast<gid_t>(std::stoul(getenv("SUDO_GID"))) : uid;
+          const passwd* pw = getpwuid(uid);
+          if ((pw ? initgroups(pw->pw_name, gid) : setgroups(0, nullptr)) != 0 || setgid(gid) != 0 || setuid(uid) != 0) _exit(126);
+        }
+      }
+      dup2(2, 1);  // the observer's standard output is its data: the command's own output goes to standard error
+      std::vector<char*> av;
+      for (auto& x : command) av.push_back(x.data());
+      av.push_back(nullptr);
+      execvp(av[0], av.data());
+      std::cerr << "optum-observe: couldn't run " << command[0] << ": " << strerror(errno) << "\n";
+      _exit(127);
+    }
+    close(go[0]);
+    if (calls) optum_observe::calls_scope_pid(static_cast<uint32_t>(child));
+    if (write(go[1], "g", 1) != 1) return 1;
+    close(go[1]);
+  }
   struct timespec start {};
   clock_gettime(CLOCK_MONOTONIC, &start);
+  int child_status = 0;
   while (!stop) {
     const int n = ring_buffer__poll(rb, 200);
     if (n < 0 && n != -EINTR) break;
     std::cout.flush();
+    if (child > 0 && waitpid(child, &child_status, WNOHANG) == child) {
+      std::cerr << "optum-observe: the command ended (" << (WIFEXITED(child_status) ? "exit " + std::to_string(WEXITSTATUS(child_status)) : "signal") << ")\n";
+      break;
+    }
     if (seconds > 0) {
       struct timespec now {};
       clock_gettime(CLOCK_MONOTONIC, &now);
@@ -991,6 +1048,7 @@ int main(int argc, char** argv) {
     }
   }
   ring_buffer__consume(rb);
+  if (calls) optum_observe::calls_dump();
   uint64_t dropped = 0, not_copied = 0;
   uint32_t k0 = 0, k1 = 1;
   bpf_map__lookup_elem(skel->maps.stats, &k0, sizeof k0, &dropped, sizeof dropped, 0);
@@ -1005,6 +1063,7 @@ int main(int argc, char** argv) {
   std::cerr << "optum-observe: " << stats.dump() << "\n";  // also here, so stopping the pipe can't lose it
   ring_buffer__free(rb);
   optum_observe::made_by_stop();
+  optum_observe::calls_stop();
   for (auto* l : links) bpf_link__destroy(l);
   observe_bpf__destroy(skel);
   return 0;
