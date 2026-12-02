@@ -1,6 +1,7 @@
 #include "optum/infer.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <cctype>
 #include <fstream>
@@ -234,6 +235,26 @@ std::string started_of(const json& r) {
 
 std::string resource_name(const std::string& templated_path) { return resource_of(templated_path); }
 
+// Business-style ids (SO00012, INV-2026-0001) have no shape of their own: they're told by
+// cardinality, learned from the recordings (learn_id_parents): a place in a path, under one parent,
+// where many distinct values with a digit appear. The parents found, as template_path writes them
+// ("/orders/"); a segment under one is an id when it has a digit (a word beside the ids, /orders/count,
+// has none).
+std::set<std::string>& id_parents() {
+  static std::set<std::string> parents;
+  return parents;
+}
+
+bool business_id_candidate(std::string_view s) {
+  if (s.size() < 3 || s.size() > 64) return false;
+  bool digit = false;
+  for (char c : s) {
+    if (c >= '0' && c <= '9') digit = true;
+    else if (!is_alnum(c) && c != '-' && c != '_' && c != '.') return false;
+  }
+  return digit;
+}
+
 std::string template_path(std::string_view path) {
   std::string out;
   std::size_t start = 0;
@@ -247,7 +268,8 @@ std::string template_path(std::string_view path) {
         base = seg.substr(0, seg.size() - e.size());
         ext = e;
       }
-    out += id_segment(base) ? "{}" + std::string(ext) : std::string(seg);
+    const bool learned = !id_parents().empty() && id_parents().count(out) && business_id_candidate(base);
+    out += id_segment(base) || learned ? "{}" + std::string(ext) : std::string(seg);
     if (end == std::string_view::npos) break;
     out += '/';
     start = end + 1;
@@ -905,7 +927,38 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
     }    note_skipped_lines(f, skipped, first_skipped);
 
   }
+  learn_id_parents(by_tool);
   return by_tool;
+}
+
+void learn_id_parents(const std::map<std::string, std::vector<json>>& by_tool) {
+  // Per parent (as templated so far), the distinct values below it that could be ids; a parent with
+  // five or more holds ids. Again, a level deeper, until nothing new is found (/orders/SO1/lines/L7).
+  constexpr std::size_t kMany = 5;
+  for (int round = 0; round < 6; ++round) {
+    std::map<std::string, std::set<std::string>> below;
+    for (const auto& [tool, recs] : by_tool) {
+      for (const auto& r : recs) {
+        const json& p = member(r, "path");
+        if (!p.is_string()) continue;
+        const std::string& raw = p.get_ref<const std::string&>();
+        const std::string path = raw.substr(0, raw.find('?'));
+        for (std::size_t pos = path.find('/'); pos != std::string::npos && pos + 1 < path.size(); pos = path.find('/', pos + 1)) {
+          const auto end = path.find('/', pos + 1);
+          std::string seg = path.substr(pos + 1, end == std::string::npos ? std::string::npos : end - pos - 1);
+          for (const char* e : {".json", ".xml"})
+            if (seg.size() > std::strlen(e) && seg.compare(seg.size() - std::strlen(e), std::strlen(e), e) == 0) seg.resize(seg.size() - std::strlen(e));
+          if (!business_id_candidate(seg) || id_segment(seg)) continue;
+          const std::string parent = template_path(std::string_view(path).substr(0, pos + 1));
+          if (!id_parents().count(parent)) below[parent].insert(seg);
+        }
+      }
+    }
+    bool found = false;
+    for (const auto& [parent, values] : below)
+      if (values.size() >= kMany) found = id_parents().insert(parent).second || found;
+    if (!found) break;
+  }
 }
 
 // The request ids Optum's own harness calls were answered with (they're recorded, marked harness, and

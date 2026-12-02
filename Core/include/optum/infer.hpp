@@ -17,7 +17,11 @@ namespace optum {
 
 // /wp-json/wc/v3/orders/2026 -> /wp-json/wc/v3/orders/{}: numbers, uuids, long hex ids and
 // Stripe-style ids (ch_Rk0oMioJB0GZRVq) fold to {}.
+// Also business-style ids (SO00012, INV-2026-0001) where learn_id_parents found them by cardinality.
 std::string template_path(std::string_view path);
+// Learns, from all the recordings, the places in paths that hold business-style ids: under one parent,
+// five or more distinct values with a digit. load_recordings calls it; template_path uses what it found.
+void learn_id_parents(const std::map<std::string, std::vector<nlohmann::json>>& by_tool);
 // The resource a templated endpoint is about: its last named segment, or the name before a generic
 // collection word (VIPs in /docs/{}/tables/VIPs/records).
 std::string resource_name(const std::string& templated_path);
