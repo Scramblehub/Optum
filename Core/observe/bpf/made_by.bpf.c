@@ -7,6 +7,10 @@
 //   Python  the thread state, recorded at each frame evaluation (_PyEval_EvalFrameDefault; run with
 //           PYTHONPERFSUPPORT=1 so it is called per frame), gives the current frame and those below it;
 //           each code object is named once (its qualified name and file)
+//   PHP     mod_php's executor globals (EG(current_execute_data), found at each request's
+//           php_request_startup): the call frames, user functions only; without opcache a request's
+//           functions are freed at its end, so each frame carries the request's number in its top 16
+//           bits, and names are kept per process, request and function
 //   Node    the frame-pointer walk, frames whose function has bytecode (SharedFunctionInfos, named by
 //           the converter from V8's code log), from the innermost JavaScript-to-C++ entry still live
 //           (else rbp): V8's own frames always chain, the C++ below may not (Alpine's musl build)
@@ -39,6 +43,7 @@ struct mb_write {
   __u32 la, ra;                // local and remote IPv4 address, as the kernel keeps them
   __u16 lp, rp;                // local and remote port
   __u32 nframes, nbytes;
+  __u32 build, pad;            // the runtime build's index (PHP, Node), its probes' cookie
   __u64 frames[FRAMES];
   __u8 bytes[BYTES];
 };
@@ -64,6 +69,7 @@ struct mb_name {
   __u32 kind, lang, pid, pad;
   __u64 addr;
   char name[NAME_LEN];
+  char scope[NAME_LEN];        // PHP: the function's class
   char file[FILE_LEN];
 };
 
@@ -138,13 +144,35 @@ struct {
   __type(value, __u64);
 } py_tstate SEC(".maps");
 
-// Functions already named, per process (pid << 48 ^ address: a code object, a SharedFunctionInfo).
+// Functions already named, per process (a code object; PHP: a function with its request's number).
+struct name_key {
+  __u64 pid, addr;
+};
 struct {
   __uint(type, BPF_MAP_TYPE_LRU_HASH);
   __uint(max_entries, 262144);
-  __type(key, __u64);
+  __type(key, struct name_key);
   __type(value, __u8);
 } named SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, PHP_BUILDS);
+  __type(key, __u32);
+  __type(value, struct php_build);
+} php_builds SEC(".maps");
+
+// PHP: each process's EG(current_execute_data) address, build and request count.
+struct php_proc {
+  __u64 eg;
+  __u32 build, req;
+};
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 16384);
+  __type(key, __u32);
+  __type(value, struct php_proc);
+} php_pid SEC(".maps");
 
 // Counters: 0 events dropped (ring full), 1 records, 2 stacks walked, 3 names emitted.
 struct {
@@ -186,7 +214,7 @@ int BPF_UPROBE(py_eval, void* tstate) {
 }
 
 static __always_inline void py_name(__u32 pid, __u64 code) {
-  __u64 k = ((__u64)pid << 48) ^ code;
+  struct name_key k = {.pid = pid, .addr = code};
   if (bpf_map_lookup_elem(&named, &k)) return;
   struct mb_name* n = bpf_ringbuf_reserve(&mb_events, sizeof(*n), 0);
   if (!n) {
@@ -200,7 +228,7 @@ static __always_inline void py_name(__u32 pid, __u64 code) {
   n->pid = pid;
   n->pad = 0;
   n->addr = code;
-  n->name[0] = n->file[0] = 0;
+  n->name[0] = n->scope[0] = n->file[0] = 0;
   bpf_probe_read_user_str(n->name, NAME_LEN, (const void*)(rd(code + cfg.py_code_qualname) + cfg.py_unicode_data));
   bpf_probe_read_user_str(n->file, FILE_LEN, (const void*)(rd(code + cfg.py_code_filename) + cfg.py_unicode_data));
   bpf_ringbuf_submit(n, 0);
@@ -245,6 +273,60 @@ static long py_step(__u32 i, struct walk* w) {
   return 0;
 }
 
+struct pwalk {
+  __u64 ed;
+  __u32 pid, n, b, q;
+};
+
+static __always_inline void php_name(struct php_build* o, __u32 pid, __u64 fn, __u64 v) {
+  struct name_key k = {.pid = pid, .addr = v};
+  if (bpf_map_lookup_elem(&named, &k)) return;
+  struct mb_name* n = bpf_ringbuf_reserve(&mb_events, sizeof(*n), 0);
+  if (!n) {
+    count(0);
+    return;
+  }
+  __u8 one = 1;
+  bpf_map_update_elem(&named, &k, &one, BPF_ANY);
+  n->kind = MB_NAME;
+  n->lang = L_PHP;
+  n->pid = pid;
+  n->pad = 0;
+  n->addr = v;
+  n->name[0] = n->scope[0] = n->file[0] = 0;
+  __u64 nm = rd(fn + o->fn_name), sc = rd(fn + o->fn_scope);
+  if (nm) bpf_probe_read_user_str(n->name, NAME_LEN, (const void*)(nm + o->str_val));
+  else __builtin_memcpy(n->name, "{main}", 7);
+  if (sc) bpf_probe_read_user_str(n->scope, NAME_LEN, (const void*)(rd(sc + o->ce_name) + o->str_val));
+  bpf_probe_read_user_str(n->file, FILE_LEN, (const void*)(rd(fn + o->fn_filename) + o->str_val));
+  bpf_ringbuf_submit(n, 0);
+  count(3);
+}
+
+// One PHP call frame: kept when its function is a user function (internal ones, such as mysqli's,
+// are PHP's own C), recorded with the request's number in its top 16 bits.
+static long php_step(__u32 i, struct pwalk* w) {
+  if (!w->ed || w->n >= FRAMES) return 1;
+  __u32 b = w->b, z = 0;
+  struct php_build* o = bpf_map_lookup_elem(&php_builds, &b);
+  struct scratch* s = bpf_map_lookup_elem(&mb_scratch, &z);
+  if (!o || !s) return 1;
+  __u64 fn = rd(w->ed + o->ed_func);
+  if (fn) {
+    __u8 type = 0;
+    bpf_probe_read_user(&type, sizeof(type), (const void*)(fn + o->fn_type));
+    if (type == o->user_function) {
+      __u64 v = fn | ((__u64)w->q << 48);
+      __u32 n = w->n;
+      if (n < FRAMES) s->frames[n] = v;
+      php_name(o, w->pid, fn, v);
+      w->n = n + 1;
+    }
+  }
+  w->ed = rd(w->ed + o->ed_prev);
+  return 0;
+}
+
 struct jwalk {
   __u64 fp;
   __u32 n, b;
@@ -273,15 +355,33 @@ static long js_step(__u32 i, struct jwalk* w) {
 
 // The current thread's stack in its own language, into the scratch space, innermost first; *lang
 // says which. fp and sp: the user's registers where the program stopped. Returns how many frames.
-static __noinline __u32 stack_of(__u32 pid, __u64 fp, __u64 sp, __u32* lang, __u64* ctx) {
+struct who {
+  __u64 ctx;
+  __u32 lang, build;
+};
+
+static __noinline __u32 stack_of(__u32 pid, __u64 fp, __u64 sp, struct who* w0) {
   __u64 id = bpf_get_current_pid_tgid();
-  *lang = L_NONE;
-  *ctx = 0;
+  w0->lang = L_NONE;
+  w0->ctx = 0;
+  w0->build = 0;
+  struct php_proc* pp = bpf_map_lookup_elem(&php_pid, &pid);
+  if (pp && pp->eg) {
+    // PHP: ctx is the request's number, which joins a response (written by Apache after PHP has
+    // finished, with no PHP frames) to the handler seen earlier in the same request.
+    w0->lang = L_PHP;
+    w0->build = pp->build;
+    w0->ctx = pp->req & 0xffff;
+    struct pwalk w = {.ed = rd(pp->eg), .pid = pid, .n = 0, .b = pp->build, .q = pp->req & 0xffff};
+    bpf_loop(32, php_step, &w, 0);
+    count(2);
+    return w.n < FRAMES ? w.n : FRAMES;
+  }
   __u64* ts = bpf_map_lookup_elem(&py_tstate, &id);
   if (ts && *ts) {
     __u64 t = *ts;
-    *lang = L_PY;
-    *ctx = rd(t + cfg.py_tstate_context);
+    w0->lang = L_PY;
+    w0->ctx = rd(t + cfg.py_tstate_context);
     struct walk w = {.fr = rd(rd(t + cfg.py_tstate_cframe) + cfg.py_cframe_current), .pid = pid, .n = 0};
     bpf_loop(WALK, py_step, &w, 0);
     count(2);
@@ -292,7 +392,8 @@ static __noinline __u32 stack_of(__u32 pid, __u64 fp, __u64 sp, __u32* lang, __u
   __u32 bi = *b;
   struct js_build* o = bpf_map_lookup_elem(&js_builds, &bi);
   if (!o) return 0;
-  *lang = L_JS;
+  w0->lang = L_JS;
+  w0->build = bi;
   // From the innermost JavaScript-to-C++ entry still live: its frame above the stack pointer now,
   // its return address and function as they were (else it has returned and the slot was reused).
   struct js_entries* en = bpf_map_lookup_elem(&js_entry, &id);
@@ -364,9 +465,9 @@ static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len, __u64 fp, _
     if (!(http || pg || resp) && rp != 3306) return;
   }
   __u64 id = bpf_get_current_pid_tgid();
-  __u32 lang = L_JS, nframes = 0;
-  __u64 ctx = 0;
-  if (!marker) nframes = stack_of(id >> 32, fp, sp, &lang, &ctx);
+  struct who wh = {.ctx = 0, .lang = L_JS, .build = 0};
+  __u32 nframes = 0;
+  if (!marker) nframes = stack_of(id >> 32, fp, sp, &wh);
   struct mb_write* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
@@ -381,8 +482,10 @@ static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len, __u64 fp, _
   __u32 n = len < BYTES ? (__u32)len : BYTES;
   if (n > BYTES) n = BYTES;  // for the verifier
   e->nbytes = bpf_probe_read_user(e->bytes, n, (const void*)buf) == 0 ? n : 0;
-  e->lang = lang;
-  e->ctx = ctx;
+  e->lang = wh.lang;
+  e->ctx = wh.ctx;
+  e->build = wh.build;
+  e->pad = 0;
   e->nframes = nframes;
   copy_frames(e->frames, nframes);
   bpf_ringbuf_submit(e, 0);
@@ -406,9 +509,8 @@ static __always_inline void on_connect(__u64 fd, __u64 sa, __u64 fp, __u64 sp) {
     handle = *h;
     bpf_map_delete_elem(&js_connecting, &id);
   }
-  __u32 lang = L_NONE;
-  __u64 ctx = 0;
-  __u32 nframes = stack_of(id >> 32, fp, sp, &lang, &ctx);
+  struct who wh = {};
+  __u32 nframes = stack_of(id >> 32, fp, sp, &wh);
   struct mb_connect* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
@@ -426,7 +528,7 @@ static __always_inline void on_connect(__u64 fd, __u64 sa, __u64 fp, __u64 sp) {
   e->addr = 0;
   bpf_probe_read_user(&e->addr, sizeof(e->addr), (const void*)(sa + 4));
   e->pad = 0, e->pad2 = 0;
-  e->lang = lang;
+  e->lang = wh.lang;
   e->nframes = nframes;
   copy_frames(e->frames, nframes);
   bpf_ringbuf_submit(e, 0);
@@ -469,16 +571,15 @@ static __always_inline void js_seen(struct pt_regs* ctx) {  // the process's bui
 
 static __always_inline void record_stack(struct pt_regs* ctx, __u32 at, __u64 key) {
   __u64 id = bpf_get_current_pid_tgid();
-  __u32 lang = L_NONE;
-  __u64 pyctx = 0;
-  __u32 nframes = stack_of(id >> 32, PT_REGS_FP(ctx), PT_REGS_SP(ctx), &lang, &pyctx);
+  struct who wh = {};
+  __u32 nframes = stack_of(id >> 32, PT_REGS_FP(ctx), PT_REGS_SP(ctx), &wh);
   struct mb_stack* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
     return;
   }
   e->kind = MB_STACK;
-  e->lang = lang;
+  e->lang = wh.lang;
   e->pid = id >> 32;
   e->tid = (__u32)id;
   e->ns = bpf_ktime_get_ns();
@@ -567,5 +668,30 @@ int js_uv_ref(struct pt_regs* ctx) {
   if (!bpf_map_lookup_elem(&js_connected, &h)) return 0;
   js_seen(ctx);
   record_stack(ctx, AT_REF, h);
+  return 0;
+}
+
+// -------------------------------------------------------------------------------------------- PHP
+
+// php_request_startup: libphp's base (this function's address less its offset) gives the executor
+// globals; each call is a new request.
+SEC("uprobe")
+int php_request(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  __u32 b = (__u32)bpf_get_attach_cookie(ctx);
+  struct php_build* o = bpf_map_lookup_elem(&php_builds, &b);
+  if (!o) return 0;
+  __u32 pid = bpf_get_current_pid_tgid() >> 32;
+  struct php_proc* pp = bpf_map_lookup_elem(&php_pid, &pid);
+  struct php_proc fresh = {};
+  if (!pp) {
+    bpf_map_update_elem(&php_pid, &pid, &fresh, BPF_NOEXIST);
+    pp = bpf_map_lookup_elem(&php_pid, &pid);
+    if (!pp) return 0;
+  }
+  __u64 base = PT_REGS_IP(ctx) - o->request_startup;
+  pp->eg = base + o->executor_globals + o->eg_current_execute_data;
+  pp->build = b;
+  pp->req = pp->req + 1;
   return 0;
 }

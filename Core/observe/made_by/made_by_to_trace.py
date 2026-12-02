@@ -81,6 +81,9 @@ def from_observer(d, maps, printfs):
             maps.setdefault("@stack", {})[f"{pid},{tid},{ns},{i}"] = f
         if d["lang"] == "py":
             maps.setdefault("@wctx", {})[f"{pid},{ns}"] = d["ctx"]
+        elif d["lang"] == "php":
+            maps.setdefault("@wreq", {})[f"{pid},{ns}"] = d["ctx"]
+            maps.setdefault("@phpb", {})[str(pid)] = d.get("build", 0)
     elif k == "made_by.connect":
         pid, fd = d["pid"], d["fd"]
         addr, port = d["remote"]
@@ -105,6 +108,13 @@ def from_observer(d, maps, printfs):
     elif k == "made_by.name" and d["lang"] == "py":
         maps.setdefault("@pyq", {})[str(d["addr"])] = d["name"]
         maps.setdefault("@pyf", {})[str(d["addr"])] = d["file"]
+    elif k == "made_by.name" and d["lang"] == "php":
+        v = d["addr"]
+        key = f"{d['pid']},{v >> 48},{v & ((1 << 48) - 1)}"
+        maps.setdefault("@phpn", {})[key] = d["name"]
+        if d.get("scope"):
+            maps.setdefault("@phpc", {})[key] = d["scope"]
+        maps.setdefault("@phpf", {})[key] = d["file"]
 
 
 def package_base(root):

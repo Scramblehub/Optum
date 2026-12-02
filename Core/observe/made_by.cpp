@@ -28,6 +28,7 @@ struct Write {  // as made_by.bpf.c lays it out
   uint32_t la, ra;
   uint16_t lp, rp;
   uint32_t nframes, nbytes;
+  uint32_t build, pad;
   uint64_t frames[kFrames];
   uint8_t bytes[kBytes];
 };
@@ -49,6 +50,7 @@ struct Name {
   uint32_t kind, lang, pid, pad;
   uint64_t addr;
   char name[kNameLen];
+  char scope[kNameLen];
   char file[kFileLen];
 };
 
@@ -88,7 +90,7 @@ int on_event(void*, void* data, size_t size) {
     const auto& e = *static_cast<const Write*>(data);
     ++writes;
     std::cout << json({{"kind", "made_by.write"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
-                       {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"stack", stack(e.frames, e.nframes)},
+                       {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"build", e.build}, {"stack", stack(e.frames, e.nframes)},
                        {"bytes", b64(e.bytes, std::min<uint32_t>(e.nbytes, kBytes))}})
                      .dump()
               << "\n";
@@ -112,7 +114,8 @@ int on_event(void*, void* data, size_t size) {
     ++names;
     // Names are read from the program's memory: not necessarily UTF-8, so invalid bytes are replaced.
     std::cout << json({{"kind", "made_by.name"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"addr", e.addr},
-                       {"name", std::string(e.name, strnlen(e.name, kNameLen))}, {"file", std::string(e.file, strnlen(e.file, kFileLen))}})
+                       {"name", std::string(e.name, strnlen(e.name, kNameLen))}, {"scope", std::string(e.scope, strnlen(e.scope, kNameLen))},
+                       {"file", std::string(e.file, strnlen(e.file, kFileLen))}})
                      .dump(-1, ' ', false, json::error_handler_t::replace)
               << "\n";
   }
@@ -247,6 +250,27 @@ bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
     }
     std::cerr << "optum-observe: made-by: Node frames from " << node << " (build " << build << ", " << here << " probes)\n";
     ++build;
+  }
+  // PHP: each build's offsets (php_builds[i]) and its request-startup probe, cookie i.
+  uint32_t pb = 0;
+  for (const auto& off : o.php) {
+    if (pb >= PHP_BUILDS) break;
+    try {
+      php_build b{off.at("request_startup").get<unsigned long long>(), off.at("executor_globals").get<unsigned long long>(),
+                  off.at("eg_current_execute_data").get<int>(), off.at("ed_func").get<int>(), off.at("ed_prev").get<int>(),
+                  off.at("fn_type").get<int>(), off.at("user_function").get<int>(), off.at("fn_name").get<int>(),
+                  off.at("fn_scope").get<int>(), off.at("ce_name").get<int>(), off.at("str_val").get<int>(),
+                  off.at("fn_filename").get<int>()};
+      bpf_map__update_elem(skel->maps.php_builds, &pb, sizeof pb, &b, sizeof b, BPF_ANY);
+      const std::string lib = off.at("lib").get<std::string>();
+      LIBBPF_OPTS(bpf_uprobe_opts, uo, .bpf_cookie = pb, .func_name = "php_request_startup");
+      bpf_link* u = bpf_program__attach_uprobe_opts(skel->progs.php_request, -1, lib.c_str(), 0, &uo);
+      if (!u) std::cerr << "optum-observe: made-by: couldn't probe php_request_startup in " << lib << "\n";
+      else links.push_back(u), std::cerr << "optum-observe: made-by: PHP frames from " << lib << " (build " << pb << ")\n";
+    } catch (const std::exception& ex) {
+      std::cerr << "optum-observe: made-by: PHP offsets incomplete (" << ex.what() << ")\n";
+    }
+    ++pb;
   }
   const int fd = bpf_map__fd(skel->maps.mb_events);
   if (*rb) {
