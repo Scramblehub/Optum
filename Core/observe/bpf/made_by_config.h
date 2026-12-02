@@ -1,0 +1,8 @@
+// The runtimes' offsets the made-by programs read stacks with (bpf/made_by.bpf.c), filled by the
+// loader (made_by.cpp) per runtime version; shared by both sides, so the layout can't drift.
+#pragma once
+
+struct config {
+  unsigned int py_tstate_cframe, py_cframe_current, py_frame_code, py_frame_prev, py_frame_owner,
+               py_code_qualname, py_code_filename, py_unicode_data, py_tstate_context;
+};

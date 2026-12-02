@@ -62,6 +62,14 @@ Status: done for Python and Node. `check_made_by.sh` 5 of 5 edges across process
 `check_made_by_more.sh` covers TLS (OpenSSL: Python, libpq, Node's own), Node keep-alive and Python
 asyncio, each on a fixture. On the test company, every request of its scripts credited, matching the
 static graph (commits 21ab555, 08b187a).
+Moving into the C++ observer (`optum-observe --made-by`, `Core/observe/bpf/made_by.bpf.c` and
+`made_by.cpp`), one language at a time; each step is checked with the same fixtures and converter
+(`MADE_BY_OBSERVER=1 tools/lab/check_made_by.sh`). Done: the write records (HTTP requests and
+responses, Postgres, MySQL, the Node preload's marker), each connection's two ends, the stack at
+connect, and Python's stack with its names: the fixture's 3 Python edges of 5, the same as bpftrace.
+Stack walks run as `bpf_loop` callbacks into a per-CPU scratch space (verified once, whatever their
+length), with each runtime's offsets passed in by the loader, never compiled in. Next: Node, PHP,
+then TLS, keep-alive and asyncio.
 Not covered: TLS libraries other than OpenSSL, statically linked or bundled OpenSSL, HTTP/2 inside TLS,
 Node requests queued behind `maxSockets`.
 

@@ -48,6 +48,7 @@
 #include "observe.skel.h"
 #include "identity.hpp"
 #include "tls_hello.hpp"
+#include "made_by.hpp"
 
 namespace {
 
@@ -567,16 +568,21 @@ uint64_t cgroup_id(const std::string& path) {
 
 void usage() {
   std::cerr << "usage: optum-observe [--comm NAME]... [--cgroup NAME=PATH]... [--libssl PATH]... [--seconds N]\n"
+               "                     [--made-by | --made-by-only] [--python PATH]...\n"
                "  Scope (default-deny): processes named NAME, and the cgroups (containers) at PATH.\n"
                "  --libssl: the OpenSSL libraries to probe (default /lib/x86_64-linux-gnu/libssl.so.3; a container's\n"
                "            own is /proc/<pid>/root/usr/lib/x86_64-linux-gnu/libssl.so.3).\n"
+               "  --made-by: also who made each request, in the program's own language (made_by.hpp); --made-by-only:\n"
+               "            that layer alone. --python: a file holding CPython 3.12's frame evaluation (default\n"
+               "            /usr/bin/python3.12; a container's through /proc/<pid>/root/...).\n"
                "  Writes JSON lines to standard output only: plaintext. Pipe it to the converter.\n";
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::vector<std::string> comms, libssl;
+  std::vector<std::string> comms, libssl, python;
+  bool made_by = false, layer1 = true;
   std::vector<std::pair<std::string, std::string>> cgroups;
   double seconds = 0;
   for (int i = 1; i < argc; ++i) {
@@ -619,6 +625,9 @@ int main(int argc, char** argv) {
     if (a == "--comm") comms.push_back(next());
     else if (a == "--libssl") libssl.push_back(next());
     else if (a == "--seconds") seconds = std::stod(next());
+    else if (a == "--made-by") made_by = true;
+    else if (a == "--made-by-only") made_by = true, layer1 = false;
+    else if (a == "--python") python.push_back(next());
     else if (a == "--cgroup") {
       const std::string v = next();
       const auto eq = v.find('=');
@@ -671,9 +680,11 @@ int main(int argc, char** argv) {
   };
   // Every syscall through the generic entry and exit (dispatched by number in the kernel side), and
   // program starts.
-  attach_tp(skel->progs.sys_enter_all);
-  attach_tp(skel->progs.sys_exit_all);
-  attach_tp(skel->progs.tp_exec);
+  if (layer1) {
+    attach_tp(skel->progs.sys_enter_all);
+    attach_tp(skel->progs.sys_exit_all);
+    attach_tp(skel->progs.tp_exec);
+  }
   int tls_attached = 0;
   std::set<std::pair<dev_t, ino_t>> tls_files;  // each file probed once, whatever path reaches it
   auto attach_tls = [&](const std::string& lib, bool quiet) {
@@ -702,6 +713,7 @@ int main(int argc, char** argv) {
     if (here == 0 && !quiet) std::cerr << "optum-observe: couldn't probe OpenSSL in " << lib << "\n";
     if (here > 0) std::cerr << "optum-observe: TLS probes on " << lib << "\n";
   };
+  if (!layer1) libssl.clear();
   for (const auto& lib : libssl) attach_tls(lib, false);
   probe_tls_of = [&](pid_t pid) {
     for (const auto& f : optum_observe::tls_files_of(pid)) attach_tls(f, true);
@@ -722,13 +734,20 @@ int main(int argc, char** argv) {
         struct stat st {};
         in = !cg.empty() && ::stat(("/sys/fs/cgroup" + cg).c_str(), &st) == 0 && cg_ids.count(st.st_ino);
       }
-      if (in) probe_tls_of(pid);
+      if (in && layer1) probe_tls_of(pid);
     }
   }
   ring_buffer* rb = ring_buffer__new(bpf_map__fd(skel->maps.events), on_event, nullptr, nullptr);
   if (!rb) {
     std::cerr << "optum-observe: no ring buffer\n";
     return 1;
+  }
+  if (made_by) {
+    optum_observe::MadeByOptions mo;
+    mo.comms = comms;
+    for (const auto& [id, name] : cgroup_names) mo.cgroups.push_back(id);
+    mo.python = python.empty() ? std::vector<std::string>{"/usr/bin/python3.12"} : python;
+    if (!optum_observe::made_by_start(mo, &rb)) return 1;
   }
   if (selftest_mode) {
     // A child named "optumselftest" sends a UDP packet (as a DNS lookup does), closes it, then opens a
@@ -892,12 +911,14 @@ int main(int argc, char** argv) {
   bpf_map__lookup_elem(skel->maps.stats, &k1, sizeof k1, &not_copied, sizeof not_copied, 0);
   json kinds = json::object();
   for (const auto& [k, n] : by_kind) kinds[k] = n;
-  const json stats = {{"kind", "stats"}, {"events", events_seen}, {"events_by_kind", kinds}, {"http_exchanges", exchanges},
+  json stats = {{"kind", "stats"}, {"events", events_seen}, {"events_by_kind", kinds}, {"http_exchanges", exchanges},
                       {"sql_messages", sql_messages}, {"file_events", file_events}, {"tls_hellos", tls_hellos}, {"events_dropped_ring_full", dropped}, {"bytes_not_copied", not_copied},
                       {"streams_desynced", desyncs}};
+  if (made_by) stats["made_by"] = optum_observe::made_by_stats();
   if (!selftest_mode) std::cout << stats.dump() << std::endl;
   std::cerr << "optum-observe: " << stats.dump() << "\n";  // also here, so stopping the pipe can't lose it
   ring_buffer__free(rb);
+  optum_observe::made_by_stop();
   for (auto* l : links) bpf_link__destroy(l);
   observe_bpf__destroy(skel);
   return 0;

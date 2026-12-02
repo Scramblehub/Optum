@@ -30,6 +30,7 @@ the n8n process's requests to the flow step running when each was written (made_
 graph with the n8n adapter's steps (optum graph --adapter Core/adapters/n8n/optum_n8n.py).
 """
 import argparse
+import base64
 import collections
 import json
 import os
@@ -60,6 +61,38 @@ def unescape(s):
             out += s[i].encode("latin-1", "replace")
             i += 1
     return bytes(out)
+
+
+def escape(raw):
+    """Bytes as bpftrace's %r prints them (unescape's inverse): printable ASCII as is, the rest \\xNN."""
+    return "".join(chr(c) if 32 <= c < 127 and c != 92 else f"\\x{c:02x}" for c in raw)
+
+
+def from_observer(d, maps, printfs):
+    """One line of optum-observe --made-by (Core/observe/made_by.hpp) into what made_by.bt's output
+    gives: its records and maps. Transitional, until this converter moves into the C++ core."""
+    k = d["kind"]
+    if k == "made_by.write":
+        pid, tid, ns = d["pid"], d["tid"], d["ns"]
+        (la, lp), (ra, rp) = d["local"], d["remote"]
+        raw = base64.b64decode(d["bytes"])
+        printfs.append(f"MADEBY {d['lang']} {pid} {tid} {ns} {d['fd']} {la} {lp} {ra} {rp} {escape(raw)}")
+        for i, f in enumerate(d["stack"]):
+            maps.setdefault("@stack", {})[f"{pid},{tid},{ns},{i}"] = f
+        if d["lang"] == "py":
+            maps.setdefault("@wctx", {})[f"{pid},{ns}"] = d["ctx"]
+    elif k == "made_by.connect":
+        pid, fd = d["pid"], d["fd"]
+        addr, port = d["remote"]
+        maps.setdefault("@peer", {})[f"{pid},{fd}"] = [port, addr]
+        cs = maps.setdefault("@cstack", {})
+        for key in [x for x in cs if x.startswith(f"{pid},") and x.split(",")[2] == str(fd)]:
+            del cs[key]  # a new connection on this descriptor: the old one's stack is gone
+        for i, f in enumerate(d["stack"]):
+            cs[f"{pid},{d['tid']},{fd},{i}"] = f
+    elif k == "made_by.name" and d["lang"] == "py":
+        maps.setdefault("@pyq", {})[str(d["addr"])] = d["name"]
+        maps.setdefault("@pyf", {})[str(d["addr"])] = d["file"]
 
 
 def package_base(root):
@@ -95,6 +128,8 @@ def main():
             maps.update(d["data"])
         elif d.get("type") == "printf":
             printfs.append(d["data"])
+        elif str(d.get("kind", "")).startswith("made_by."):
+            from_observer(d, maps, printfs)
     # Each record one line: "MADEBY lang pid tid time fd la lp ra rp " and the bytes written.
     records = []
     for p in printfs:
