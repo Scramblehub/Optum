@@ -296,11 +296,15 @@ double epoch_seconds(const std::string& t) {
   return static_cast<double>(days) * 86400.0 + h * 3600.0 + mi * 60.0 + sec;
 }
 
+// A value read from an id field (id, order_id, an RPC's result) as an id: a number, or a short token
+// with a digit and no spaces (SO00012, INV-2026-0001, a UUID: the audit's W13).
 std::string id_text(const json& v) {
   if (v.is_number_integer()) return std::to_string(v.get<long long>());
   if (v.is_string()) {
     const auto& str = v.get_ref<const std::string&>();
-    if (!str.empty() && std::all_of(str.begin(), str.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) return str;
+    const bool token = !str.empty() && str.size() <= 64 &&
+                       std::all_of(str.begin(), str.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_' || ch == '.'; });
+    if (token && std::any_of(str.begin(), str.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) return str;
   }
   return "";
 }
@@ -568,10 +572,16 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
   // first (orders, then tickets, say). Each gets its own workflow: its cases, their steps, what was
   // made for them. A kind whose records were mostly made for another kind's cases (an invoice per
   // order) is marked part of it.
+  // As many records: the kind seen first (an order comes before the invoice made for it).
+  std::map<std::string, double> first_seen;
+  for (const auto& e : events)
+    if (!first_seen.count(e.resource_key) || e.at < first_seen[e.resource_key]) first_seen[e.resource_key] = e.at;
   std::vector<std::string> kinds;
   for (const auto& [k, ids] : lifecycle_records) kinds.push_back(k);
-  std::stable_sort(kinds.begin(), kinds.end(),
-                   [&](const std::string& a, const std::string& b) { return lifecycle_records[a].size() > lifecycle_records[b].size(); });
+  std::stable_sort(kinds.begin(), kinds.end(), [&](const std::string& a, const std::string& b) {
+    const auto na = lifecycle_records[a].size(), nb = lifecycle_records[b].size();
+    return na != nb ? na > nb : first_seen[a] < first_seen[b];
+  });
   // One kind's workflow, and the records it tied to its cases ("system|resource|id" -> case).
   auto workflow_of = [&](const std::string& case_key, std::map<std::string, std::string>& linked) -> ojson {
     ojson out = ojson::object();
@@ -610,9 +620,24 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
             const std::string id = id_text(v);
             if (case_ids.count(id)) by_field.insert(id);
           } else if (v.is_string()) {
+            const auto& str = v.get_ref<const std::string&>();
+            // A business-style id in text (SO00012, INV-2026-0001: letters and digits, five or more
+            // characters) that is exactly one of the cases' ids names it by itself: that distinctive,
+            // it can't be a count or a date.
+            for (std::size_t k = 0; k < str.size();) {
+              std::size_t j = k;
+              while (j < str.size() && (std::isalnum(static_cast<unsigned char>(str[j])) || str[j] == '-' || str[j] == '_')) ++j;
+              if (j > k) {
+                std::string tok = str.substr(k, j - k);
+                while (!tok.empty() && (tok.back() == '-' || tok.back() == '_')) tok.pop_back();
+                const bool letter = std::any_of(tok.begin(), tok.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); });
+                const bool digit = std::any_of(tok.begin(), tok.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); });
+                if (tok.size() >= 5 && letter && digit && case_ids.count(tok)) by_text.insert(tok);
+              }
+              k = j + 1;
+            }
             // A number in text names the case only when the case's own word comes right before it
             // ("order 41", "Order #41", "order: 41"): "batch 7" or "ref 2026-11" never does.
-            const auto& str = v.get_ref<const std::string&>();
             if (std::none_of(str.begin(), str.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); })) continue;
             std::string tok;
             std::size_t tok_start = 0;
