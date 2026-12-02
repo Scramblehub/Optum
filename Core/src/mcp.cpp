@@ -91,6 +91,15 @@ json mcp_handle(const McpServer& server, const json& msg) {
     for (const auto& t : server.tools)
       if (t.name == name) tool = &t;
     if (!tool) return rpc_error(id, -32602, "no tool named \"" + name + "\"");
+    // The intent is recorded before the call runs: if it can't be, nothing runs. The outcome is recorded
+    // after, under the same operation id; an intent with no outcome is an operation whose end is unknown
+    // (mcp_unfinished), never one reported as not having happened.
+    std::string op;
+    const std::string action = "mcp " + server.name + " " + name;
+    if (!server.audit_log.empty()) {
+      const json intent = audit_append(server.audit_log, server.actor, action + " (started)", server.subject, {{"arguments", args}});
+      op = intent["hash"].get<std::string>().substr(0, 16);
+    }
     json result;
     bool failed = false;
     try {
@@ -99,15 +108,48 @@ json mcp_handle(const McpServer& server, const json& msg) {
       result = std::string(e.what());
       failed = true;
     }
-    if (!server.audit_log.empty())
-      audit_append(server.audit_log, server.actor, "mcp " + server.name + " " + name, server.subject,
-                   {{"arguments", args}, {"failed", failed}, {"error", failed ? result : json()}});
+    if (!server.audit_log.empty()) {
+      try {
+        audit_append(server.audit_log, server.actor, action, server.subject,
+                     {{"op", op}, {"failed", failed}, {"error", failed ? result : json()}});
+      } catch (const std::exception& e) {
+        return rpc_error(id, -32603,
+                         "operation " + op + (failed ? " failed" : " ran") + ", but its outcome couldn't be recorded (" + e.what() +
+                             "): don't retry it before checking what it did");
+      }
+    }
     return {{"jsonrpc", "2.0"}, {"id", id}, {"result", text_result(result, failed)}};
   }
   return rpc_error(id, -32601, "no method \"" + method + "\"");
 }
 
+std::vector<json> mcp_unfinished(const std::filesystem::path& log) {
+  std::vector<json> started;
+  std::set<std::string> ended;
+  if (!std::filesystem::exists(log)) return started;
+  std::ifstream f(log);
+  for (std::string line; std::getline(f, line);) {
+    const json e = json::parse(line, nullptr, false);
+    if (!e.is_object() || !e.contains("action") || !e["action"].is_string()) continue;
+    const std::string a = e["action"].get<std::string>();
+    if (a.rfind("mcp ", 0) != 0) continue;
+    if (a.ends_with(" (started)")) started.push_back(e);
+    else if (e.contains("detail") && e["detail"].contains("op")) ended.insert(e["detail"]["op"].get<std::string>());
+  }
+  std::vector<json> out;
+  for (const auto& e : started) {
+    const std::string op = e["hash"].get<std::string>().substr(0, 16);
+    if (!ended.count(op))
+      out.push_back({{"op", op}, {"at", e.value("at", "")}, {"action", e["action"]}, {"arguments", e["detail"].value("arguments", json())}});
+  }
+  return out;
+}
+
 void mcp_serve(const McpServer& server, std::istream& in, std::ostream& out) {
+  if (!server.audit_log.empty())
+    for (const auto& u : mcp_unfinished(server.audit_log))
+      std::cerr << "optum mcp: operation " << u["op"].get<std::string>() << " (" << u["action"].get<std::string>() << ", "
+                << u["at"].get<std::string>() << ") started with no record of how it ended: check what it did\n";
   for (std::string line; std::getline(in, line);) {
     if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
     const json msg = json::parse(line, nullptr, false);

@@ -119,8 +119,18 @@ with tempfile.TemporaryDirectory() as d:
 
     v = run("audit", "verify", audit)
     entries = [json.loads(x) for x in open(audit)]
-    check(v.returncode == 0 and len(entries) == 14, f"every tool call in the audit chain, which verifies: {len(entries)}")
+    check(v.returncode == 0 and len(entries) == 28, f"every tool call in the audit chain, an intent and an outcome each, which verifies: {len(entries)} {v.stdout}{v.stderr}")
     check(sum(1 for e in entries if e.get("detail", {}).get("failed")) == 6, "the refusals are recorded as failed")
+
+    r = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--audit", os.path.join(stack, "audit.jsonl"), "--as", "x"], input="", capture_output=True, text=True)
+    check(r.returncode == 2 and "inside the stack" in r.stderr, f"an audit log inside the stack is refused: {r.stderr[-200:]}")
+
+    # An operation started with no outcome recorded (the process died mid-call) is listed when a session opens.
+    last = entries[-1]
+    lines = open(audit).read().splitlines()
+    open(audit, "w").write("\n".join(lines[:-1]) + "\n")  # drop the last outcome: its intent is left alone
+    r = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--branch", "polish/s1", "--audit", audit, "--as", "x"], input="", capture_output=True, text=True)
+    check("started with no record of how it ended" in r.stderr and last["action"] in r.stderr, f"an unfinished operation is listed: {r.stderr[-300:]}")
 
     open(os.path.join(stack, "sync", "service.py"), "a").write("# dirty\n")
     r = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--audit", audit, "--as", "x"], input="", capture_output=True, text=True)

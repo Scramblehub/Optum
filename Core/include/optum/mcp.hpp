@@ -1,7 +1,9 @@
 #pragma once
 // optum mcp: the Workshop's MCP servers (Model Context Protocol: JSON-RPC 2.0, one message per line
 // on stdin and stdout). Every tool call is appended to the audit chain (optum audit) with who made
-// it, the tool and its arguments.
+// it, the tool and its arguments: an intent before the call runs (if it can't be written, the call
+// doesn't run), and the outcome after, under the same operation id. If the outcome can't be written,
+// the caller is told the operation ran (or failed) and its id, never that it safely didn't happen.
 //
 // optum mcp setup: the set-up session, before generation (docs/answers.md). Tools:
 //   bridge, join, divide, merge   write a *proposed* workflow edit to the answers file, citing the
@@ -60,6 +62,11 @@ struct McpServer {
 // One message in, its answer out (null for a notification). Exposed for tests.
 nlohmann::json mcp_handle(const McpServer& server, const nlohmann::json& message);
 // The loop: reads lines from in until it closes, writes each answer as one line to out.
+// Operations whose intent is in the chain with no outcome: their end is unknown (the process died, or
+// the outcome couldn't be written). Each with its op id, when, the tool and its arguments. mcp_serve
+// lists them on stderr when it starts.
+std::vector<nlohmann::json> mcp_unfinished(const std::filesystem::path& audit_log);
+
 void mcp_serve(const McpServer& server, std::istream& in, std::ostream& out);
 
 struct McpSetupOptions {
