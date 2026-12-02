@@ -185,8 +185,9 @@ structures to name the function:
         a company's own router is named to the converter. Requests through any other router are
         credited to the nearest PHP function, often the database layer.
   \item TLS plaintext is read in OpenSSL; Go's own TLS library is next.
-  \item The language layers are prototypes in bpftrace and Python; they move into
-        \cmd{optum-observe} in C++.\planned
+  \item The language layers and the converter are in C++ now: \cmd{optum-observe --made-by} and
+        \cmd{optum made-by}. The bpftrace prototype and its Python converter stay only until the
+        tracers retire.
 \end{itemize}
 
 \begin{towrite}

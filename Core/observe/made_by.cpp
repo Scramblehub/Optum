@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cctype>
 #include <map>
 
 #include <cstring>
@@ -84,6 +85,52 @@ std::string b64(const uint8_t* p, size_t n) {
   return o;
 }
 
+bool starts_with(const std::string& s, const char* p) { return s.compare(0, strlen(p), p) == 0; }
+
+// What leaves the observer of each write: only what made-by needs to name what was reached. An HTTP
+// request keeps its method and path (not the query string, which can carry personal data) and its
+// Host header; a response, its status line; every other header (Authorization, cookies) is dropped.
+// SQL keeps its statement with each string literal blanked, at the same length (MySQL's packet
+// length still cuts it where it ends). The Node preload's marker names only the caller.
+std::string scrub(const uint8_t* p, size_t n) {
+  std::string raw(reinterpret_cast<const char*>(p), n);
+  static const char* methods[] = {"GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD ", "OPTIONS "};
+  bool request = false;
+  for (const char* m : methods) request = request || starts_with(raw, m);
+  if (request || starts_with(raw, "HTTP/1.")) {
+    const auto eol = raw.find("\r\n");
+    std::string line = raw.substr(0, eol);
+    if (request) {
+      const auto q = line.find('?');
+      if (q != std::string::npos) {
+        const auto sp = line.find(' ', q);
+        line = line.substr(0, q) + (sp == std::string::npos ? "" : line.substr(sp));
+      }
+    }
+    std::string out = line;
+    if (eol != std::string::npos) {
+      // The Host header, when it was captured whole.
+      std::string low = raw;
+      for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      const auto h = low.find("\r\nhost:");
+      const auto end = h == std::string::npos ? std::string::npos : raw.find("\r\n", h + 2);
+      out += "\r\n";
+      if (end != std::string::npos) out += "Host:" + raw.substr(h + 7, end - h - 7) + "\r\n";
+    }
+    return out;
+  }
+  if (starts_with(raw, "OPTUM-MADEBY1 ")) return raw.substr(0, raw.find('\n') + 1);
+  // SQL (Postgres 'Q'/'P', MySQL): string literals blanked, the length kept.
+  bool in = false;
+  for (size_t i = 5; i < raw.size(); ++i) {
+    if (raw[i] == '\'') in = !in;
+    else if (in) raw[i] = '?';
+  }
+  return raw;
+}
+
+std::string b64(const std::string& s) { return b64(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
+
 nlohmann::json stack(const uint64_t* f, uint32_t n) {
   auto s = nlohmann::json::array();
   for (uint32_t i = 0; i < n && i < kFrames; ++i) s.push_back(f[i]);
@@ -98,7 +145,7 @@ int on_event(void*, void* data, size_t size) {
     ++writes;
     std::cout << json({{"kind", "made_by.write"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
                        {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"build", e.build}, {"tls", e.tls == 1}, {"stack", stack(e.frames, e.nframes)},
-                       {"bytes", b64(e.bytes, std::min<uint32_t>(e.nbytes, kBytes))}})
+                       {"bytes", b64(scrub(e.bytes, std::min<uint32_t>(e.nbytes, kBytes)))}})
                      .dump()
               << "\n";
   } else if (kind == MB_CONNECT && size >= sizeof(Connect)) {

@@ -22,9 +22,10 @@ another does.
           syscalls, sockets, files,                        identity.hpp, tls_hello.hpp)
           TLS, process identity
               |
- Layer 2  high-level observer, "made-by"   Core/observe/made_by/
-          HTTP / SQL / file exchanges and                  made_by.bt (+ _keepalive, _tls, _asyncio,
-          the function that made each one;                 _stack.bt.in), made_by_to_trace.py
+ Layer 2  high-level observer, "made-by"   Core/observe/ (bpf/made_by.bpf.c, made_by.cpp:
+          HTTP / SQL / file exchanges and                  optum-observe --made-by) and the core's
+          the function that made each one;                 converter (Core/src/made_by.cpp: optum made-by);
+                                                           the bpftrace prototype in Core/observe/made_by/
           joined across processes into
           Optum's graph (sends_to, triggers,
           reads, writes)
@@ -55,7 +56,7 @@ Layer 1 says a process wrote a request. Made-by says **which function** made it,
 ends of each connection. At a socket write carrying an HTTP request or SQL statement it reads the
 thread's current stack (per language, layer 3), and at the read on the server side it reads the
 handler's. The address pair joins them. Output is edges `py:push_order -> http:POST /api/invoices ->
-js:routes/invoices.js#create`, written as an Optum graph (`made_by_to_trace.py --ir`) that
+js:routes/invoices.js#create`, written as an Optum graph (`optum made-by --ir`) that
 `optum merge` joins with the static graph. Edge kinds: `sends_to`, `triggers`, `reads`, `writes`.
 
 Status: done for Python and Node. `check_made_by.sh` 5 of 5 edges across processes and languages;
@@ -78,8 +79,20 @@ at each `call_soon` made by `create_task`, keyed by the task's context). Every b
 in the C++ observer. Fixtures with it: `check_made_by.sh` 5 of 5; `check_made_by_more.sh` keepalive
 3 of 3, tls 5 of 5, asyncio 6 of 6, fetch 3 of 3, preload 3 of 3; `check_made_by_php.sh` 6 of 6.
 Stack walks run as `bpf_loop` callbacks into a per-CPU scratch space (verified once, whatever their
-length), with each runtime's offsets passed in by the loader, never compiled in. Next: the test
-company with the C++ observer, then the converter in C++.
+length), with each runtime's offsets passed in by the loader, never compiled in.
+
+The converter is in the C++ core too: `optum made-by EVENTS --root DIR [--graph] [--v8-logs]
+[--n8n PID=LOG --clock S] [--php-build N] [--php-dispatcher Class::method] -o edges.json --ir
+observed.json` (`Core/src/made_by.cpp`, with the n8n and PHP layers), reading the observer's events
+directly. Every rule of `made_by_to_trace.py` carried over, in the same order of maker sources;
+one fix: a Postgres Parse message's query is its second field (the prototype took the last but
+one, which a parameter list or a cut capture moves). `tests/tools/check_made_by.py` covers each
+rule without root (CI); the fixtures above, with `MADE_BY_OBSERVER=1`, convert with it.
+
+What leaves the observer of each write is only what made-by needs: an HTTP request's method and
+path (no query string) and its Host header, a response's status line, SQL with each string literal
+blanked at the same length, the preload marker's caller. Authorization headers, cookies and query
+values are dropped before anything is written.
 Not covered: TLS libraries other than OpenSSL, statically linked or bundled OpenSSL, HTTP/2 inside TLS,
 Node requests queued behind `maxSockets`.
 
