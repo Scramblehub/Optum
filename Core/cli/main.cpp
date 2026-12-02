@@ -31,6 +31,7 @@
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/http.hpp"
+#include "optum/ledger.hpp"
 #include "optum/link.hpp"
 #include "optum/made_by.hpp"
 #include "optum/suite.hpp"
@@ -776,6 +777,26 @@ int main(int argc, char** argv) {
   link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::vector<std::string> ledger_invoices;
+  std::string ledger_dep, ledger_costs, ledger_pricing, ledger_from, ledger_to, ledger_format = "md";
+  int ledger_months = 6;
+  auto* ledger_cmd = app.add_subcommand("ledger", "The savings ledger: from real invoices, what was paid before against now, per tool retired");
+  ledger_cmd->footer(
+      "Example: optum ledger --invoices finance/2026.csv --deployment deployment.json --optum-costs optum-costs.json -f md\n"
+      "Invoices: an accounting export (CSV with a header, or JSON lines): vendor, invoice, date, period_start, period_end, amount,\n"
+      "currency (their usual names too). A system's \"vendor\" (else its name) matches; \"retired\" marks it gone. Each retired tool's\n"
+      "baseline is its average bill before it went; every figure names its invoices. --pricing prices the subscription from\n"
+      "complexity and size, capped below the old bill (docs/plans/end-goal-gaps.md, gap 3).");
+  ledger_cmd->add_option("--invoices", ledger_invoices, "Invoice exports (CSV or JSON lines); repeatable")->required();
+  ledger_cmd->add_option("--deployment", ledger_dep, "The deployment file (systems, their vendor and retired date)")->required();
+  ledger_cmd->add_option("--optum-costs", ledger_costs, "Optum's own monthly costs, each with its basis (JSON)");
+  ledger_cmd->add_option("--pricing", ledger_pricing, "The pricing rule and the measures it prices (JSON)");
+  ledger_cmd->add_option("--from", ledger_from, "First month shown, YYYY-MM");
+  ledger_cmd->add_option("--to", ledger_to, "Last month shown, YYYY-MM");
+  ledger_cmd->add_option("--baseline-months", ledger_months, "Months before retirement a baseline averages (default 6)");
+  ledger_cmd->add_option("-f,--format", ledger_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  ledger_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   optum::MadeByOptions mb_opts;
   std::string mb_events, mb_ir;
   int mb_php_build = -1;
@@ -1295,6 +1316,22 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*ledger_cmd) {
+      auto read = [](const std::string& f) {
+        std::ifstream in(f);
+        if (!in) throw optum::IrError(f + ": cannot open");
+        return nlohmann::json::parse(in);
+      };
+      optum::LedgerInputs li;
+      for (const auto& f : ledger_invoices) li.invoices.push_back(f);
+      li.deployment = read(ledger_dep);
+      if (!ledger_costs.empty()) li.optum_costs = read(ledger_costs);
+      if (!ledger_pricing.empty()) li.pricing = read(ledger_pricing);
+      li.from = ledger_from, li.to = ledger_to, li.baseline_months = ledger_months;
+      const auto r = optum::build_ledger(li);
+      if (ledger_format == "json") return write_text(r.dump(1) + "\n", out_path);
+      return write_text(optum::ledger_markdown(r), out_path);
     }
     if (*made_by_cmd) {
       std::ifstream in(mb_events);
