@@ -1644,7 +1644,8 @@ class Linker {
     if (!cs.first_arg) return;
     const auto url = p_.eval_str(m_, cs.scope, *cs.first_arg, 0);
     if (!url) return;
-    const std::string node_id = http_node_id(*url);
+    std::string node_id = http_node_id(*url);
+    if (node_id.empty()) node_id = frontends::relative_endpoint(*url);  // fetch("/api/orders"): the page's own server
     if (node_id.empty()) return;
     Node n = http_external_node(node_id, "js");
     const Confidence c = n.confidence;

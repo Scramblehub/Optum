@@ -30,6 +30,7 @@
 #include "optum/next.hpp"
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
+#include "optum/http.hpp"
 #include "optum/link.hpp"
 #include "optum/made_by.hpp"
 #include "optum/suite.hpp"
@@ -277,6 +278,7 @@ optum::Graph build_graph(const std::string& path, const std::vector<std::string>
     g.merge(x.graph);
   }
   optum::mark_names_in_binaries(g, d.root, d.files);
+  optum::join_routes(g);  // a call to a named host, joined to the app's route with the same path
   if (!quiet && g.nodes().empty()) {
     std::cerr << "optum: nothing to analyse under " << path
               << " (no Python, JS/TS, C or ELF files found); 'optum frontends " << path
@@ -1402,6 +1404,7 @@ int main(int argc, char** argv) {
     if (*merge) {
       optum::Graph merged;
       for (const auto& f : merge_files) merged.merge(load(f));
+      optum::join_routes(merged);
       merged.source = merge_files.size() == 1 ? merge_files[0] : "merged";
       return write_json(optum::to_json(merged), out_path, indent);
     }

@@ -90,6 +90,34 @@ inline std::string to_upper(std::string s) {
 
 // The `external` node for an HTTP endpoint whose id came from http_node_id. A "{}" in the id
 // (a variable part of the URL) makes it `inferred`, otherwise `exact`. Same rule in every frontend.
+// A relative URL ("/api/orders/{}?x=1"), as called from a page or a client of the same app: its
+// hostless endpoint id, "http:/api/orders/{}" (the same id a route declares); "" if it isn't one.
+inline std::string relative_endpoint(std::string_view url) {
+  if (url.empty() || url[0] != '/' || (url.size() > 1 && url[1] == '/')) return "";
+  std::string path(url.substr(0, url.find_first_of("?#")));
+  while (path.size() > 1 && path.back() == '/') path.pop_back();
+  return "http:" + path;
+}
+
+// A route's path as an endpoint id: its parameters (Flask's <id>, <int:id>; FastAPI's {id}) become
+// "{}", as the URLs calling it are templated.
+inline std::string route_endpoint(std::string_view path) {
+  std::string out;
+  for (std::size_t i = 0; i < path.size(); ++i) {
+    const char open = path[i];
+    if (open == '<' || open == '{') {
+      const auto close = path.find(open == '<' ? '>' : '}', i);
+      if (close != std::string_view::npos) {
+        out += "{}";
+        i = close;
+        continue;
+      }
+    }
+    out += open;
+  }
+  return relative_endpoint(out);
+}
+
 inline optum::Node http_external_node(std::string node_id, std::string frontend) {
   optum::Node n;
   n.kind = optum::NodeKind::External;
