@@ -621,6 +621,9 @@ int main(int argc, char** argv) {
   gen_cmd->add_option("-o,--out", gen_out, "Where the service goes");
   bool gen_test_bench = false;
   gen_cmd->add_flag("--test-bench", gen_test_bench, "Accept the test bench's approval (the test company only; a test-bench log only)");
+  std::string gen_language = "python";
+  gen_cmd->add_option("--language", gen_language, "python (default) or js: a Node service (REST and GraphQL systems, an event trigger)")
+      ->check(CLI::IsMember({"python", "js"}));
 
   // optum replay: recorded days through a candidate, against a mirror of the recordings.
   auto* replay_cmd = app.add_subcommand("replay", "Replay recorded days through a candidate service and compare it with the old component");
@@ -1078,6 +1081,7 @@ int main(int argc, char** argv) {
       for (const auto& s : gen_stores) gi.stores.emplace_back(s);
       gi.out = gen_out;
       gi.test_bench = gen_test_bench;
+      gi.language = gen_language;
       std::cout << optum::generate_service(gi).dump(indent) << "\n";
       return 0;
     }

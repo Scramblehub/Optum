@@ -1,0 +1,17 @@
+{
+ "name": "rest_json",
+ "language": "js",
+ "signature": "async function rest_json(method, url, { auth, body, params, headers })",
+ "origin": "in-house:optum",
+ "licence": "Optum's own code",
+ "sources": [],
+ "used_by": [
+  "generated JavaScript services (optum generate --language js; tests/tools/check_generate_js.py)"
+ ],
+ "evidence": [
+  "the same calls as the Python entry of the same name, proved by check_generate_js.py (Python and JavaScript services make the same calls)",
+  "no cases: it talks to another system, so it is proved by the drills and gates of the services that use it"
+ ],
+ "cases": 0,
+ "pure": false
+}
