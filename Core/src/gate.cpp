@@ -1,0 +1,235 @@
+// optum gate: the gate's checks on a generated service, as one command (gate.hpp).
+#include "optum/gate.hpp"
+
+#include <chrono>
+#include <fstream>
+#include <regex>
+#include <set>
+#include <sstream>
+
+#include "optum/check_service.hpp"
+#include "optum/ir.hpp"
+#include "optum/process.hpp"
+#include "optum/provenance.hpp"
+
+namespace optum {
+namespace {
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+using ojson = nlohmann::ordered_json;
+
+std::string read_all(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+ojson check(const char* name, const char* what, const ojson& findings, const std::string& not_run = "") {
+  ojson c = {{"check", name}, {"what", what}};
+  if (!not_run.empty()) {
+    c["status"] = "not run";
+    c["why"] = not_run;
+  } else {
+    c["status"] = findings.empty() ? "pass" : "fail";
+    c["findings"] = findings;
+  }
+  return c;
+}
+
+// A path expression as a template: "/orders/" + str(case_id) -> /orders/{}.
+std::string path_template(const std::string& expr) {
+  std::string out;
+  std::stringstream ss(expr);
+  static const std::regex literal(R"(^\s*(["'`])([^"'`]*)\1\s*$)");
+  for (std::string part; std::getline(ss, part, '+');) {
+    std::smatch m;
+    if (std::regex_match(part, m, literal)) out += m[2].str();
+    else out += "{}";
+  }
+  return out;
+}
+
+bool path_matches(const std::string& code, const std::string& plan) {
+  if (code == plan) return true;
+  // A plan path's parameters ({}, {id}, :id) match any segment.
+  std::vector<std::string> a, b;
+  for (auto [s, v] : {std::pair<const std::string*, std::vector<std::string>*>{&code, &a}, {&plan, &b}}) {
+    std::stringstream ss(s->substr(0, s->find('?')));
+    for (std::string seg; std::getline(ss, seg, '/');)
+      if (!seg.empty()) v->push_back(seg);
+  }
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const bool param = b[i].front() == '{' || b[i].front() == ':' || a[i].find("{}") != std::string::npos;
+    if (!param && a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+ojson gate(const GateInputs& in) {
+  const bool js = fs::exists(in.service / "service.js");
+  const fs::path code_file = in.service / (js ? "service.js" : "service.py");
+  if (!fs::exists(code_file) || !fs::exists(in.service / "plan.json")) throw IrError(in.service.string() + ": not a generated service (no service file or plan.json)");
+  const std::string code = read_all(code_file);
+  const json plan = json::parse(read_all(in.service / "plan.json"));
+  ojson checks = ojson::array();
+
+  // plan and provenance: from the provenance report.
+  ProvenanceInputs pi{in.service, in.stores, in.allowed_licences};
+  const ojson prov = provenance(pi);
+  ojson plan_f = ojson::array(), prov_f = ojson::array();
+  for (const auto& f : prov["findings"]) {
+    const std::string k = f["finding"].get<std::string>();
+    (k.find("plan") != std::string::npos ? plan_f : prov_f).push_back(f);
+  }
+  std::set<long> steps;
+  for (const auto& st : plan["steps"]) steps.insert(st["n"].get<long>());
+  static const std::regex step_in_code(R"(\br(\d+)\s*=)");
+  std::set<long> in_code;
+  for (auto it = std::sregex_iterator(code.begin(), code.end(), step_in_code); it != std::sregex_iterator(); ++it) in_code.insert(std::stol((*it)[1]));
+  for (const long n : in_code)
+    if (!steps.count(n)) plan_f.push_back({{"finding", "code for no plan step"}, {"step", n}});
+  checks.push_back(check("plan", "every plan step in the code, and nothing the plan doesn't have", plan_f));
+
+  // contracts: every write to a system is a plan step's operation.
+  std::vector<std::pair<std::string, std::string>> plan_ops;  // method, path
+  for (const auto& st : plan["steps"]) {
+    const std::string op = st.value("operation", "");
+    const auto sp = op.find(' ');
+    if (sp != std::string::npos) plan_ops.emplace_back(op.substr(0, sp), op.substr(sp + 1, op.find(' ', sp + 1) - sp - 1));
+  }
+  static const std::regex call(R"(call_(\w+)\(\s*["'](POST|PUT|PATCH|DELETE)["']\s*,\s*([^,)]+))");
+  ojson contract_f = ojson::array();
+  std::size_t line_no = 0;
+  std::istringstream lines(code);
+  for (std::string line; std::getline(lines, line);) {
+    ++line_no;
+    for (auto it = std::sregex_iterator(line.begin(), line.end(), call); it != std::sregex_iterator(); ++it) {
+      const std::string method = (*it)[2], path = path_template((*it)[3]);
+      bool ok = false;
+      for (const auto& [m, p] : plan_ops) ok = ok || (m == method && path_matches(path, p));
+      if (!ok)
+        contract_f.push_back({{"line", line_no}, {"system", (*it)[1].str()}, {"operation", method + " " + path},
+                              {"why", "a write no plan step has: the old glue never made it"}});
+    }
+  }
+  checks.push_back(check("contracts", "every write the code makes is one the plan has", contract_f));
+
+  // standards: the platform's idempotency, audit, transactions; migrations reversible.
+  ojson std_f = ojson::array();
+  if (code.find(".claim(") == std::string::npos) std_f.push_back({{"missing", "idempotency: no claim on the work's key"}});
+  if (code.find(".audit(") == std::string::npos) std_f.push_back({{"missing", "audit: nothing written to the audit"}});
+  if (code.find(".transaction(") == std::string::npos) std_f.push_back({{"missing", "transactions: no write in a transaction"}});
+  if (fs::is_directory(in.service / "migrations"))
+    for (const auto& e : fs::directory_iterator(in.service / "migrations")) {
+      const std::string n = e.path().filename().string();
+      if (n.ends_with(".up.sql") && !fs::exists(e.path().parent_path() / (n.substr(0, n.size() - 7) + ".down.sql")))
+        std_f.push_back({{"missing", "a migration's way down"}, {"migration", n}});
+    }
+  checks.push_back(check("standards", "the platform standards: idempotency, audit, transactions, reversible migrations", std_f));
+
+  // secrets and security: check-service, split by kind; personal data in code and fixtures.
+  CheckServiceInputs ci{in.service, in.allowed_modules};
+  const ojson sec = check_service(ci);
+  ojson secret_f = ojson::array(), danger_f = ojson::array();
+  for (const auto& f : sec["findings"]) (f["kind"] == "secret" ? secret_f : danger_f).push_back(f);
+  static const std::regex email(R"([A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,})");
+  for (const auto& e : fs::recursive_directory_iterator(in.service)) {
+    if (!e.is_regular_file()) continue;
+    const std::string name = e.path().filename().string();
+    if (name == "plan.json" || name == "answers.json" || name == "polish.jsonl") continue;  // the plan names fields, not people
+    const std::string ext = e.path().extension().string();
+    if (ext != ".py" && ext != ".js" && ext != ".json" && ext != ".jsonl" && ext != ".sql" && ext != ".csv") continue;
+    std::ifstream f(e.path());
+    std::size_t n = 0;
+    for (std::string l; std::getline(f, l);) {
+      ++n;
+      for (auto it = std::sregex_iterator(l.begin(), l.end(), email); it != std::sregex_iterator(); ++it) {
+        const std::string domain = (*it)[0].str().substr((*it)[0].str().find('@') + 1);
+        if (domain.ends_with("example.com") || domain.ends_with("example.org") || domain.ends_with(".invalid") || domain.ends_with(".test")) continue;
+        secret_f.push_back({{"file", fs::relative(e.path(), in.service).string()}, {"line", n}, {"rule", "personal-data"},
+                            {"why", "an email address in the code or its fixtures: personal data stays out of the source"}, {"text", "[masked]"}});
+      }
+    }
+  }
+  checks.push_back(check("secrets", "no keys, tokens or personal data in the code or its fixtures", secret_f));
+  checks.push_back(check("security", "no dangerous calls; every dependency reviewed", danger_f));
+
+  // syntax: the language's own compiler.
+  {
+    ojson syn = ojson::array();
+    std::string not_run;
+    for (const auto& e : fs::recursive_directory_iterator(in.service)) {
+      if (!e.is_regular_file()) continue;
+      const std::string ext = e.path().extension().string();
+      std::vector<std::string> argv;
+      if (ext == ".py") argv = {"python3", "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])", e.path().string()};
+      else if (ext == ".js") argv = {"node", "--check", e.path().string()};
+      else continue;
+      ProcessResult r;
+      try {
+        r = run_process(argv, "", std::chrono::seconds(60));
+      } catch (const IrError&) {
+        not_run = argv[0] + " isn't installed";
+        continue;
+      }
+      if (r.exit_code != 0) {
+        std::string err = r.err.size() > 400 ? r.err.substr(r.err.size() - 400) : r.err;
+        syn.push_back({{"file", fs::relative(e.path(), in.service).string()}, {"error", err}});
+      }
+    }
+    checks.push_back(check("syntax", "the language's compiler reads every file", syn, syn.empty() ? not_run : ""));
+  }
+
+  checks.push_back(check("provenance", "every store entry's origin and licence known; no vendor text across the wall", prov_f));
+
+  // replay: the report, when given.
+  if (in.replay_report.empty()) {
+    checks.push_back(check("replay", "every recorded case equivalent", ojson::array(), "no replay report given (optum replay run -f json, then --replay)"));
+  } else {
+    const json rr = json::parse(read_all(in.replay_report), nullptr, false);
+    if (rr.is_discarded() || !rr.contains("summary")) throw IrError(in.replay_report.string() + ": not a replay report (optum replay run -f json)");
+    ojson rf = ojson::array();
+    for (const auto& c : rr.value("cases", json::array()))
+      if (c.value("verdict", "") == "differs") rf.push_back({{"case", c.value("case", json()).dump()}, {"why", c.value("why", "")}});
+    if (rr["summary"].value("equivalent", 0) == 0 && rf.empty()) rf.push_back({{"why", "no case was equivalent: nothing replayed"}});
+    ojson c = check("replay", "every recorded case equivalent", rf);
+    c["summary"] = ojson::parse(rr["summary"].dump());
+    checks.push_back(c);
+  }
+  checks.push_back(check("hooks", "health, metrics and security events", ojson::array(), "the hooks aren't built yet: not checked, and not passed"));
+
+  bool passed = true;
+  for (const auto& c : checks) passed = passed && c["status"] != "fail";
+  ojson out = ojson::object();
+  out["service"] = in.service.string();
+  out["plan"] = prov["plan"];
+  out["passed"] = passed;
+  out["checks"] = checks;
+  out["on_failure"] = "back to Optum with the failure named: fix the generator, the store or the plan, and generate again; never the output by hand";
+  return out;
+}
+
+std::string gate_markdown(const ojson& r) {
+  std::ostringstream s;
+  s << "# Gate: " << r["service"].get<std::string>() << "\n\nPlan " << r["plan"].get<std::string>() << ": "
+    << (r["passed"].get<bool>() ? "**passed**" : "**failed**") << ".\n\n| Check | Status | |\n|---|---|---|\n";
+  for (const auto& c : r["checks"]) {
+    s << "| " << c["check"].get<std::string>() << " | " << c["status"].get<std::string>() << " | ";
+    if (c.contains("why")) s << c["why"].get<std::string>();
+    else if (!c["findings"].empty()) s << c["findings"].size() << " finding(s)";
+    else s << c["what"].get<std::string>();
+    s << " |\n";
+  }
+  for (const auto& c : r["checks"])
+    if (c.contains("findings") && !c["findings"].empty()) {
+      s << "\n## " << c["check"].get<std::string>() << "\n\n";
+      for (const auto& f : c["findings"]) s << "- " << f.dump() << "\n";
+    }
+  if (!r["passed"].get<bool>()) s << "\n" << r["on_failure"].get<std::string>() << ".\n";
+  return s.str();
+}
+
+}  // namespace optum

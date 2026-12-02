@@ -188,7 +188,7 @@ Each comes with its profile and grade.
 
 Managed IT's best-in-class services margin is about 49%. If each engagement needs heavy hand work,
 the subscription can't undercut the old bill and still pay. Missing, all already planned:
-- the gate as one command;
+- the gate as one command (built: `optum gate`);
 - the polish session;
 - the access plan generated;
 - stages run from the harness with approvals;

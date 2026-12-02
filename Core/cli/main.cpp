@@ -35,6 +35,7 @@
 #include "optum/check_service.hpp"
 #include "optum/request_check.hpp"
 #include "optum/mcp.hpp"
+#include "optum/gate.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -832,6 +833,20 @@ int main(int argc, char** argv) {
   mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
+  std::string gate_dir, gate_replay, gate_format = "md";
+  std::vector<std::string> gate_stores, gate_licences, gate_modules;
+  auto* gate_cmd = app.add_subcommand("gate", "The gate as one command: plan, contracts, standards, secrets, security, syntax, provenance, replay");
+  gate_cmd->footer(
+      "Example: optum gate generated/sync --store Core/store --replay replay-report.json\n"
+      "Exits 1 when a check fails: the service goes back to Optum with the failure named (docs/plans/polish-layer.md §1).");
+  gate_cmd->add_option("service", gate_dir, "The generated service's folder")->required();
+  gate_cmd->add_option("--store", gate_stores, "A function store (repeatable)");
+  gate_cmd->add_option("--allow-licence", gate_licences, "A licence fine for the customer's use (repeatable)");
+  gate_cmd->add_option("--allow", gate_modules, "A module to allow (repeatable)");
+  gate_cmd->add_option("--replay", gate_replay, "optum replay run's report (-f json)");
+  gate_cmd->add_option("-f,--format", gate_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  gate_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string rq_spec, rq_openapi, rq_format = "md";
   auto* rq_cmd = app.add_subcommand("check-requests", "Request-side contract check: the requests the company sends, against a vendor's new API version");
   rq_cmd->footer(
@@ -1491,6 +1506,18 @@ int main(int argc, char** argv) {
       server.subject = mcp_answers;
       optum::mcp_serve(server, std::cin, std::cout);
       return 0;
+    }
+    if (*gate_cmd) {
+      require_exists(gate_dir, "folder");
+      optum::GateInputs gi;
+      gi.service = gate_dir;
+      gi.stores = {gate_stores.begin(), gate_stores.end()};
+      gi.allowed_licences = gate_licences;
+      gi.allowed_modules = gate_modules;
+      gi.replay_report = gate_replay;
+      const auto r = optum::gate(gi);
+      const int rc = write_text(gate_format == "json" ? r.dump(1) + "\n" : optum::gate_markdown(r), out_path);
+      return rc ? rc : (r["passed"].get<bool>() ? 0 : 1);
     }
     if (*rq_cmd) {
       std::ifstream sf(rq_spec), of(rq_openapi);

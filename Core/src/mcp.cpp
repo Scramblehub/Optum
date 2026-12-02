@@ -10,6 +10,7 @@
 #include "optum/answers.hpp"
 #include "optum/audit.hpp"
 #include "optum/check_service.hpp"
+#include "optum/gate.hpp"
 #include "optum/process.hpp"
 #include "optum/provenance.hpp"
 #include "optum/infer.hpp"
@@ -313,29 +314,31 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      if (text.size() > 256 * 1024) throw IrError(rel + ": over 256 KB");
                      return text;
                    }});
-  tools.push_back({"gate", "The gate's checks on the stack as it is: the security check, and provenance for each generated service.",
+  tools.push_back({"gate", "The gate (optum gate) on each generated service in the stack, and the security check on the whole stack.",
                    {{"type", "object"}, {"properties", json::object()}},
                    [stack, stores = opt.stores](const json&) -> json {
-                       CheckServiceInputs ci;
-                       ci.dir = stack;
-                       const auto sec = check_service(ci);
-                       json prov = json::array();
-                       bool passed = sec["passed"].get<bool>();
-                       for (const auto& e : fs::recursive_directory_iterator(stack)) {
-                         if (e.path().filename() != "plan.json" || e.path().string().find("/.git/") != std::string::npos) continue;
-                         const fs::path dir = e.path().parent_path();
-                         if (!fs::exists(dir / "service.py") && !fs::exists(dir / "service.js")) continue;
-                         ProvenanceInputs pi;
-                         pi.service = dir;
-                         pi.stores = stores;
-                         const auto r = provenance(pi);
-                         passed = passed && r["findings"].empty();
-                         prov.push_back({{"service", fs::relative(dir, stack).generic_string()}, {"findings", json::parse(r["findings"].dump())}});
-                       }
-                       json secj = json::parse(sec.dump());
-                       secj.erase("dir");
-                       return {{"passed", passed}, {"security", secj}, {"provenance", prov},
-                               {"not_checked", "the structure check (graph before and after) isn't built yet: a rename must still be checked by the tests"}};
+                     CheckServiceInputs ci;
+                     ci.dir = stack;
+                     const auto sec = check_service(ci);
+                     bool passed = sec["passed"].get<bool>();
+                     json services = json::array();
+                     for (const auto& e : fs::recursive_directory_iterator(stack)) {
+                       if (e.path().filename() != "plan.json" || e.path().string().find("/.git/") != std::string::npos) continue;
+                       const fs::path dir = e.path().parent_path();
+                       if (!fs::exists(dir / "service.py") && !fs::exists(dir / "service.js")) continue;
+                       GateInputs gi;
+                       gi.service = dir;
+                       gi.stores = stores;
+                       const auto g = gate(gi);
+                       passed = passed && g["passed"].get<bool>();
+                       json r = json::parse(g.dump());
+                       r["service"] = fs::relative(dir, stack).generic_string();
+                       services.push_back(r);
+                     }
+                     json secj = json::parse(sec.dump());
+                     secj.erase("dir");
+                     return {{"passed", passed}, {"stack_security", secj}, {"services", services},
+                             {"not_checked", "the structure check (graph before and after) isn't built yet: a rename must still be checked by the tests"}};
                    }});
   tools.push_back({"test", "The stack's own tests, run in the stack.", {{"type", "object"}, {"properties", json::object()}},
                    [stack, cmd = opt.test_command](const json&) -> json {
