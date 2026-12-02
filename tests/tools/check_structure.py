@@ -2,7 +2,8 @@
 """optum structure (docs/plans/polish-layer.md §2): a polish change that only renames or moves leaves the
 graph the same apart from names and places. Python and JavaScript: functions renamed and one moved to
 another file come out the same, each rename and move listed; an endpoint changed, a new call to an
-outside system, or a call dropped is a behaviour change, with what's outside the code that is no
+outside system, a call dropped, the same endpoint called with another method (POST to PUT) or with
+other body fields is a behaviour change, with what's outside the code that is no
 longer, or newly, reached. Graph JSON files work as well as folders.
 
     check_structure.py OPTUM_BINARY"""
@@ -26,6 +27,12 @@ PY = {
     "endpoint": {"app.py": "import requests\n\ndef fetch_order(oid):\n    return requests.get('http://shop/orders/' + str(oid)).json()\n\n"
                            "def push_contact(order):\n    requests.post('http://crm/leads', json={'email': order['email']})\n\n"
                            "def run(oid):\n    o = fetch_order(oid)\n    push_contact(o)\n"},
+    "put": {"app.py": "import requests\n\ndef fetch_order(oid):\n    return requests.get('http://shop/orders/' + str(oid)).json()\n\n"
+                      "def push_contact(order):\n    requests.put('http://crm/contacts', json={'email': order['email']})\n\n"
+                      "def run(oid):\n    o = fetch_order(oid)\n    push_contact(o)\n"},
+    "fields": {"app.py": "import requests\n\ndef fetch_order(oid):\n    return requests.get('http://shop/orders/' + str(oid)).json()\n\n"
+                         "def push_contact(order):\n    requests.post('http://crm/contacts', json={'email': order['email'], 'phone': order['phone']})\n\n"
+                         "def run(oid):\n    o = fetch_order(oid)\n    push_contact(o)\n"},
     "dropped": {"app.py": "import requests\n\ndef fetch_order(oid):\n    return requests.get('http://shop/orders/' + str(oid)).json()\n\n"
                           "def push_contact(order):\n    requests.post('http://crm/contacts', json={'email': order['email']})\n\n"
                           "def run(oid):\n    o = fetch_order(oid)\n"},
@@ -70,6 +77,9 @@ with tempfile.TemporaryDirectory() as d:
           f"an endpoint changed: {r.get('outside_no_longer_reached')} {r.get('outside_newly_reached')}")
     rc, r = diff(dirs[("py", "before")], dirs[("py", "dropped")])
     check(rc == 1 and r.get("same") is False and not r.get("outside_newly_reached"), f"a call dropped (the same endpoints, another shape): {json.dumps(r)[:400]}")
+    for name, what in (("put", "POST to PUT on the same endpoint"), ("fields", "another field sent to the same endpoint")):
+        rc, r = diff(dirs[("py", "before")], dirs[("py", name)])
+        check(rc == 1 and r.get("same") is False and not r.get("outside_newly_reached"), f"{what}: a behaviour change: {json.dumps(r)[:400]}")
     rc, r = diff(dirs[("js", "before")], dirs[("js", "added")])
     check(rc == 1 and r.get("outside_newly_reached") == ["http:mail/send"], f"a new outside call: {r.get('outside_newly_reached')}")
 
