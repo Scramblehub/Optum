@@ -72,6 +72,13 @@ they don't.
 
 ### 3. A savings ledger the customer trusts
 
+*Built (2026-12-02): `optum ledger` (from real invoices: a CSV or JSON-lines export; baselines per
+retired tool naming their invoices; month by month, saved, Optum's costs with a risk margin, net and
+cumulative; findings for a tool billed after it was retired and a vendor nobody declared; the
+subscription priced from complexity and size, capped below the old bill, with the margin shown apart;
+two currencies refused). Left: reading invoices from a finance mailbox (PDFs), and contracts for
+renewal dates.*
+
 The subscription is priced from the old bill, so **the baseline is the trust anchor.** `optum cost`
 exists, but runs on illustrative prices. Missing:
 

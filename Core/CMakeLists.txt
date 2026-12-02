@@ -44,6 +44,7 @@ add_library(optum_core
   src/scorecard.cpp
   src/link.cpp
   src/made_by.cpp
+  src/ledger.cpp
   src/suite.cpp
   src/serve.cpp
   src/audit.cpp
