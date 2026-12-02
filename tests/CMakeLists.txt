@@ -374,6 +374,8 @@ if(Python3_FOUND AND GCC)
   add_test(NAME binary_merges_with_source
            COMMAND ${Python3_EXECUTABLE} ${TOOLS}/check_merge.py --optum $<TARGET_FILE:optum>
                    --source ${FIXTURES}/programs/c --binary ${CORPUS_DIR}/samples/O0/debug/multi --min-functions 9)
+  # Compressed debug sections (Go's; gcc -gz) give the same source ids as plain ones.
+  add_test(NAME binary_compressed_dwarf COMMAND ${Python3_EXECUTABLE} ${TOOLS}/check_compressed_dwarf.py $<TARGET_FILE:optum> ${GCC})
   add_test(NAME cli_disasm COMMAND optum disasm ${CORPUS_DIR}/samples/O2/stripped/multi)
   set_tests_properties(cli_disasm PROPERTIES PASS_REGULAR_EXPRESSION "\"to_function\"")
   # Binaries in a repo are untrusted input: mutated ones must never crash the frontend.
