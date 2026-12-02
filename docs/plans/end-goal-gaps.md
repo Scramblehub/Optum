@@ -51,6 +51,12 @@ customer owns the code and data; the offboarding plan), but nothing that proves 
 
 ### 2. Find the waste the customer doesn't know about (discovery)
 
+*Built (2026-12-02): `optum discover` (sign-in logs, expense and card exports, the egress host list
+and seat counts, matched to the vendor catalog: each tool's monthly cost and cadence, its next renewal
+estimated from the charges, its users and active users by team, never named, its unused seats and
+their cost, whether the deployment declares it; what the catalog doesn't know, listed to check).
+Left: admin APIs read directly (seats come as a file), invoices in a mailbox, contracts' notice periods.*
+
 Optum learns tools that are declared in the deployment file. But business units, not IT, control 81%
 of SaaS spend. Most of the waste is in tools nobody listed. Missing:
 

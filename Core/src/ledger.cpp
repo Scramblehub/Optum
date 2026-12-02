@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "optum/ir.hpp"
+#include "tabular.hpp"
 
 namespace optum {
 namespace {
@@ -52,10 +53,7 @@ std::string next_month(const std::string& m) {
   return b;
 }
 
-std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
+using tabular::lower;
 
 double money(double v) { return std::round(v * 100.0) / 100.0; }
 
@@ -65,71 +63,15 @@ struct Invoice {
   double amount = 0;
 };
 
-std::vector<std::string> csv_row(const std::string& line) {
-  std::vector<std::string> out;
-  std::string cur;
-  bool q = false;
-  for (std::size_t i = 0; i < line.size(); ++i) {
-    const char c = line[i];
-    if (q) {
-      if (c == '"' && i + 1 < line.size() && line[i + 1] == '"') cur += '"', ++i;
-      else if (c == '"') q = false;
-      else cur += c;
-    } else if (c == '"') {
-      q = true;
-    } else if (c == ',') {
-      out.push_back(cur), cur.clear();
-    } else if (c != '\r') {
-      cur += c;
-    }
-  }
-  out.push_back(cur);
-  return out;
-}
-
-// A column's name as compared: lower case, spaces and dashes as underscores ("Invoice Number" is
-// invoice_number).
-std::string column(std::string k) {
-  k = lower(k);
-  for (auto& c : k)
-    if (c == ' ' || c == '-') c = '_';
-  return k;
-}
-
-// A field by any of its usual names.
-std::string field(const json& r, std::initializer_list<const char*> names) {
-  for (const char* n : names)
-    for (const auto& [k, v] : r.items())
-      if (column(k) == n) return v.is_string() ? v.get<std::string>() : v.is_null() ? "" : v.dump();
-  return "";
-}
+using tabular::field;
 
 std::vector<Invoice> read_invoices(const std::vector<std::filesystem::path>& files, std::vector<std::string>& skipped) {
   std::vector<json> rows;
   std::vector<std::string> from;
   for (const auto& f : files) {
-    std::ifstream in(f);
-    if (!in) throw IrError(f.string() + ": cannot open");
-    std::string line;
-    std::vector<std::string> header;
-    bool csv = f.extension() == ".csv";
-    while (std::getline(in, line)) {
-      if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
-      if (csv) {
-        auto cells = csv_row(line);
-        if (header.empty()) {
-          header = cells;
-          continue;
-        }
-        json r = json::object();
-        for (std::size_t i = 0; i < header.size() && i < cells.size(); ++i) r[header[i]] = cells[i];
-        rows.push_back(r), from.push_back(f.filename().string());
-      } else {
-        json r = json::parse(line, nullptr, false);
-        if (r.is_object()) rows.push_back(r), from.push_back(f.filename().string());
-        else skipped.push_back(f.filename().string() + ": a line that isn't an invoice");
-      }
-    }
+    std::size_t bad = 0;
+    for (auto& r : tabular::read_rows(f, &bad)) rows.push_back(std::move(r)), from.push_back(f.filename().string());
+    for (std::size_t i = 0; i < bad; ++i) skipped.push_back(f.filename().string() + ": a line that isn't an invoice");
   }
   std::vector<Invoice> out;
   for (std::size_t i = 0; i < rows.size(); ++i) {
