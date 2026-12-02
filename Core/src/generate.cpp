@@ -1,4 +1,5 @@
 #include "optum/generate.hpp"
+#include "optum/check_service.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -546,6 +547,15 @@ ojson generate_js(const GenerateInputs& in, const std::vector<std::string>& who,
   report["store_entries"] = std::vector<std::string>(used.begin(), used.end());
   report["steps"] = plan["steps"].size();
   report["files"] = {"service.js", "migrations/0001_generated_drafts.up.sql", "migrations/0001_generated_drafts.down.sql", "plan.json", "answers.json"};
+  // The gate's security check, on what was just written: a finding stops here.
+  {
+    CheckServiceInputs ci;
+    ci.dir = in.out;
+    const auto sec = check_service(ci);
+    report["security"] = {{"passed", sec["passed"]}, {"findings", sec["findings"].size()}, {"not_checked", sec["not_checked"]}};
+    if (!sec["passed"].get<bool>())
+      throw IrError("generate: the service fails the security check (optum check-service " + in.out.string() + "):\n" + check_service_markdown(sec));
+  }
   return report;
 }
 
@@ -1140,6 +1150,15 @@ ojson generate_service(const GenerateInputs& in) {
   report["files"] = {"service.py", "migrations/0001_generated_drafts.up.sql", "migrations/0001_generated_drafts.down.sql",
                      "plan.json", "answers.json"};
   if (poll) report["files"].push_back("migrations/0002_generated_cursor.up.sql"), report["files"].push_back("migrations/0002_generated_cursor.down.sql");
+  // The gate's security check, on what was just written: a finding stops here.
+  {
+    CheckServiceInputs ci;
+    ci.dir = in.out;
+    const auto sec = check_service(ci);
+    report["security"] = {{"passed", sec["passed"]}, {"findings", sec["findings"].size()}, {"not_checked", sec["not_checked"]}};
+    if (!sec["passed"].get<bool>())
+      throw IrError("generate: the service fails the security check (optum check-service " + in.out.string() + "):\n" + check_service_markdown(sec));
+  }
   return report;
 }
 
