@@ -32,6 +32,7 @@
 #include "optum/scorecard.hpp"
 #include "optum/http.hpp"
 #include "optum/audit_report.hpp"
+#include "optum/check_service.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
 #include "optum/link.hpp"
@@ -779,6 +780,17 @@ int main(int argc, char** argv) {
   link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string cs_dir, cs_format = "md";
+  std::vector<std::string> cs_allow;
+  auto* cs_cmd = app.add_subcommand("check-service", "The gate's security check on a service's source: secrets, dangerous calls, dependencies");
+  cs_cmd->footer(
+      "Example: optum check-service generated/orders -f md\n"
+      "Python and JavaScript. Exits 1 on any finding. optum generate runs it on what it writes (docs/plans/end-goal-gaps.md, gap 6).");
+  cs_cmd->add_option("dir", cs_dir, "The service's folder")->required();
+  cs_cmd->add_option("--allow", cs_allow, "A module to allow beyond the standard library and the store's (repeatable)");
+  cs_cmd->add_option("-f,--format", cs_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  cs_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string ar_discovery, ar_model, ar_ledger, ar_company, ar_format = "md";
   int ar_days = 90;
   auto* ar_cmd = app.add_subcommand("audit-report", "Optum Audit as one document: tools, seats, usage, overlap, renewals, stages and their savings");
@@ -1353,6 +1365,14 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*cs_cmd) {
+      optum::CheckServiceInputs ci;
+      ci.dir = cs_dir;
+      ci.allowed_modules = cs_allow;
+      const auto r = optum::check_service(ci);
+      const int rc = write_text(cs_format == "json" ? r.dump(1) + "\n" : optum::check_service_markdown(r), out_path);
+      return rc ? rc : (r["passed"].get<bool>() ? 0 : 1);
     }
     if (*ar_cmd) {
       auto read = [](const std::string& f) {

@@ -158,7 +158,11 @@ paying customer:
 - **Insurance:** tech E&O and cyber cover, and a liability cap in the contract.
 - **Legal review of** the Data Act's switching rules and the Cyber Resilience Act for code Optum
   hands over or hosts. Also the terms of each SaaS observed ([ip-clean-room.md](ip-clean-room.md)).
-- **Generated code checked for security in the gate:**
+- **Generated code checked for security in the gate** (*built 2026-12-02: `optum check-service`, run by
+  `optum generate` on everything it writes; secrets, dangerous calls and unreviewed dependencies, in
+  Python and JavaScript; offline, so known vulnerabilities in dependencies aren't looked up, and flaws
+  that need data flow aren't seen. On the test company it flags one real case: the owned lists service
+  builds a delete's table and column names into SQL with an f-string*):
   - static analysis;
   - a dependency scan;
   - a secrets scan.
