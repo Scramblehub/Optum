@@ -64,6 +64,23 @@ for addr, n, sc, f in [(1 | q << 48, "dispatch", "Router", "/app/lib.php"), (2 |
 stmt = b"INSERT INTO invoices VALUES (1)"
 write("php", 30, 130, struct.pack("<I", len(stmt) + 1)[:3] + b"\0\x03" + stmt + b"FROM customers", [3 | q << 48, 2 | q << 48, 1 | q << 48],
       (CLI, 5002), (SRV, 3306), ctx=q)
+# Laravel: Route::run -> runController -> ControllerDispatcher::dispatch -> Controller::callAction (the
+# framework's) -> the action; the query made in the framework's database layer. The handler is the
+# first of the program's own frames below the dispatcher (not the framework's callAction, nor the
+# program's repository nearest the query).
+q2 = 9
+V = "/app/vendor/laravel/framework/src/Illuminate"
+for addr, n, sc, f in [(1 | q2 << 48, "run", "Illuminate\\Routing\\Route", V + "/Routing/Route.php"),
+                       (2 | q2 << 48, "runController", "Illuminate\\Routing\\Route", V + "/Routing/Route.php"),
+                       (3 | q2 << 48, "dispatch", "Illuminate\\Routing\\ControllerDispatcher", V + "/Routing/ControllerDispatcher.php"),
+                       (4 | q2 << 48, "callAction", "Illuminate\\Routing\\Controller", V + "/Routing/Controller.php"),
+                       (5 | q2 << 48, "store", "App\\Http\\Controllers\\OrderController", "/app/app/Http/Controllers/OrderController.php"),
+                       (6 | q2 << 48, "find", "App\\Repositories\\OrderRepository", "/app/app/Repositories/OrderRepository.php"),
+                       (7 | q2 << 48, "select", "Illuminate\\Database\\Connection", V + "/Database/Connection.php")]:
+    name("php", 31, addr, n, f, sc)
+stmt2 = b"select * from `orders` where `id` = ?"
+write("php", 31, 135, struct.pack("<I", len(stmt2) + 1)[:3] + b"\0\x03" + stmt2, [a | q2 << 48 for a in (7, 6, 5, 4, 3, 2, 1)],
+      (CLI, 5011), (SRV, 3306), ctx=q2)
 # asyncio: a task created by fetch_all writes from the event loop (Handle._run below: not the task's code).
 name("py", 40, 4, "Handle._run", "/usr/lib/python3.12/asyncio/events.py")
 name("py", 40, 5, "<module>", "/app/main.py")
@@ -124,6 +141,7 @@ with tempfile.TemporaryDirectory() as d:
             ("py:client.push_order", "sql:orders", "reads"): 1,
             ("py:client.push_order", "sql:invoices", "writes"): 1,
             ("php:InvoiceController::create", "sql:invoices", "writes"): 1,
+            ("php:App\\Http\\Controllers\\OrderController::store", "sql:orders", "reads"): 1,
             ("py:main.fetch_all", "http:api/items", "sends_to"): 1,
             ("js:client.js#pushRefund", "http:pay/refunds", "sends_to"): 1,
             ("n8n:wf1/Create invoice", "http:acct/jsonrpc", "writes"): 1,
@@ -138,7 +156,7 @@ with tempfile.TemporaryDirectory() as d:
             check(k in want, f"unexpected edge {k}")
         s = r["stats"]
         check(s.get("tls_retries_dropped") == 1, f"the failed TLS write isn't dropped: {s}")
-        check(s.get("php_by_the_routed_handler") == 1, f"PHP's handler rule: {s}")
+        check(s.get("php_by_the_routed_handler") == 2, f"PHP's handler rule: {s}")
         check(s.get("by_the_task_creating_stack") == 1 and s.get("by_the_preload") == 1 and s.get("n8n_by_the_running_step") == 1
               and s.get("by_the_connecting_stack") == 1 and s.get("by_the_go_round_trip") == 1, f"maker sources: {s}")
         check(r["unattributed"] == [{"to": "http:x/nobody", "count": 1}], f"unattributed: {r['unattributed']}")
