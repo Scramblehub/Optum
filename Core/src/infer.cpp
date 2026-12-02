@@ -364,10 +364,11 @@ struct GqlField {
   std::string alias, name;
 };
 
-// The operation type and the top-level fields of a GraphQL document (the first operation in it).
-// Strings and comments are skipped; arguments and sub-selections are stepped over; fragment spreads
-// at the top level are left out.
-std::pair<std::string, std::vector<GqlField>> graphql_fields(const std::string& q) {
+// The operation type and the top-level fields of a GraphQL document: the operation named `wanted`
+// (a request's operationName), else the first. Fragment definitions are passed over; strings and
+// comments are skipped; arguments and sub-selections are stepped over; fragment spreads at the top
+// level are left out.
+std::pair<std::string, std::vector<GqlField>> graphql_fields(const std::string& q, const std::string& wanted = "") {
   std::string kind = "query";
   std::size_t i = 0;
   auto skip_ws = [&] {
@@ -413,18 +414,41 @@ std::pair<std::string, std::vector<GqlField>> graphql_fields(const std::string& 
       ++i;
     }
   };
-  skip_ws();
-  if (i < q.size() && q[i] != '{') {
-    const std::string w = word();
-    if (w == "mutation" || w == "subscription" || w == "query") kind = w;
-    while (i < q.size() && q[i] != '{') {  // the operation's name, variables, directives
-      if (q[i] == '(') skip_group('(', ')');
-      else if (q[i] == '"') skip_string();
-      else ++i;
+  // The definitions, in order: the wanted operation's (or the first one's) selection set.
+  bool found = false;
+  while (!found) {
+    skip_ws();
+    if (i >= q.size()) return {kind, {}};
+    std::string k = "query", name;
+    if (q[i] != '{') {
+      const std::string w = word();
+      if (w.empty()) {
+        ++i;
+        continue;
+      }
+      if (w == "fragment") {  // a fragment definition: not an operation
+        while (i < q.size() && q[i] != '{') ++i;
+        if (i < q.size()) skip_group('{', '}');
+        continue;
+      }
+      if (w == "mutation" || w == "subscription" || w == "query") k = w;
+      skip_ws();
+      if (i < q.size() && (std::isalpha(static_cast<unsigned char>(q[i])) || q[i] == '_')) name = word();
+      while (i < q.size() && q[i] != '{') {  // variables, directives
+        if (q[i] == '(') skip_group('(', ')');
+        else if (q[i] == '"') skip_string();
+        else ++i;
+      }
     }
+    if (i >= q.size()) return {kind, {}};
+    if (!wanted.empty() && name != wanted) {
+      skip_group('{', '}');
+      continue;
+    }
+    kind = k;
+    found = true;
   }
   std::vector<GqlField> out;
-  if (i >= q.size()) return {kind, out};
   ++i;  // into the selection set
   while (true) {
     skip_ws();
@@ -608,12 +632,64 @@ ojson learn_spec_of(std::vector<const json*> recs) {
 
   for (const json* rp : recs) {
     const json& r = *rp;
-    // GraphQL: each top-level field of the document is an operation of its own.
+    // GraphQL: each top-level field of an operation is an operation of its own. A request carries one
+    // operation (a body with a query; a persisted query, a hash and no text; or the URL's query
+    // parameters, for GET), or a batch: an array of them, answered by an array in the same order.
     {
-      const json& body = member(r.at("request"), "body");
-      if (body.is_object() && member(body, "query").is_string() && r.at("method").get<std::string>() == "POST") {
-        const auto [kind, fields] = graphql_fields(body["query"].get<std::string>());
-        const json& data = member(member(r.at("response"), "body"), "data");
+      static const json kNull;
+      const json& rbody = member(r.at("request"), "body");
+      const json& rresp = member(r.at("response"), "body");
+      const std::string method = r.at("method").get<std::string>();
+      auto is_gql = [](const json& b) {
+        return b.is_object() && (member(b, "query").is_string() || member(member(b, "extensions"), "persistedQuery").is_object());
+      };
+      std::vector<std::pair<json, const json*>> docs;  // (an operation as sent, its answer)
+      if (method == "POST" && is_gql(rbody)) {
+        docs.emplace_back(rbody, &rresp);
+      } else if (method == "POST" && rbody.is_array() && !rbody.empty() && is_gql(rbody[0])) {
+        for (std::size_t k = 0; k < rbody.size(); ++k)
+          docs.emplace_back(rbody[k], rresp.is_array() && k < rresp.size() ? &rresp[k] : &kNull);
+      } else if (method == "GET") {
+        const json& qp = member(r, "query");
+        if (member(qp, "query").is_string() || member(qp, "extensions").is_string()) {
+          json b = json::object();
+          for (const char* k : {"query", "operationName"})
+            if (member(qp, k).is_string()) b[k] = qp[k];
+          for (const char* k : {"variables", "extensions"})  // JSON in the URL
+            if (member(qp, k).is_string()) {
+              json v = json::parse(qp[k].get<std::string>(), nullptr, false);
+              if (!v.is_discarded()) b[k] = v;
+            }
+          if (is_gql(b)) docs.emplace_back(std::move(b), &rresp);
+        }
+      }
+      bool handled = false;
+      for (const auto& [body, ansp] : docs) {
+        const json& whole = *ansp;
+        const std::string opname = member(body, "operationName").is_string() ? body["operationName"].get<std::string>() : "";
+        std::string kind;
+        std::vector<GqlField> fields;
+        bool persisted = false;
+        const json& data = member(whole, "data");
+        if (member(body, "query").is_string()) {
+          std::tie(kind, fields) = graphql_fields(body["query"].get<std::string>(), opname);
+        } else {
+          // A persisted query: no text, only its hash. Its fields are the answer's data keys (else its
+          // name), and whether it reads or writes is guessed from its name, and said to be.
+          persisted = true;
+          std::string n = opname;
+          for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          kind = "query";
+          for (const char* v : {"create", "update", "delete", "remove", "add", "set", "insert", "upsert", "cancel", "mark", "submit", "send", "post", "put"})
+            if (n.rfind(v, 0) == 0) kind = "mutation";
+          if (data.is_object())
+            for (const auto& [k, _] : data.items()) fields.push_back({k, k});
+          if (fields.empty()) {
+            const std::string hash = text_of(member(member(member(body, "extensions"), "persistedQuery"), "sha256Hash"));
+            const std::string nm = !opname.empty() ? opname : "persisted_" + hash.substr(0, 8);
+            fields.push_back({nm, nm});
+          }
+        }
         for (const auto& f : fields) {
           const std::string op = kind + " " + f.name;
           const json& answer = member(data, f.alias.c_str());
@@ -627,7 +703,8 @@ ojson learn_spec_of(std::vector<const json*> recs) {
             Op o;
             o.first = member(r, "started");
             o.resource = type;
-            o.endpoint = "POST " + template_path(r.at("path").get<std::string>()) + " (GraphQL " + kind + ")";
+            o.endpoint = method + " " + template_path(r.at("path").get<std::string>()) + " (GraphQL " + kind +
+                         (persisted ? ", persisted: no text, its kind guessed from its name" : "") + ")";
             o.gql_rank = 0;
             ops.emplace_back(op, std::move(o));
             it = std::prev(ops.end());
@@ -644,10 +721,12 @@ ojson learn_spec_of(std::vector<const json*> recs) {
           o.statuses[r.at("response").at("status").get<long long>()]++;
           o.last = member(r, "started");
           if (member(body, "variables").is_object()) fields_of(body["variables"], "", o.request);
-          // A GraphQL refusal comes back as HTTP 200, with the error in the body, its path naming the field.
-          for (const auto& e : member(member(r.at("response"), "body"), "errors")) {
+          // A GraphQL refusal comes back as HTTP 200, with the error in the body: its path names the
+          // field; an error with no path (a whole request refused: authentication, a bad document)
+          // refuses every field of it.
+          for (const auto& e : member(whole, "errors")) {
             const json& path = member(e, "path");
-            if (!path.is_array() || path.empty() || text_of(path[0]) != f.alias) continue;
+            if (path.is_array() && !path.empty() && text_of(path[0]) != f.alias) continue;
             const json& code = member(member(e, "extensions"), "code");
             o.errors[code.is_string() ? code.get<std::string>() : "error"]++;
           }
@@ -661,8 +740,9 @@ ojson learn_spec_of(std::vector<const json*> recs) {
           gid_statuses(answer, sts);
           for (const auto& [t, id, st] : sts) track(t, id, st);
         }
-        if (!fields.empty()) continue;
+        handled = handled || !fields.empty();
       }
+      if (handled) continue;
     }
     const auto call = rpc_call(r);
     std::string op;
