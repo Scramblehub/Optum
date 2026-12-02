@@ -267,6 +267,7 @@ if(Python3_FOUND)
   add_test(NAME business_ids COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_business_ids.py $<TARGET_FILE:optum>)
   add_test(NAME recording_memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_recording_memory.py $<TARGET_FILE:optum>)
   add_test(NAME workflow_reads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_workflow_reads.py $<TARGET_FILE:optum>)
+  add_test(NAME graphql_as_sent COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_graphql_more.py $<TARGET_FILE:optum>)
   add_test(NAME cost_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cost.py $<TARGET_FILE:optum>)
   # optum link on fresh test company data, scored against its ground truth (docs/link.md).
   add_test(NAME testco_link COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_link.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
