@@ -199,7 +199,14 @@ ojson gate(const GateInputs& in) {
     c["summary"] = ojson::parse(rr["summary"].dump());
     checks.push_back(c);
   }
-  checks.push_back(check("hooks", "health, metrics and security events", ojson::array(), "the hooks aren't built yet: not checked, and not passed"));
+  {
+    ojson hook_f = ojson::array();
+    for (const char* route : {"\"/health\"", "\"/ready\"", "\"/metrics\""})
+      if (code.find(route) == std::string::npos) hook_f.push_back({{"missing", std::string("the ") + route + " hook"}});
+    if (code.find(js ? "securityEvent(" : "security_event(") == std::string::npos) hook_f.push_back({{"missing", "security events"}});
+    if (code.find(js ? "logEvent(" : "log_event(") == std::string::npos) hook_f.push_back({{"missing", "structured logs"}});
+    checks.push_back(check("hooks", "health and readiness, metrics, structured logs and security events", hook_f));
+  }
 
   bool passed = true;
   for (const auto& c : checks) passed = passed && c["status"] != "fail";
