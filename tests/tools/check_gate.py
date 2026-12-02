@@ -2,7 +2,8 @@
 """optum gate (docs/plans/polish-layer.md §1): the gate as one command. A generated service, Python and
 JavaScript, passes (replay not run, and said so). Then each check is made to fail on its
 own: the plan changed after generation (plan), a write the plan doesn't have (contracts), the hooks gone, the claim
-gone and a migration without its way down (standards), an email address in a fixture (secrets), a
+gone and a migration without its way down (standards), the /health hook still in the source but
+dead (caught by running the service: hooks), an email address in a fixture (secrets), a
 syntax error (syntax); and a replay report with a case that differs fails, one where every case is
 equivalent passes.
 
@@ -52,6 +53,7 @@ with tempfile.TemporaryDirectory() as d:
         rc, cs, rep = status(out)
         check(rc == 0 and rep.get("passed") is True, f"{lang}: the generated service passes: {[(k, c['status']) for k, c in cs.items()]}")
         check(cs.get("replay", {}).get("status") == "not run", f"{lang}: replay not run, said so")
+        check(cs.get("hooks", {}).get("runtime") == "run", f"{lang}: the hooks were run and probed: {cs.get('hooks')}")
         check(all(cs.get(k, {}).get("status") == "pass" for k in ("plan", "contracts", "standards", "secrets", "security", "provenance", "hooks")),
               f"{lang}: every check passes: {[(k, c['status']) for k, c in cs.items()]}")
 
@@ -94,6 +96,17 @@ with tempfile.TemporaryDirectory() as d:
     open(svc, "w").write(open(svc).read().replace('"/metrics"', '"/stats"'))
     rc, cs, _ = status(dst)
     check(rc == 1 and cs["hooks"]["status"] == "fail" and "/metrics" in json.dumps(cs["hooks"]), f"a hook missing: {cs['hooks']}")
+
+    # A hook in the source but dead: only running the service shows it.
+    for lang, live, dead in (("python", 'if self.path == "/health":', 'if self.path == "/health" and False:'),
+                             ("js", 'if (req.url === "/health")', 'if (req.url === "/health" && false)')):
+        dst, svc = broken(lang, "dead-hook")
+        code = open(svc).read()
+        check(live in code, f"{lang}: the health route to kill")
+        open(svc, "w").write(code.replace(live, dead, 1))
+        rc, cs, _ = status(dst)
+        check(rc == 1 and cs["hooks"]["status"] == "fail" and "/health" in json.dumps(cs["hooks"]["findings"]),
+              f"{lang}: a dead /health, its text still there: {cs['hooks']}")
 
     # Personal data in a fixture.
     dst, _ = broken("python", "secrets")

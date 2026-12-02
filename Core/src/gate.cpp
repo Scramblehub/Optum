@@ -24,6 +24,158 @@ std::string read_all(const fs::path& p) {
   return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+// The hooks, run: the service started on a stand-in platform (no database, no network but its own
+// port), in a clean environment (none of the operator's variables, so no secret of theirs reaches it),
+// and probed. It reports what it saw; the gate judges (hooks_run_findings).
+const char* kHookProbe = R"PY(
+import json, os, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+service, lang, event_path = sys.argv[1], sys.argv[2], sys.argv[3]
+PY_STUB = """
+import contextlib
+class ClaimLost(Exception):
+    pass
+class _Tx:
+    def execute(self, sql, params=None):
+        return None
+    def audit(self, *a, **k):
+        return None
+class _Claim:
+    done = False
+    busy = False
+    generation = 1
+    def finish(self, result, also=None):
+        if also:
+            also(_Tx())
+    def release(self, reason):
+        pass
+    def renew(self):
+        pass
+class Platform:
+    def __init__(self, *a, **k):
+        pass
+    def migrate(self, *a, **k):
+        return 0
+    @contextlib.contextmanager
+    def transaction(self, actor):
+        yield _Tx()
+    def claim(self, key, actor):
+        return _Claim()
+    def person(self, identity):
+        return "person:0000000000000000"
+"""
+JS_STUB = """
+class ClaimLost extends Error {}
+class Platform {
+  constructor() {}
+  async migrate() { return 0; }
+  async transaction(actor, fn) { return fn({ execute: async () => ({ rows: [] }), audit: async () => null }); }
+  async claim() { return { done: false, busy: false, generation: 1, finish: async (r, also) => (also ? also({ audit: async () => null }) : null), release: async () => null, renew: async () => null }; }
+  async draft() { return null; }
+}
+module.exports = { ClaimLost, Platform };
+"""
+out = {"started": False}
+with tempfile.TemporaryDirectory() as d:
+    open(os.path.join(d, "optum_platform.py"), "w").write(PY_STUB)
+    open(os.path.join(d, "optum_platform.js"), "w").write(JS_STUB)
+    os.makedirs(os.path.join(d, "node_modules", "pg"))
+    open(os.path.join(d, "node_modules", "pg", "index.js"), "w").write("class Pool {}\nmodule.exports = { Pool };\n")
+    try:
+        import importlib.util
+        if importlib.util.find_spec("requests") is None:
+            open(os.path.join(d, "requests.py"), "w").write("")
+    except Exception:
+        pass
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PORT": str(port), "SERVICE_DSN": "stand-in", "MODE": "shadow",
+           "OPTUM_PLATFORM": d, "OPTUM_PLATFORM_JS": os.path.join(d, "optum_platform.js"), "NODE_PATH": os.path.join(d, "node_modules"),
+           "PYTHONPATH": d, "PYTHONDONTWRITEBYTECODE": "1", "EVENT_AUTH": "gateway", "GATEWAY_ADDRESSES": "127.0.0.1"}
+    cmd = [sys.executable, "service.py"] if lang == "python" else ["node", "service.js"]
+    err = open(os.path.join(d, "stderr"), "w+")
+    try:
+        p = subprocess.Popen(cmd, cwd=service, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+    except OSError as e:
+        print(json.dumps({"not_run": f"{cmd[0]}: {e}"}))
+        sys.exit(0)
+    def fetch(method, path, body=None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method=method), timeout=10) as r:
+                return [r.status, r.read().decode("utf-8", "replace")[:4000]]
+        except urllib.error.HTTPError as e:
+            return [e.code, e.read().decode("utf-8", "replace")[:4000]]
+        except Exception as e:
+            return [0, type(e).__name__]
+    try:
+        for _ in range(150):
+            if p.poll() is not None:
+                break
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                out["started"] = True
+                break
+            except OSError:
+                time.sleep(0.1)
+        if out["started"]:
+            out["health"] = fetch("GET", "/health")
+            out["ready"] = fetch("GET", "/ready")
+            out["metrics"] = fetch("GET", "/metrics")
+            out["unknown"] = fetch("POST", "/optum-gate-unknown-path", b"{}")[0]
+            if event_path:
+                out["malformed"] = fetch("POST", event_path, b"{not json")[0]
+            time.sleep(0.3)
+    finally:
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        out["exit"] = p.returncode
+    err.seek(0)
+    text = err.read()
+    out["security_events"] = []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("kind") == "security":
+            out["security_events"].append(e.get("event"))
+    out["stderr_tail"] = text[-600:]
+print(json.dumps(out))
+)PY";
+
+ojson hooks_run_findings(const json& r, bool has_event_path) {
+  ojson f = ojson::array();
+  if (!r.value("started", false)) {
+    f.push_back({{"run", "the service didn't start (or didn't listen) on the stand-in platform"}, {"exit", r.value("exit", json())},
+                 {"stderr", r.value("stderr_tail", "")}});
+    return f;
+  }
+  auto status = [&](const char* k) { return r.contains(k) && r[k].is_array() ? r[k][0].get<int>() : r.value(k, 0); };
+  auto body = [&](const char* k) { return r.contains(k) && r[k].is_array() ? r[k][1].get<std::string>() : std::string(); };
+  const json health = json::parse(body("health"), nullptr, false);
+  if (status("health") != 200 || !health.is_object()) f.push_back({{"run", "GET /health didn't answer 200 with a JSON object"}, {"got", status("health")}});
+  const json ready = json::parse(body("ready"), nullptr, false);
+  if ((status("ready") != 200 && status("ready") != 503) || !ready.is_object() || !ready.contains("checks"))
+    f.push_back({{"run", "GET /ready didn't answer 200 or 503 with its checks"}, {"got", status("ready")}});
+  if (status("metrics") != 200 || body("metrics").find("optum_") == std::string::npos)
+    f.push_back({{"run", "GET /metrics didn't answer 200 with the service's metrics"}, {"got", status("metrics")}});
+  if (r.value("unknown", 0) != 404) f.push_back({{"run", "POST to an unknown path didn't answer 404"}, {"got", r.value("unknown", 0)}});
+  std::set<std::string> ev;
+  for (const auto& e : r.value("security_events", json::array()))
+    if (e.is_string()) ev.insert(e.get<std::string>());
+  if (!ev.count("unknown_path")) f.push_back({{"run", "no security event logged for the unknown path"}});
+  if (has_event_path) {
+    if (r.value("malformed", 0) != 400) f.push_back({{"run", "a malformed event didn't answer 400"}, {"got", r.value("malformed", 0)}});
+    if (!ev.count("malformed_event")) f.push_back({{"run", "no security event logged for the malformed event"}});
+  }
+  return f;
+}
+
 ojson check(const char* name, const char* what, const ojson& findings, const std::string& not_run = "") {
   ojson c = {{"check", name}, {"what", what}};
   if (!not_run.empty()) {
@@ -208,7 +360,35 @@ ojson gate(const GateInputs& in) {
       if (code.find(route) == std::string::npos) hook_f.push_back({{"missing", std::string("the ") + route + " hook"}});
     if (code.find(js ? "securityEvent(" : "security_event(") == std::string::npos) hook_f.push_back({{"missing", "security events"}});
     if (code.find(js ? "logEvent(" : "log_event(") == std::string::npos) hook_f.push_back({{"missing", "structured logs"}});
-    checks.push_back(check("hooks", "health and readiness, metrics, structured logs and security events", hook_f));
+    // The source holding the hooks' text isn't the hooks working: run the service and probe them.
+    std::string event_path;
+    if (feature) {
+      event_path = "/events";
+    } else if (fs::exists(in.service / "answers.json")) {
+      const json ans = json::parse(read_all(in.service / "answers.json"), nullptr, false);
+      if (ans.is_object() && ans.contains("trigger") && ans["trigger"].contains("event") && ans["trigger"]["event"].contains("path"))
+        event_path = ans["trigger"]["event"]["path"].get<std::string>();
+    }
+    std::string runtime = "run";
+    if (hook_f.empty()) {
+      ProcessResult pr;
+      try {
+        pr = run_process({"python3", "-I", "-c", kHookProbe, fs::absolute(in.service).string(), js ? "js" : "python", event_path}, "",
+                         std::chrono::seconds(90));
+      } catch (const IrError&) {
+        pr.exit_code = -1;
+      }
+      const json r = json::parse(pr.out, nullptr, false);
+      if (pr.exit_code != 0 || r.is_discarded()) runtime = "not run: python3 isn't available to probe it";
+      else if (r.contains("not_run")) runtime = "not run: " + r["not_run"].get<std::string>();
+      else
+        for (auto& x : hooks_run_findings(r, !event_path.empty())) hook_f.push_back(std::move(x));
+    } else {
+      runtime = "not run: the hooks' code is missing";
+    }
+    ojson c = check("hooks", "health and readiness, metrics, structured logs and security events: in the code, and answering when run", hook_f);
+    c["runtime"] = runtime;
+    checks.push_back(c);
   }
 
   bool passed = true;
