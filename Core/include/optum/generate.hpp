@@ -19,6 +19,7 @@ struct GenerateInputs {
   std::vector<std::filesystem::path> stores; // function stores (in-house entries win)
   std::filesystem::path out;                 // where the service goes
   bool test_bench = false;                   // accept the test bench's approvals (on a test-bench log only)
+  std::string language = "python";           // python, or js (Node: REST and GraphQL systems, an event trigger)
 };
 
 // The plan's hash as people approve it: optum audit approve LOG --stage plan:<target> --step <hash>.
