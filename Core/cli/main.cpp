@@ -38,6 +38,7 @@
 #include "optum/gate.hpp"
 #include "optum/structure.hpp"
 #include "optum/access_plan.hpp"
+#include "optum/monitors.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -835,6 +836,17 @@ int main(int argc, char** argv) {
   mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
+  std::string mon_specs, mon_format = "md";
+  std::vector<std::string> mon_services;
+  auto* mon_cmd = app.add_subcommand("monitors", "Proposed monitors for generated services, each threshold with its evidence");
+  mon_cmd->footer(
+      "Example: optum monitors --service testco/generated/orders --specs out/ -f prometheus -o rules.yml\n"
+      "A proposal: the customer chooses which to run and owns the alerts (docs/plans/services-for-teams.md).");
+  mon_cmd->add_option("--service", mon_services, "A generated service (repeatable)")->required();
+  mon_cmd->add_option("--specs", mon_specs, "optum infer's output folder: the recorded error rates and durations");
+  mon_cmd->add_option("-f,--format", mon_format, "md, json or prometheus")->check(CLI::IsMember({"md", "json", "prometheus"}))->capture_default_str();
+  mon_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string ap_dep, ap_stage, ap_format = "md";
   std::vector<std::string> ap_services;
   auto* ap_cmd = app.add_subcommand("access-plan", "The access Optum asks for, per phase, from the deployment and the stage's services (a proposal)");
@@ -1533,6 +1545,17 @@ int main(int argc, char** argv) {
       server.subject = mcp_answers;
       optum::mcp_serve(server, std::cin, std::cout);
       return 0;
+    }
+    if (*mon_cmd) {
+      optum::MonitorsInputs mi;
+      for (const auto& sv : mon_services) {
+        require_exists(sv, "folder");
+        mi.services.push_back(sv);
+      }
+      if (!mon_specs.empty()) require_exists(mon_specs, "folder");
+      mi.specs = mon_specs;
+      const auto r = optum::monitors(mi);
+      return write_text(mon_format == "json" ? r.dump(1) + "\n" : mon_format == "prometheus" ? optum::monitors_prometheus(r) : optum::monitors_markdown(r), out_path);
     }
     if (*ap_cmd) {
       std::ifstream df(ap_dep);

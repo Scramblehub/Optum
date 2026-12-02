@@ -353,6 +353,13 @@ OpenTelemetry export.*
 | audit export | the hash-chained audit, streamable, with its head published elsewhere so it can't be quietly rewritten | the platform's audit |
 
 **Proposed monitors**, each named with the evidence for its threshold:
+
+*Built (2026-12-02): `optum monitors --service S... --specs DIR` (`-f prometheus` writes a rules file):
+errors per kept system at twice the recorded rate (at least 1%), slowness at the recorded p95 (infer
+now keeps each operation's durations), failing cases, stuck claims, the /ready probe, the audit chain
+and each system's request contract as scheduled checks. Still to add: a step slower than its measured
+time (needs per-step metrics), sync staleness, sensitive-class reads; and the drill that proves each
+fires.*
 - an error rate above what the recordings showed;
 - a step slower than its measured time;
 - a sync link staler than its contract;
