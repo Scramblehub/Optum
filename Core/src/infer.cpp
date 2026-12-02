@@ -440,6 +440,7 @@ struct Op {
   std::string action, parent;
   std::map<std::string, long long> errors;  // GraphQL: refusals inside an HTTP 200, by their code
   int gql_rank = 0;                          // GraphQL: how sure the resource is (mutation_type)
+  std::vector<double> durations;             // each call's duration_ms, as recorded
 };
 
 // /invoices/{}/pay -> ("invoices", "pay", index of the id segment); empty when the path doesn't end
@@ -977,6 +978,7 @@ ojson learn_spec_of(std::vector<const json*> recs) {
           const json& client = member(r, "client");
           o.clients.add(truthy(client) ? text_of(client) : "unknown");
           o.statuses[r.at("response").at("status").get<long long>()]++;
+          if (member(r, "duration_ms").is_number()) o.durations.push_back(member(r, "duration_ms").get<double>());
           o.last = member(r, "started");
           if (member(body, "variables").is_object()) fields_of(body["variables"], "", o.request);
           // A GraphQL refusal comes back as HTTP 200, with the error in the body: its path names the
@@ -1042,6 +1044,7 @@ ojson learn_spec_of(std::vector<const json*> recs) {
     const json& client = member(r, "client");
     o.clients.add(truthy(client) ? text_of(client) : "unknown");
     o.statuses[r.at("response").at("status").get<long long>()]++;
+    if (member(r, "duration_ms").is_number()) o.durations.push_back(member(r, "duration_ms").get<double>());
     o.last = member(r, "started");
     const json& query = member(r, "query");
     if (query.is_object()) {
@@ -1131,6 +1134,12 @@ ojson learn_spec_of(std::vector<const json*> recs) {
     e["calls"] = o.calls;
     e["clients"] = clients;
     e["statuses"] = statuses;
+    if (!o.durations.empty()) {  // how long a call took, as recorded: the evidence for a slowness threshold
+      std::vector<double> d = o.durations;
+      std::sort(d.begin(), d.end());
+      auto at = [&](double q) { return d[std::min(d.size() - 1, static_cast<std::size_t>(q * static_cast<double>(d.size() - 1) + 0.5))]; };
+      e["duration_ms"] = {{"median", std::round(at(0.5) * 10) / 10}, {"p95", std::round(at(0.95) * 10) / 10}, {"max", std::round(d.back() * 10) / 10}};
+    }
     e["first_seen"] = ojson::parse(o.first.dump());
     e["last_seen"] = ojson::parse(o.last.dump());
     if (o.endpoint.find("(GraphQL") != std::string::npos) e["resource_from"] = o.parent;
