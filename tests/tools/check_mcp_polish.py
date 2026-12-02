@@ -4,7 +4,8 @@ as a client would. A generated service in a git repository; the session opens a 
 files leaves out secrets and recordings; structure compares the graph at the start with now; read serves code but not a secret; gate passes (security
 and provenance); write commits a rename with its reason on the working branch and logs it in the
 service's polish.jsonl (provenance then counts it); writes to the access policy, plan.json, a secret
-or outside the stack are refused; test runs the stack's tests; changes lists the session; main is
+or outside the stack are refused; a link inside the stack (to a folder or a file outside, or nested a
+folder down) is refused for reading and writing alike; test runs the stack's tests; changes lists the session; main is
 untouched; every call is in the audit chain.
 
     check_mcp_polish.py OPTUM_BINARY"""
@@ -51,6 +52,14 @@ with tempfile.TemporaryDirectory() as d:
     g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "generated")
     main_head = g("rev-parse", "main").strip()
     svc = open(os.path.join(stack, "sync", "service.py")).read()
+    # Links, untracked, pointing out of the stack.
+    outside = os.path.join(d, "outside")
+    os.makedirs(outside)
+    open(os.path.join(outside, "notes.txt"), "w").write("outside the stack\n")
+    os.symlink(outside, os.path.join(stack, "config"))
+    os.symlink(os.path.join(outside, "notes.txt"), os.path.join(stack, "sync", "peek.txt"))
+    os.makedirs(os.path.join(stack, "deep"))
+    os.symlink(outside, os.path.join(stack, "deep", "a"))
 
     audit = os.path.join(d, "audit.jsonl")
     call = lambda i, name, args=None: {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args or {}}}  # noqa: E731
@@ -69,7 +78,12 @@ with tempfile.TemporaryDirectory() as d:
             call(13, "changes"),
             call(14, "read", {"path": "recordings/shop.jsonl"}),
             call(15, "structure"),
-            call(16, "summary", {"note": "names only, one comment"})]
+            call(16, "summary", {"note": "names only, one comment"}),
+            call(17, "read", {"path": "config/notes.txt"}),
+            call(18, "read", {"path": "sync/peek.txt"}),
+            call(19, "read", {"path": "deep/a/notes.txt"}),
+            call(20, "write", {"path": "config/new.txt", "content": "x", "why": "x"}),
+            call(21, "write", {"path": "sync/peek.txt", "content": "x", "why": "x"})]
     p = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--branch", "polish/s1", "--test", sys.executable + " test_ok.py",
                         "--store", STORE, "--audit", audit, "--as", "Optum engineer"],
                        input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True, text=True, timeout=120)
@@ -101,6 +115,12 @@ with tempfile.TemporaryDirectory() as d:
     check(res(10).get("isError") and "inside the stack" in text(10), f"outside the stack isn't written: {text(10)}")
     check(res(11).get("isError") and "secret" in text(11), f"a secret isn't written: {text(11)}")
     check(not os.path.exists(os.path.join(d, "escape.txt")), "nothing written outside")
+    for i, what in ((17, "a folder link"), (18, "a file link"), (19, "a nested folder link")):
+        check(res(i).get("isError") and "link" in text(i) and "outside the stack" not in text(i), f"read through {what} refused: {text(i)}")
+    for i, what in ((20, "a folder link"), (21, "a file link")):
+        check(res(i).get("isError") and "link" in text(i), f"write through {what} refused: {text(i)}")
+    check(sorted(os.listdir(outside)) == ["notes.txt"] and open(os.path.join(outside, "notes.txt")).read() == "outside the stack\n",
+          "nothing written through a link")
     t = val(12) or {}
     check(t.get("passed") is True and "stack tests ran" in t.get("out", ""), f"the stack's tests ran: {t}")
     ch = val(13) or {}
@@ -119,8 +139,8 @@ with tempfile.TemporaryDirectory() as d:
 
     v = run("audit", "verify", audit)
     entries = [json.loads(x) for x in open(audit)]
-    check(v.returncode == 0 and len(entries) == 14, f"every tool call in the audit chain, which verifies: {len(entries)}")
-    check(sum(1 for e in entries if e.get("detail", {}).get("failed")) == 6, "the refusals are recorded as failed")
+    check(v.returncode == 0 and len(entries) == 19, f"every tool call in the audit chain, which verifies: {len(entries)}")
+    check(sum(1 for e in entries if e.get("detail", {}).get("failed")) == 11, "the refusals are recorded as failed")
 
     open(os.path.join(stack, "sync", "service.py"), "a").write("# dirty\n")
     r = subprocess.run([OPTUM, "mcp", "polish", "--stack", stack, "--audit", audit, "--as", "x"], input="", capture_output=True, text=True)
