@@ -18,10 +18,18 @@ PY=${PY_NAME:-agentpy3}
 W=$(mktemp -d)
 [ "$CASE" != tls ] || export MADE_BY_TLS=1
 [ "$CASE" != asyncio ] || export MADE_BY_ASYNCIO=1
-tools/lab/made_by_probe.sh ~/node20/bin/node "$PY" "${NODE_NAME:-agentnode}" > "$W/made_by.bt"
-sudo BPFTRACE_STRLEN=128 bpftrace -f json -o "$W/out.json" "$W/made_by.bt" 2> "$W/bt.err" &
-BT=$!
-sleep 12
+# MADE_BY_OBSERVER=1: the C++ observer's made-by layer (optum-observe --made-by-only) instead of bpftrace.
+if [ -n "${MADE_BY_OBSERVER:-}" ]; then
+  sudo build/release/Core/observe/optum-observe --made-by-only --comm "$PY" --comm "${NODE_NAME:-agentnode}" \
+    --node ~/node20/bin/node > "$W/out.json" 2> "$W/bt.err" &
+  BT=$!
+  sleep 3
+else
+  tools/lab/made_by_probe.sh ~/node20/bin/node "$PY" "${NODE_NAME:-agentnode}" > "$W/made_by.bt"
+  sudo BPFTRACE_STRLEN=128 bpftrace -f json -o "$W/out.json" "$W/made_by.bt" 2> "$W/bt.err" &
+  BT=$!
+  sleep 12
+fi
 cd "$W"
 PIDS=""
 case $CASE in
@@ -46,7 +54,7 @@ case $CASE in
 esac
 sleep 1
 [ -z "$PIDS" ] || kill $PIDS
-sudo pkill -INT -P $BT bpftrace || true
+sudo pkill -INT -P $BT bpftrace || sudo pkill -INT -P $BT optum-observe || true
 wait $BT 2>/dev/null || true
 cd - > /dev/null
 OPTUM=${OPTUM:-$HOME/optum/build/release/Core/optum}

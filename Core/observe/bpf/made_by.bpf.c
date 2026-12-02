@@ -7,6 +7,12 @@
 //   Python  the thread state, recorded at each frame evaluation (_PyEval_EvalFrameDefault; run with
 //           PYTHONPERFSUPPORT=1 so it is called per frame), gives the current frame and those below it;
 //           each code object is named once (its qualified name and file)
+//   Node    the frame-pointer walk, frames whose function has bytecode (SharedFunctionInfos, named by
+//           the converter from V8's code log), from the innermost JavaScript-to-C++ entry still live
+//           (else rbp): V8's own frames always chain, the C++ below may not (Alpine's musl build)
+//           Also the stack where each socket's libuv handle is made (HandleWrap's constructor, inside
+//           http.request()), at each URL parse (fetch's synchronous start), and at each uv_ref of a
+//           connected handle (a keep-alive socket handed to a new request); connect names the handle.
 //
 // Offsets come from the loader (struct config), per runtime version, never compiled in.
 #include "vmlinux.h"
@@ -23,7 +29,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define NAME_LEN 128
 #define FILE_LEN 256
 
-enum mb_kind { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3 };
+enum mb_kind { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4 };
+enum mb_at { AT_HANDLE = 1, AT_URL = 2, AT_REF = 3 };
 enum mb_lang { L_NONE = 0, L_PY = 1, L_JS = 2, L_PHP = 3 };
 
 struct mb_write {
@@ -38,10 +45,18 @@ struct mb_write {
 
 struct mb_connect {
   __u32 kind, lang, pid, tid;
-  __u64 ns, fd;
+  __u64 ns, fd, handle;        // handle: Node's libuv handle being connected (uv_tcp_connect), or 0
   __u32 addr;
   __u16 port, pad;
   __u32 nframes, pad2;
+  __u64 frames[FRAMES];
+};
+
+// A stack recorded away from a write (enum mb_at), keyed by what joins it to one later.
+struct mb_stack {
+  __u32 kind, lang, pid, tid;
+  __u64 ns, key;
+  __u32 at, nframes;
   __u64 frames[FRAMES];
 };
 
@@ -55,6 +70,46 @@ struct mb_name {
 // The runtimes' offsets, from the loader (made_by.cpp).
 #include "made_by_config.h"
 const volatile struct config cfg = {};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, JS_BUILDS);
+  __type(key, __u32);
+  __type(value, struct js_build);
+} js_builds SEC(".maps");
+
+// Node: each process's build (the cookie of the first of its uprobes to fire), each thread's live
+// JavaScript-to-C++ entries, handles being connected and handles connected.
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 16384);
+  __type(key, __u32);
+  __type(value, __u32);
+} js_pid_build SEC(".maps");
+
+#define ENTRIES 8
+struct js_entries {
+  __u32 n, pad;
+  __u64 sp[ENTRIES], fp[ENTRIES], ret[ENTRIES];
+};
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);
+  __type(value, struct js_entries);
+} js_entry SEC(".maps");
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);
+  __type(value, __u64);
+} js_connecting SEC(".maps");
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 262144);
+  __type(key, __u64);
+  __type(value, __u8);
+} js_connected SEC(".maps");
 
 struct {
   __uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -190,19 +245,72 @@ static long py_step(__u32 i, struct walk* w) {
   return 0;
 }
 
+struct jwalk {
+  __u64 fp;
+  __u32 n, b;
+};
+
+// One frame of the frame-pointer walk: kept when it is a JavaScript frame (its context slot a tagged
+// object, not a frame-type marker) whose function has bytecode.
+static long js_step(__u32 i, struct jwalk* w) {
+  if (!w->fp || w->n >= FRAMES) return 1;
+  __u32 b = w->b;
+  struct js_build* o = bpf_map_lookup_elem(&js_builds, &b);
+  __u32 z = 0;
+  struct scratch* s = bpf_map_lookup_elem(&mb_scratch, &z);
+  if (!o || !s) return 1;
+  if (rd(w->fp + o->fp_context) & 1) {
+    __u64 sfi = rd(rd(w->fp + o->fp_function) - o->tag + o->shared);
+    if (sfi && (rd(sfi - o->tag + o->function_data) & 1)) {
+      __u32 n = w->n;
+      if (n < FRAMES) s->frames[n] = sfi;
+      w->n = n + 1;
+    }
+  }
+  w->fp = rd(w->fp);
+  return 0;
+}
+
 // The current thread's stack in its own language, into the scratch space, innermost first; *lang
-// says which. Returns how many frames.
-static __noinline __u32 stack_of(__u32 pid, __u32* lang, __u64* ctx) {
+// says which. fp and sp: the user's registers where the program stopped. Returns how many frames.
+static __noinline __u32 stack_of(__u32 pid, __u64 fp, __u64 sp, __u32* lang, __u64* ctx) {
   __u64 id = bpf_get_current_pid_tgid();
-  __u64* ts = bpf_map_lookup_elem(&py_tstate, &id);
   *lang = L_NONE;
   *ctx = 0;
-  if (!ts || !*ts) return 0;
-  __u64 t = *ts;
-  *lang = L_PY;
-  *ctx = rd(t + cfg.py_tstate_context);
-  struct walk w = {.fr = rd(rd(t + cfg.py_tstate_cframe) + cfg.py_cframe_current), .pid = pid, .n = 0};
-  bpf_loop(WALK, py_step, &w, 0);
+  __u64* ts = bpf_map_lookup_elem(&py_tstate, &id);
+  if (ts && *ts) {
+    __u64 t = *ts;
+    *lang = L_PY;
+    *ctx = rd(t + cfg.py_tstate_context);
+    struct walk w = {.fr = rd(rd(t + cfg.py_tstate_cframe) + cfg.py_cframe_current), .pid = pid, .n = 0};
+    bpf_loop(WALK, py_step, &w, 0);
+    count(2);
+    return w.n < FRAMES ? w.n : FRAMES;
+  }
+  __u32* b = bpf_map_lookup_elem(&js_pid_build, &pid);
+  if (!b) return 0;
+  __u32 bi = *b;
+  struct js_build* o = bpf_map_lookup_elem(&js_builds, &bi);
+  if (!o) return 0;
+  *lang = L_JS;
+  // From the innermost JavaScript-to-C++ entry still live: its frame above the stack pointer now,
+  // its return address and function as they were (else it has returned and the slot was reused).
+  struct js_entries* en = bpf_map_lookup_elem(&js_entry, &id);
+  if (en) {
+    __u32 n = en->n;
+    for (int k = 0; k < ENTRIES; k++) {
+      if (n == 0 || n > ENTRIES) break;
+      n--;
+      __u32 at = n & (ENTRIES - 1);
+      __u64 f = en->fp[at];
+      if (f > sp && (rd(f + 8) ^ rd(f + o->fp_function)) == en->ret[at]) {
+        fp = f;
+        break;
+      }
+    }
+  }
+  struct jwalk w = {.fp = fp, .n = 0, .b = bi};
+  bpf_loop(48, js_step, &w, 0);
   count(2);
   return w.n < FRAMES ? w.n : FRAMES;
 }
@@ -227,7 +335,7 @@ static __always_inline struct sock* sock_of(__u64 fd) {
   return s ? BPF_CORE_READ(s, sk) : 0;
 }
 
-static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len) {
+static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len, __u64 fp, __u64 sp) {
   if (!buf || len == 0) return;
   __u8 b[6] = {};
   bpf_probe_read_user(b, sizeof(b), (const void*)buf);
@@ -258,7 +366,7 @@ static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len) {
   __u64 id = bpf_get_current_pid_tgid();
   __u32 lang = L_JS, nframes = 0;
   __u64 ctx = 0;
-  if (!marker) nframes = stack_of(id >> 32, &lang, &ctx);
+  if (!marker) nframes = stack_of(id >> 32, fp, sp, &lang, &ctx);
   struct mb_write* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
@@ -287,14 +395,20 @@ struct iov {
 
 // Where each socket connects (IPv4), and the stack that connected it: who made a request written
 // later from an event loop, with no function of the program on the stack.
-static __always_inline void on_connect(__u64 fd, __u64 sa) {
+static __always_inline void on_connect(__u64 fd, __u64 sa, __u64 fp, __u64 sp) {
   __u16 family = 0;
   bpf_probe_read_user(&family, sizeof(family), (const void*)sa);
   if (family != 2) return;
   __u64 id = bpf_get_current_pid_tgid();
+  __u64 handle = 0;
+  __u64* h = bpf_map_lookup_elem(&js_connecting, &id);
+  if (h) {
+    handle = *h;
+    bpf_map_delete_elem(&js_connecting, &id);
+  }
   __u32 lang = L_NONE;
   __u64 ctx = 0;
-  __u32 nframes = stack_of(id >> 32, &lang, &ctx);
+  __u32 nframes = stack_of(id >> 32, fp, sp, &lang, &ctx);
   struct mb_connect* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
@@ -305,6 +419,7 @@ static __always_inline void on_connect(__u64 fd, __u64 sa) {
   e->tid = (__u32)id;
   e->ns = bpf_ktime_get_ns();
   e->fd = fd;
+  e->handle = handle;
   __u16 port = 0;
   bpf_probe_read_user(&port, sizeof(port), (const void*)(sa + 2));
   e->port = __builtin_bswap16(port);
@@ -328,8 +443,9 @@ int BPF_PROG(mb_sys_enter, struct pt_regs* regs, long id) {
   if (id != NR_write && id != NR_writev && id != NR_sendto && id != NR_sendmsg && id != NR_connect) return 0;
   if (!in_scope()) return 0;
   __u64 a0 = BPF_CORE_READ(regs, di), a1 = BPF_CORE_READ(regs, si), a2 = BPF_CORE_READ(regs, dx);
+  __u64 fp = BPF_CORE_READ(regs, bp), sp = BPF_CORE_READ(regs, sp);
   if (id == NR_connect) {
-    on_connect(a0, a1);
+    on_connect(a0, a1, fp, sp);
     return 0;
   }
   // writev: the first buffer (the request or status line, or a statement); sendmsg: msg_iov[0]'s.
@@ -338,6 +454,118 @@ int BPF_PROG(mb_sys_enter, struct pt_regs* regs, long id) {
     bpf_probe_read_user(&v, sizeof(v), (const void*)(id == NR_writev ? a1 : rd(a1 + 16)));
     a1 = v.base, a2 = v.len;
   }
-  on_write(a0, a1, a2);
+  on_write(a0, a1, a2, fp, sp);
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------- Node
+
+static __always_inline void js_seen(struct pt_regs* ctx) {  // the process's build: the probe's cookie
+  __u32 pid = bpf_get_current_pid_tgid() >> 32;
+  if (bpf_map_lookup_elem(&js_pid_build, &pid)) return;
+  __u32 b = (__u32)bpf_get_attach_cookie(ctx);
+  bpf_map_update_elem(&js_pid_build, &pid, &b, BPF_NOEXIST);
+}
+
+static __always_inline void record_stack(struct pt_regs* ctx, __u32 at, __u64 key) {
+  __u64 id = bpf_get_current_pid_tgid();
+  __u32 lang = L_NONE;
+  __u64 pyctx = 0;
+  __u32 nframes = stack_of(id >> 32, PT_REGS_FP(ctx), PT_REGS_SP(ctx), &lang, &pyctx);
+  struct mb_stack* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
+  if (!e) {
+    count(0);
+    return;
+  }
+  e->kind = MB_STACK;
+  e->lang = lang;
+  e->pid = id >> 32;
+  e->tid = (__u32)id;
+  e->ns = bpf_ktime_get_ns();
+  e->key = key;
+  e->at = at;
+  e->nframes = nframes;
+  copy_frames(e->frames, nframes);
+  bpf_ringbuf_submit(e, 0);
+}
+
+// Where JavaScript calls into C++ (Node's bindings, V8's runtime): at the builtin's first instruction
+// rbp is still its JavaScript caller's frame. Entries at or below a new one's stack pointer have
+// returned. Each keeps the frame's return address and function (xor), which stay as they are while
+// it runs.
+SEC("uprobe")
+int js_enter(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  js_seen(ctx);
+  __u32 pid = bpf_get_current_pid_tgid() >> 32;
+  __u32* b = bpf_map_lookup_elem(&js_pid_build, &pid);
+  if (!b) return 0;
+  __u32 bi = *b;
+  struct js_build* o = bpf_map_lookup_elem(&js_builds, &bi);
+  if (!o) return 0;
+  __u64 id = bpf_get_current_pid_tgid();
+  struct js_entries zero = {};
+  struct js_entries* en = bpf_map_lookup_elem(&js_entry, &id);
+  if (!en) {
+    bpf_map_update_elem(&js_entry, &id, &zero, BPF_NOEXIST);
+    en = bpf_map_lookup_elem(&js_entry, &id);
+    if (!en) return 0;
+  }
+  __u64 sp = PT_REGS_SP(ctx), fp = PT_REGS_FP(ctx);
+  __u32 n = en->n;
+  for (int k = 0; k < ENTRIES; k++) {
+    if (n == 0 || n > ENTRIES) break;
+    if (en->sp[(n - 1) & (ENTRIES - 1)] > sp) break;
+    n--;
+  }
+  if (n > ENTRIES - 1) n = ENTRIES - 1;
+  en->sp[n & (ENTRIES - 1)] = sp;
+  en->fp[n & (ENTRIES - 1)] = fp;
+  en->ret[n & (ENTRIES - 1)] = rd(fp + 8) ^ rd(fp + o->fp_function);
+  en->n = n + 1;
+  return 0;
+}
+
+// node::HandleWrap::HandleWrap(env, object, handle, provider): every libuv-backed socket's wrapper,
+// made synchronously inside http.request(); the stack then, keyed by the handle.
+SEC("uprobe")
+int js_handle_wrap(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  js_seen(ctx);
+  record_stack(ctx, AT_HANDLE, PT_REGS_PARM4(ctx));
+  return 0;
+}
+
+// uv_tcp_connect(req, handle, ...): the connect system call on this thread right after gets its
+// descriptor; and the handle is an outgoing socket, whose later uv_refs are keep-alive reuses.
+SEC("uprobe")
+int js_tcp_connect(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  __u64 id = bpf_get_current_pid_tgid(), h = PT_REGS_PARM2(ctx);
+  __u8 one = 1;
+  bpf_map_update_elem(&js_connecting, &id, &h, BPF_ANY);
+  bpf_map_update_elem(&js_connected, &h, &one, BPF_ANY);
+  return 0;
+}
+
+// node::url::BindingData::Parse: fetch's synchronous start parses its URL while the caller is still
+// on the stack; the stack then, keyed by the time.
+SEC("uprobe")
+int js_url_parse(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  js_seen(ctx);
+  record_stack(ctx, AT_URL, bpf_ktime_get_ns());
+  return 0;
+}
+
+// uv_ref(handle) on a connected handle: socket.ref() as Agent.addRequest hands an idle keep-alive
+// socket to a new request, synchronously under the caller.
+SEC("uprobe")
+int js_uv_ref(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  __u64 h = PT_REGS_PARM1(ctx);
+  if (!bpf_map_lookup_elem(&js_connected, &h)) return 0;
+  js_seen(ctx);
+  record_stack(ctx, AT_REF, h);
   return 0;
 }

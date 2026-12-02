@@ -2,7 +2,13 @@
 #include "made_by.hpp"
 
 #include <bpf/bpf.h>
+#include <fcntl.h>
+#include <gelf.h>
+#include <libelf.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+#include <map>
 
 #include <cstring>
 #include <iostream>
@@ -14,7 +20,7 @@ namespace optum_observe {
 namespace {
 
 constexpr int kFrames = 24, kBytes = 160, kNameLen = 128, kFileLen = 256;
-enum : uint32_t { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3 };
+enum : uint32_t { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4 };
 
 struct Write {  // as made_by.bpf.c lays it out
   uint32_t kind, lang, pid, tid;
@@ -27,10 +33,16 @@ struct Write {  // as made_by.bpf.c lays it out
 };
 struct Connect {
   uint32_t kind, lang, pid, tid;
-  uint64_t ns, fd;
+  uint64_t ns, fd, handle;
   uint32_t addr;
   uint16_t port, pad;
   uint32_t nframes, pad2;
+  uint64_t frames[kFrames];
+};
+struct Stack {
+  uint32_t kind, lang, pid, tid;
+  uint64_t ns, key;
+  uint32_t at, nframes;
   uint64_t frames[kFrames];
 };
 struct Name {
@@ -42,7 +54,7 @@ struct Name {
 
 made_by_bpf* skel = nullptr;
 std::vector<bpf_link*> links;
-uint64_t writes = 0, connects = 0, names = 0;
+uint64_t writes = 0, connects = 0, names = 0, stacks = 0;
 
 const char* lang_name(uint32_t l) {
   switch (l) {
@@ -84,7 +96,15 @@ int on_event(void*, void* data, size_t size) {
     const auto& e = *static_cast<const Connect*>(data);
     ++connects;
     std::cout << json({{"kind", "made_by.connect"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
-                       {"remote", {e.addr, e.port}}, {"stack", stack(e.frames, e.nframes)}})
+                       {"remote", {e.addr, e.port}}, {"stack", stack(e.frames, e.nframes)}, {"handle", e.handle}})
+                     .dump()
+              << "\n";
+  } else if (kind == MB_STACK && size >= sizeof(Stack)) {
+    const auto& e = *static_cast<const Stack*>(data);
+    ++stacks;
+    static const char* at[] = {"", "handle", "url", "ref"};
+    std::cout << json({{"kind", "made_by.stack"}, {"at", e.at < 4 ? at[e.at] : "?"}, {"lang", lang_name(e.lang)}, {"pid", e.pid},
+                       {"tid", e.tid}, {"ns", e.ns}, {"key", e.key}, {"stack", stack(e.frames, e.nframes)}})
                      .dump()
               << "\n";
   } else if (kind == MB_NAME && size >= sizeof(Name)) {
@@ -100,6 +120,55 @@ int on_event(void*, void* data, size_t size) {
 }
 
 }  // namespace
+
+nlohmann::json v8_offsets(const std::string& binary) {
+  static const std::map<std::string, std::pair<std::string, int>> wanted = {
+      {"v8dbg_off_fp_function", {"fp_function", 0}},
+      {"v8dbg_off_fp_context_or_frame_type", {"fp_context", 0}},
+      {"v8dbg_class_JSFunction__shared__SharedFunctionInfo", {"shared", 0}},
+      {"v8dbg_class_SharedFunctionInfo__function_data__Object", {"function_data", 0}},
+      {"v8dbg_HeapObjectTag", {"heap_object_tag", 0}},
+      // V8 12.4 (Node 22) stopped publishing function_data (split in two in builds with V8's sandbox;
+      // Node builds without it, where the field is the slot before name_or_scope_info).
+      {"v8dbg_class_SharedFunctionInfo__name_or_scope_info__Tagged_Object_", {"function_data_fallback", -8}},
+  };
+  nlohmann::json out = nlohmann::json::object();
+  elf_version(EV_CURRENT);
+  const int fd = ::open(binary.c_str(), O_RDONLY);
+  if (fd < 0) return out;
+  Elf* elf = elf_begin(fd, ELF_C_READ, nullptr);
+  std::map<std::string, uint64_t> addr;
+  std::vector<GElf_Shdr> sections;
+  for (Elf_Scn* scn = nullptr; elf && (scn = elf_nextscn(elf, scn));) {
+    GElf_Shdr sh;
+    if (!gelf_getshdr(scn, &sh)) continue;
+    sections.push_back(sh);
+    if (sh.sh_type != SHT_SYMTAB && sh.sh_type != SHT_DYNSYM) continue;
+    Elf_Data* d = elf_getdata(scn, nullptr);
+    for (size_t i = 0; d && i < sh.sh_size / sh.sh_entsize; ++i) {
+      GElf_Sym sym;
+      if (!gelf_getsym(d, static_cast<int>(i), &sym)) continue;
+      const char* n = elf_strptr(elf, sh.sh_link, sym.st_name);
+      if (n && wanted.count(n)) addr[n] = sym.st_value;
+    }
+  }
+  for (const auto& [sym, a] : addr) {
+    for (const auto& sh : sections) {
+      if (sh.sh_type == SHT_NOBITS || a < sh.sh_addr || a >= sh.sh_addr + sh.sh_size) continue;
+      int32_t v = 0;
+      if (pread(fd, &v, sizeof v, static_cast<off_t>(sh.sh_offset + (a - sh.sh_addr))) == sizeof v)
+        out[wanted.at(sym).first] = v + wanted.at(sym).second;
+      break;
+    }
+  }
+  if (elf) elf_end(elf);
+  ::close(fd);
+  if (!out.contains("function_data") && out.contains("function_data_fallback")) out["function_data"] = out["function_data_fallback"];
+  out.erase("function_data_fallback");
+  for (const char* k : {"fp_function", "fp_context", "shared", "function_data", "heap_object_tag"})
+    if (!out.contains(k)) return nlohmann::json::object();
+  return out;
+}
 
 bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
   skel = made_by_bpf__open();
@@ -142,6 +211,43 @@ bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
     if (!u) std::cerr << "optum-observe: made-by: couldn't probe Python's frame evaluation in " << py << "\n";
     else links.push_back(u), std::cerr << "optum-observe: made-by: Python frames from " << py << "\n";
   }
+  // Node: each build's offsets (js_builds[i]) and its probes, cookie i.
+  uint32_t build = 0;
+  for (const auto& node : o.node) {
+    const auto off = v8_offsets(node);
+    if (off.empty()) {
+      std::cerr << "optum-observe: made-by: no V8 metadata in " << node << " (an official Node build has it)\n";
+      continue;
+    }
+    if (build >= JS_BUILDS) break;
+    js_build jb{off["fp_function"].get<int>(), off["fp_context"].get<int>(), off["shared"].get<int>(), off["function_data"].get<int>(), off["heap_object_tag"].get<int>(), 0};
+    bpf_map__update_elem(skel->maps.js_builds, &build, sizeof build, &jb, sizeof jb, BPF_ANY);
+    struct P {
+      bpf_program* prog;
+      const char* func;
+      bool needed;
+    };
+    const P probes[] = {
+        {skel->progs.js_enter, "Builtins_CallApiCallbackGeneric", false},
+        {skel->progs.js_enter, "Builtins_HandleApiCallOrConstruct", false},
+        {skel->progs.js_enter, "Builtins_CEntry_Return1_ArgvOnStack_BuiltinExit", false},
+        {skel->progs.js_enter, "Builtins_CEntry_Return1_ArgvOnStack_NoBuiltinExit", false},
+        {skel->progs.js_handle_wrap,
+         "_ZN4node10HandleWrapC2EPNS_11EnvironmentEN2v85LocalINS3_6ObjectEEEP11uv_handle_sNS_9AsyncWrap12ProviderTypeE", true},
+        {skel->progs.js_tcp_connect, "uv_tcp_connect", true},
+        {skel->progs.js_url_parse, "_ZN4node3url11BindingData5ParseERKN2v820FunctionCallbackInfoINS2_5ValueEEE", false},
+        {skel->progs.js_uv_ref, "uv_ref", true},
+    };
+    int here = 0;
+    for (const auto& p : probes) {
+      LIBBPF_OPTS(bpf_uprobe_opts, uo, .bpf_cookie = build, .func_name = p.func);
+      bpf_link* u = bpf_program__attach_uprobe_opts(p.prog, -1, node.c_str(), 0, &uo);
+      if (u) links.push_back(u), ++here;
+      else if (p.needed) std::cerr << "optum-observe: made-by: no " << p.func << " in " << node << "\n";
+    }
+    std::cerr << "optum-observe: made-by: Node frames from " << node << " (build " << build << ", " << here << " probes)\n";
+    ++build;
+  }
   const int fd = bpf_map__fd(skel->maps.mb_events);
   if (*rb) {
     if (ring_buffer__add(*rb, fd, on_event, nullptr) != 0) return false;
@@ -155,7 +261,7 @@ nlohmann::json made_by_stats() {
   uint64_t v[4] = {};
   if (skel)
     for (uint32_t k = 0; k < 4; ++k) bpf_map__lookup_elem(skel->maps.mb_stats, &k, sizeof k, &v[k], sizeof v[k], 0);
-  return {{"writes", writes}, {"connects", connects}, {"names", names}, {"dropped_ring_full", v[0]}, {"stacks_walked", v[2]}};
+  return {{"writes", writes}, {"connects", connects}, {"names", names}, {"stacks", stacks}, {"dropped_ring_full", v[0]}, {"stacks_walked", v[2]}};
 }
 
 void made_by_stop() {

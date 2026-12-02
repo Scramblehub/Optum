@@ -11,7 +11,7 @@ F="$PWD/tests/fixtures/observe-made-by"
 W=$(mktemp -d)
 # MADE_BY_OBSERVER=1: the C++ observer's made-by layer (optum-observe --made-by-only) instead of bpftrace.
 if [ -n "${MADE_BY_OBSERVER:-}" ]; then
-  sudo build/release/Core/observe/optum-observe --made-by-only --comm python3 --comm node > "$W/out.json" 2> "$W/bt.err" &
+  sudo build/release/Core/observe/optum-observe --made-by-only --comm python3 --comm node --node ~/node20/bin/node > "$W/out.json" 2> "$W/bt.err" &
   BT=$!
   sleep 3
 else

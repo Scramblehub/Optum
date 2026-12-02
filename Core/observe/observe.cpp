@@ -568,20 +568,21 @@ uint64_t cgroup_id(const std::string& path) {
 
 void usage() {
   std::cerr << "usage: optum-observe [--comm NAME]... [--cgroup NAME=PATH]... [--libssl PATH]... [--seconds N]\n"
-               "                     [--made-by | --made-by-only] [--python PATH]...\n"
+               "                     [--made-by | --made-by-only] [--python PATH]... [--node PATH]...\n"
                "  Scope (default-deny): processes named NAME, and the cgroups (containers) at PATH.\n"
                "  --libssl: the OpenSSL libraries to probe (default /lib/x86_64-linux-gnu/libssl.so.3; a container's\n"
                "            own is /proc/<pid>/root/usr/lib/x86_64-linux-gnu/libssl.so.3).\n"
                "  --made-by: also who made each request, in the program's own language (made_by.hpp); --made-by-only:\n"
                "            that layer alone. --python: a file holding CPython 3.12's frame evaluation (default\n"
-               "            /usr/bin/python3.12; a container's through /proc/<pid>/root/...).\n"
+               "            /usr/bin/python3.12; a container's through /proc/<pid>/root/...). --node: a Node binary\n"
+               "            (an official build: its symbols and V8 metadata), one per build in use.\n"
                "  Writes JSON lines to standard output only: plaintext. Pipe it to the converter.\n";
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::vector<std::string> comms, libssl, python;
+  std::vector<std::string> comms, libssl, python, node;
   bool made_by = false, layer1 = true;
   std::vector<std::pair<std::string, std::string>> cgroups;
   double seconds = 0;
@@ -628,6 +629,11 @@ int main(int argc, char** argv) {
     else if (a == "--made-by") made_by = true;
     else if (a == "--made-by-only") made_by = true, layer1 = false;
     else if (a == "--python") python.push_back(next());
+    else if (a == "--node") node.push_back(next());
+    else if (a == "--v8-offsets") {  // a Node binary's V8 offsets, as the made-by layer reads them (no eBPF)
+      std::cout << optum_observe::v8_offsets(next()).dump() << "\n";
+      return 0;
+    }
     else if (a == "--cgroup") {
       const std::string v = next();
       const auto eq = v.find('=');
@@ -747,6 +753,7 @@ int main(int argc, char** argv) {
     mo.comms = comms;
     for (const auto& [id, name] : cgroup_names) mo.cgroups.push_back(id);
     mo.python = python.empty() ? std::vector<std::string>{"/usr/bin/python3.12"} : python;
+    mo.node = node;
     if (!optum_observe::made_by_start(mo, &rb)) return 1;
   }
   if (selftest_mode) {

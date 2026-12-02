@@ -66,10 +66,14 @@ Moving into the C++ observer (`optum-observe --made-by`, `Core/observe/bpf/made_
 `made_by.cpp`), one language at a time; each step is checked with the same fixtures and converter
 (`MADE_BY_OBSERVER=1 tools/lab/check_made_by.sh`). Done: the write records (HTTP requests and
 responses, Postgres, MySQL, the Node preload's marker), each connection's two ends, the stack at
-connect, and Python's stack with its names: the fixture's 3 Python edges of 5, the same as bpftrace.
+connect, and Python's stack with its names; Node's stack (the frame-pointer walk from the innermost
+live JavaScript-to-C++ entry; V8's offsets read from the binary's own ELF symbols, one build per
+uprobe cookie, so different Node builds can run side by side), with the stacks at socket-handle
+creation, URL parse (fetch) and keep-alive reuse (uv_ref). Fixtures with the C++ observer:
+`check_made_by.sh` 5 of 5; `check_made_by_more.sh` keepalive 3 of 3, fetch 3 of 3, preload 3 of 3.
 Stack walks run as `bpf_loop` callbacks into a per-CPU scratch space (verified once, whatever their
-length), with each runtime's offsets passed in by the loader, never compiled in. Next: Node, PHP,
-then TLS, keep-alive and asyncio.
+length), with each runtime's offsets passed in by the loader, never compiled in. Next: PHP, then
+TLS and asyncio.
 Not covered: TLS libraries other than OpenSSL, statically linked or bundled OpenSSL, HTTP/2 inside TLS,
 Node requests queued behind `maxSockets`.
 
