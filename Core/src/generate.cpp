@@ -411,7 +411,7 @@ double secs(const std::string& t) {
 // Two people approved this plan (by hash), unexpired, in an intact audit log. Not used up: the same
 // approved plan may be generated again (it gives the same files).
 std::vector<std::string> approved_by(const fs::path& log, const std::string& subject, bool accept_test_bench,
-                                     bool& by_test_bench) {
+                                     bool& by_test_bench, bool any_time = false) {
   by_test_bench = false;
   const bool test_log = audit_is_test_bench(log);
   const AuditCheck c = audit_verify(log);
@@ -426,7 +426,7 @@ std::vector<std::string> approved_by(const fs::path& log, const std::string& sub
   for (std::string line; std::getline(in, line);) {
     const json e = json::parse(line);
     if (e.value("action", "") != "approve" || e.value("subject", "") != subject) continue;
-    if (secs(e["detail"].value("expires_at", "")) < secs(now)) continue;
+    if (!any_time && secs(e["detail"].value("expires_at", "")) < secs(now)) continue;
     const bool test = e["detail"].value("test_bench", false);
     if (test && !(accept_test_bench && test_log)) continue;  // the test bench's approver counts only on the test bench
     std::vector<std::string> who = e["detail"]["approvers"].get<std::vector<std::string>>();
@@ -800,7 +800,7 @@ ojson generate_service(const GenerateInputs& in) {
 
   // 1. Two people approved this exact plan.
   bool by_test_bench = false;
-  const auto who = approved_by(in.audit_log, subject, in.test_bench, by_test_bench);
+  const auto who = approved_by(in.audit_log, subject, in.test_bench, by_test_bench, in.approval_any_time);
   if (who.size() < 2) {
     throw IrError("generate: plan " + hash + " for " + target + " needs two people's approval (has " +
                   std::to_string(who.size()) + "):\n  optum audit approve " + in.audit_log.string() + " --stage plan:" + target +

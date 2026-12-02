@@ -799,7 +799,7 @@ int main(int argc, char** argv) {
                     "counsel reads them (docs/plans/ip-clean-room.md). Exits 1 while a system in scope has none recorded.");
   terms_cmd->add_option("deployment", terms_dep, "The deployment file")->required();
 
-  std::string pv_dir, pv_format = "md";
+  std::string pv_dir, pv_format = "md", pv_audit;
   std::vector<std::string> pv_stores, pv_licences;
   auto* pv_cmd = app.add_subcommand("provenance", "Where each part of a generated service comes from: plan step, evidence, store origin and licence");
   pv_cmd->footer(
@@ -809,6 +809,8 @@ int main(int argc, char** argv) {
   pv_cmd->add_option("service", pv_dir, "The generated service's folder")->required();
   pv_cmd->add_option("--store", pv_stores, "A function store (repeatable)");
   pv_cmd->add_option("--allow-licence", pv_licences, "A licence fine for the customer's use (repeatable)");
+  pv_cmd->add_option("--audit", pv_audit,
+                     "The audit log with the plan's approvals: generate the service again from them and compare it file by file");
   pv_cmd->add_option("-f,--format", pv_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   pv_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
@@ -895,7 +897,7 @@ int main(int argc, char** argv) {
   st_cmd->add_option("-f,--format", st_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   st_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
-  std::string gate_dir, gate_replay, gate_format = "md";
+  std::string gate_dir, gate_replay, gate_format = "md", gate_audit;
   std::vector<std::string> gate_stores, gate_licences, gate_modules;
   auto* gate_cmd = app.add_subcommand("gate", "The gate as one command: plan, contracts, standards, secrets, security, syntax, provenance, replay");
   gate_cmd->footer(
@@ -906,6 +908,7 @@ int main(int argc, char** argv) {
   gate_cmd->add_option("--allow-licence", gate_licences, "A licence fine for the customer's use (repeatable)");
   gate_cmd->add_option("--allow", gate_modules, "A module to allow (repeatable)");
   gate_cmd->add_option("--replay", gate_replay, "optum replay run's report (-f json)");
+  gate_cmd->add_option("--audit", gate_audit, "The audit log with the plan's approvals: provenance generates the service again and compares it");
   gate_cmd->add_option("-f,--format", gate_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   gate_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
@@ -1543,6 +1546,7 @@ int main(int argc, char** argv) {
       pi.service = pv_dir;
       for (const auto& st : pv_stores) pi.stores.push_back(st);
       pi.allowed_licences = pv_licences;
+      pi.audit_log = pv_audit;
       const auto r = optum::provenance(pi);
       const int rc = write_text(pv_format == "json" ? r.dump(1) + "\n" : optum::provenance_markdown(r), out_path);
       return rc ? rc : (r["findings"].empty() ? 0 : 1);
@@ -1644,6 +1648,7 @@ int main(int argc, char** argv) {
       gi.allowed_licences = gate_licences;
       gi.allowed_modules = gate_modules;
       gi.replay_report = gate_replay;
+      gi.audit_log = gate_audit;
       const auto r = optum::gate(gi);
       const int rc = write_text(gate_format == "json" ? r.dump(1) + "\n" : optum::gate_markdown(r), out_path);
       return rc ? rc : (r["passed"].get<bool>() ? 0 : 1);
