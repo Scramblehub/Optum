@@ -52,6 +52,7 @@ add_library(optum_core
   src/mcp.cpp
   src/gate.cpp
   src/structure.cpp
+  src/access_plan.cpp
   src/provenance.cpp
   src/suite.cpp
   src/serve.cpp

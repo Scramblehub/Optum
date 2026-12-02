@@ -37,6 +37,7 @@
 #include "optum/mcp.hpp"
 #include "optum/gate.hpp"
 #include "optum/structure.hpp"
+#include "optum/access_plan.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -834,6 +835,19 @@ int main(int argc, char** argv) {
   mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
+  std::string ap_dep, ap_stage, ap_format = "md";
+  std::vector<std::string> ap_services;
+  auto* ap_cmd = app.add_subcommand("access-plan", "The access Optum asks for, per phase, from the deployment and the stage's services (a proposal)");
+  ap_cmd->footer(
+      "Example: optum access-plan testco/deployment.json --service testco/generated/orders --stage \"stage 2\"\n"
+      "A proposal for the company's security team to review and apply in their own tools: Optum creates no identity\n"
+      "(docs/plans/access-and-permissions.md).");
+  ap_cmd->add_option("deployment", ap_dep, "The deployment file")->required();
+  ap_cmd->add_option("--service", ap_services, "A generated service of the stage (plan.json, answers.json) (repeatable)");
+  ap_cmd->add_option("--stage", ap_stage, "The stage's name, for the title");
+  ap_cmd->add_option("-f,--format", ap_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  ap_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string st_before, st_after, st_format = "md";
   auto* st_cmd = app.add_subcommand("structure", "The structure check: two versions of code equal apart from names and places (renames, moves)");
   st_cmd->footer(
@@ -1519,6 +1533,19 @@ int main(int argc, char** argv) {
       server.subject = mcp_answers;
       optum::mcp_serve(server, std::cin, std::cout);
       return 0;
+    }
+    if (*ap_cmd) {
+      std::ifstream df(ap_dep);
+      if (!df) throw optum::IrError(ap_dep + ": cannot open");
+      optum::AccessPlanInputs ai;
+      ai.deployment = nlohmann::json::parse(df);
+      for (const auto& sv : ap_services) {
+        require_exists(sv, "folder");
+        ai.services.push_back(sv);
+      }
+      ai.stage = ap_stage;
+      const auto r = optum::access_plan(ai);
+      return write_text(ap_format == "json" ? r.dump(1) + "\n" : optum::access_plan_markdown(r), out_path);
     }
     if (*st_cmd) {
       auto load_any = [&](const std::string& p) {
