@@ -20,6 +20,9 @@ else
   BT=$!
   sleep 12
 fi
+# The converter: the C++ core's (optum made-by) with the C++ observer; the Python prototype's with bpftrace.
+CONVERT="python3 Core/observe/made_by/made_by_to_trace.py"
+[ -z "${MADE_BY_OBSERVER:-}" ] || CONVERT="${OPTUM:-build/release/Core/optum} made-by"
 cd "$W"
 PYTHONPERFSUPPORT=1 python3 "$F/ledger.py" & L=$!
 ~/node20/bin/node --log-code "--logfile=$W/v8-%p.log" --no-logfile-per-isolate "$F/service.js" & S=$!
@@ -31,7 +34,7 @@ sudo pkill -INT -P $BT bpftrace || sudo pkill -INT -P $BT optum-observe || true
 wait $BT 2>/dev/null || true
 cd - > /dev/null
 build/release/Core/optum graph "$F" -q -o "$W/graph.json"
-python3 Core/observe/made_by/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json" 2>/dev/null
+$CONVERT "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json" 2>/dev/null
 python3 - "$W/edges.json" "$F/expected.json" <<'PY'
 import json, sys
 got = {(e["from"], e["to"], e["kind"], e["count"]) for e in json.load(open(sys.argv[1]))["edges"]}

@@ -31,6 +31,7 @@
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/link.hpp"
+#include "optum/made_by.hpp"
 #include "optum/suite.hpp"
 #include "optum/serve.hpp"
 #include "optum/ir.hpp"
@@ -769,6 +770,28 @@ int main(int argc, char** argv) {
   link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  optum::MadeByOptions mb_opts;
+  std::string mb_events, mb_ir;
+  int mb_php_build = -1;
+  auto* made_by_cmd = app.add_subcommand("made-by", "Who made each request: the observer's made-by events into edges from functions to what they reached");
+  made_by_cmd->footer(
+      "Example: sudo optum-observe --made-by-only --comm python3 --comm node --node $(command -v node) > events.jsonl\n"
+      "         optum made-by events.jsonl --root app/ --graph graph.json -o edges.json --ir observed.json\n"
+      "         optum merge graph.json observed.json -o merged.json\n"
+      "Edges: function -> http:/sql: (sends_to, reads, writes), endpoint -> its handler (triggers). Node functions are named\n"
+      "from V8's code log (--v8-logs: node --log-code --logfile=DIR/v8-%p.log) and the static graph (--graph).");
+  made_by_cmd->add_option("events", mb_events, "optum-observe's JSON lines (made_by.* events)")->required();
+  made_by_cmd->add_option("--root", mb_opts.root, "The program's own code")->required();
+  made_by_cmd->add_option("--v8-logs", mb_opts.v8_logs, "Node: a directory of V8 code logs, v8-<pid>.log");
+  made_by_cmd->add_option("--graph", mb_opts.graph, "The static graph of the same code (names JavaScript functions, n8n steps)");
+  made_by_cmd->add_option("--deployment", mb_opts.deployment, "Names a server by its port when its Host header wasn't captured");
+  made_by_cmd->add_option("--n8n", mb_opts.n8n, "PID=EVENTLOG: an n8n process and its event log (its n8n.node.* lines); repeatable");
+  made_by_cmd->add_option("--php-build", mb_php_build, "PHP: only the processes of this build (the order of optum-observe's --php, from 0)");
+  made_by_cmd->add_option("--php-dispatcher", mb_opts.php_dispatchers, "PHP: a router's dispatch frame, Class::method (the company's own); repeatable");
+  made_by_cmd->add_option("--clock", mb_opts.clock, "Wall clock minus the observer's monotonic clock, in seconds (n8n)");
+  made_by_cmd->add_option("--ir", mb_ir, "Also write the edges as an Optum graph, to merge with the static one");
+  made_by_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string suite_model, suite_recordings, suite_out;
   auto* suite_cmd = app.add_subcommand("suite", "The builder's suite: what the person building the screens needs, from what Optum learned");
   suite_cmd->footer(
@@ -1265,6 +1288,15 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*made_by_cmd) {
+      std::ifstream in(mb_events);
+      if (!in) throw optum::IrError(mb_events + ": cannot open");
+      if (mb_php_build >= 0) mb_opts.php_build = mb_php_build;
+      const auto r = optum::made_by(in, mb_opts);
+      if (!mb_ir.empty()) write_text(r.ir.dump(1) + "\n", mb_ir);
+      std::cerr << r.report["stats"].dump() << "\n";
+      return write_text(r.report.dump(1) + "\n", out_path);
     }
     if (*link_cmd) {
       auto read = [](const std::string& file) {

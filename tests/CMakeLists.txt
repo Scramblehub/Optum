@@ -238,6 +238,7 @@ if(Python3_FOUND)
   add_test(NAME company_answers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_answers.py $<TARGET_FILE:optum>)
   # A tool's own writes, from its event feed (docs/plans/saas-plateau.md).
   add_test(NAME infer_events COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_infer_events.py $<TARGET_FILE:optum>)
+  add_test(NAME made_by_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_made_by.py $<TARGET_FILE:optum>)
   add_test(NAME loop_back COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_loop_back.py $<TARGET_FILE:optum>)
   add_test(NAME console_page COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_console.py $<TARGET_FILE:optum>)
   add_test(NAME builders_suite COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_suite.py $<TARGET_FILE:optum>)

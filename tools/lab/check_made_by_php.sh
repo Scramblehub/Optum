@@ -41,6 +41,9 @@ else
   BT=$!
   sleep 12
 fi
+# The converter: the C++ core's (optum made-by) with the C++ observer; the Python prototype's with bpftrace.
+CONVERT="python3 Core/observe/made_by/made_by_to_trace.py"
+[ -z "${MADE_BY_OBSERVER:-}" ] || CONVERT="${OPTUM:-build/release/Core/optum} made-by"
 r() { docker exec optum-php-fixture-web curl -sf "$@" > /dev/null; }
 r localhost/customers; r -X POST localhost/invoices; r localhost/customers; r -X POST localhost/invoices
 r localhost/report.php
@@ -48,7 +51,7 @@ sleep 1
 sudo pkill -INT -P $BT bpftrace || sudo pkill -INT -P $BT optum-observe || true
 wait $BT 2>/dev/null || true
 sudo chown -R "$(id -u)" "$W"
-python3 Core/observe/made_by/made_by_to_trace.py "$W/out.json" --root /var/www/html --php-build 0 \
+$CONVERT "$W/out.json" --root /var/www/html --php-build 0 \
   --php-dispatcher Router::dispatch -o "$W/edges.json"
 python3 - "$W/edges.json" "$F/expected.json" <<'PY'
 import json, sys
