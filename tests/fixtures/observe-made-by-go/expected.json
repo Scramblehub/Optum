@@ -1,0 +1,9 @@
+{
+ "about": "Who made each request of a Go program: net/http's client writes from its connection's goroutine, so each write is joined to the stack at persistConn.roundTrip on the caller's goroutine. Plain HTTP read at the socket write, HTTPS at crypto/tls.(*Conn).Write; the functions named c:<file>#<symbol>, as the binary frontend names them from Go's debug information. Each request joined to the Python handler that answered it.",
+ "edges": [
+  ["c:client.go#main.pushOrder", "http:127.0.0.1:9161/orders", "sends_to", 3],
+  ["c:client.go#main.postInvoice", "http:127.0.0.1:9162/invoices", "sends_to", 2],
+  ["http:127.0.0.1:9161/orders", "py:server.Handler.do_POST", "triggers", 3],
+  ["http:127.0.0.1:9162/invoices", "py:server.Handler.do_POST", "triggers", 2]
+ ]
+}

@@ -16,6 +16,14 @@
 //           connected IPv4 socket, gives the record's descriptor and connection (made_by.tls)
 //   asyncio each BaseEventLoop.call_soon made by create_task: the creator's stack, keyed by the new
 //           task's contextvars Context, which is the thread's context whenever the task runs
+//   native  any other process (Go, C, C++, Rust): the frame-pointer walk's return addresses, named
+//           by the loader from the binary's symbols and debug information (made_by.cpp, --native);
+//           Go's TLS at crypto/tls.(*Conn).Write (its register ABI: the buffer in rbx, the length in
+//           rcx), the ciphertext's write linked as for OpenSSL
+//   Go HTTP net/http's client writes each request from its connection's own goroutine (writeLoop),
+//           with none of the caller's frames: the stack on the caller's goroutine (at
+//           persistConn.roundTrip) is kept by the *Request, and the write that (*Request).write
+//           makes next on its thread carries that request as its ctx
 //   Node    the frame-pointer walk, frames whose function has bytecode (SharedFunctionInfos, named by
 //           the converter from V8's code log), from the innermost JavaScript-to-C++ entry still live
 //           (else rbp): V8's own frames always chain, the C++ below may not (Alpine's musl build)
@@ -39,8 +47,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define FILE_LEN 256
 
 enum mb_kind { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4, MB_TLS = 5 };
-enum mb_at { AT_HANDLE = 1, AT_URL = 2, AT_REF = 3, AT_TASK = 4 };
-enum mb_lang { L_NONE = 0, L_PY = 1, L_JS = 2, L_PHP = 3 };
+enum mb_at { AT_HANDLE = 1, AT_URL = 2, AT_REF = 3, AT_TASK = 4, AT_GO_REQUEST = 5 };
+enum mb_lang { L_NONE = 0, L_PY = 1, L_JS = 2, L_PHP = 3, L_NATIVE = 4 };
 
 struct mb_write {
   __u32 kind, lang, pid, tid;
@@ -183,6 +191,14 @@ struct {
   __type(key, __u64);
   __type(value, __u64);
 } ssl_cur SEC(".maps");
+
+// Go: the *Request each thread is writing ((*Request).write), for the request write that follows.
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);
+  __type(value, __u64);
+} go_req SEC(".maps");
 
 // asyncio: per code object, 1 when it is the one looked for, 2 when not.
 struct {
@@ -429,7 +445,30 @@ static long js_step(__u32 i, struct jwalk* w) {
 struct who {
   __u64 ctx;
   __u32 lang, build;
+  __u32 entry, pad;  // in: stopped at a function's first instruction (a uprobe): its return address on top of the stack
 };
+
+struct nwalk {
+  __u64 fp;
+  __u32 n, pad;
+};
+
+// One native frame: the return address above the frame pointer, then the caller's frame. A frame
+// pointer that doesn't move up the stack ends the walk (code built without frame pointers).
+static long native_step(__u32 i, struct nwalk* w) {
+  if (!w->fp || w->n >= FRAMES) return 1;
+  __u32 z = 0;
+  struct scratch* s = bpf_map_lookup_elem(&mb_scratch, &z);
+  if (!s) return 1;
+  __u64 ret = rd(w->fp + 8), next = rd(w->fp);
+  if (!ret) return 1;
+  __u32 n = w->n;
+  if (n < FRAMES) s->frames[n] = ret;
+  w->n = n + 1;
+  if (next <= w->fp) return 1;
+  w->fp = next;
+  return 0;
+}
 
 static __noinline __u32 stack_of(__u32 pid, __u64 fp, __u64 sp, struct who* w0) {
   __u64 id = bpf_get_current_pid_tgid();
@@ -459,7 +498,21 @@ static __noinline __u32 stack_of(__u32 pid, __u64 fp, __u64 sp, struct who* w0) 
     return w.n < FRAMES ? w.n : FRAMES;
   }
   __u32* b = bpf_map_lookup_elem(&js_pid_build, &pid);
-  if (!b) return 0;
+  if (!b) {
+    // Native: the return addresses (at a function's entry, the one on top of the stack first).
+    w0->lang = L_NATIVE;
+    struct nwalk nw = {.fp = fp, .n = 0};
+    if (w0->entry) {
+      __u32 z = 0;
+      struct scratch* s = bpf_map_lookup_elem(&mb_scratch, &z);
+      if (s) {
+        s->frames[0] = rd(sp);
+        nw.n = 1;
+      }
+    }
+    bpf_loop(FRAMES, native_step, &nw, 0);
+    return nw.n < FRAMES ? nw.n : FRAMES;
+  }
   __u32 bi = *b;
   struct js_build* o = bpf_map_lookup_elem(&js_builds, &bi);
   if (!o) return 0;
@@ -578,6 +631,13 @@ static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len, __u64 fp, _
   struct who wh = {.ctx = 0, .lang = L_JS, .build = 0};
   __u32 nframes = 0;
   if (!marker) nframes = stack_of(id >> 32, fp, sp, &wh);
+  if (http && wh.lang == L_NATIVE) {
+    __u64* r = bpf_map_lookup_elem(&go_req, &id);
+    if (r) {
+      wh.ctx = *r;
+      bpf_map_delete_elem(&go_req, &id);
+    }
+  }
   struct mb_write* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
@@ -681,7 +741,7 @@ static __always_inline void js_seen(struct pt_regs* ctx) {  // the process's bui
 
 static __always_inline void record_stack(struct pt_regs* ctx, __u32 at, __u64 key) {
   __u64 id = bpf_get_current_pid_tgid();
-  struct who wh = {};
+  struct who wh = {.entry = 1};
   __u32 nframes = stack_of(id >> 32, PT_REGS_FP(ctx), PT_REGS_SP(ctx), &wh);
   struct mb_stack* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
@@ -808,19 +868,24 @@ int php_request(struct pt_regs* ctx) {
 
 // ------------------------------------------------------------------------------------------- TLS
 
-// SSL_write(ssl, buf, num) and SSL_write_ex(ssl, buf, num, &written): the plaintext.
-SEC("uprobe")
-int ssl_write(struct pt_regs* ctx) {
+// TLS plaintext about to be encrypted, at the library's write function's first instruction.
+static __always_inline int tls_plain(struct pt_regs* ctx, __u64 buf, __u64 len, int track_return) {
   if (!in_scope()) return 0;
-  __u64 buf = PT_REGS_PARM2(ctx), len = PT_REGS_PARM3(ctx);
   if (!buf || !len) return 0;
   __u8 b[6] = {};
   bpf_probe_read_user(b, sizeof(b), (const void*)buf);
   int k = message_kind(b);
   if (k != 1 && k != 2 && k != 3) return 0;
   __u64 id = bpf_get_current_pid_tgid();
-  struct who wh = {};
+  struct who wh = {.entry = 1};
   __u32 nframes = stack_of(id >> 32, PT_REGS_FP(ctx), PT_REGS_SP(ctx), &wh);
+  if (k == 1 && wh.lang == L_NATIVE) {
+    __u64* r = bpf_map_lookup_elem(&go_req, &id);
+    if (r) {
+      wh.ctx = *r;
+      bpf_map_delete_elem(&go_req, &id);
+    }
+  }
   struct mb_write* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
   if (!e) {
     count(0);
@@ -845,10 +910,20 @@ int ssl_write(struct pt_regs* ctx) {
   __u64 ns = e->ns;
   bpf_ringbuf_submit(e, 0);
   bpf_map_update_elem(&ssl_pend, &id, &ns, BPF_ANY);
-  bpf_map_update_elem(&ssl_cur, &id, &ns, BPF_ANY);
+  if (track_return) bpf_map_update_elem(&ssl_cur, &id, &ns, BPF_ANY);
   count(1);
   return 0;
 }
+
+// SSL_write(ssl, buf, num) and SSL_write_ex(ssl, buf, num, &written): the plaintext.
+SEC("uprobe")
+int ssl_write(struct pt_regs* ctx) { return tls_plain(ctx, PT_REGS_PARM2(ctx), PT_REGS_PARM3(ctx), 1); }
+
+// Go: crypto/tls.(*Conn).Write(c, b []byte), register ABI (Go 1.17+): c in rax, b's pointer in rbx and
+// length in rcx. No return probe: Go moves goroutine stacks, which a uretprobe's rewritten return
+// address doesn't survive.
+SEC("uprobe")
+int go_tls_write(struct pt_regs* ctx) { return tls_plain(ctx, ctx->bx, ctx->cx, 0); }
 
 SEC("uretprobe")
 int ssl_write_ret(struct pt_regs* ctx) {
@@ -870,5 +945,28 @@ int ssl_write_ret(struct pt_regs* ctx) {
     bpf_map_delete_elem(&ssl_pend, &id);
   }
   bpf_map_delete_elem(&ssl_cur, &id);
+  return 0;
+}
+
+// --------------------------------------------------------------------------------------- Go HTTP
+
+// net/http.(*persistConn).roundTrip(pc, req *transportRequest): still on the caller's goroutine (it
+// waits there for the response); the stack, keyed by the *Request the write loop writes: the
+// transportRequest's first field. (Transport.RoundTrip's own request isn't always that one: it is
+// copied when the body must be rewindable.)
+SEC("uprobe")
+int go_round_trip(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  record_stack(ctx, AT_GO_REQUEST, rd(ctx->bx));
+  return 0;
+}
+
+// net/http.(*Request).write(r, ...): in the connection's write loop; r (rax) is the request whose
+// bytes this thread writes next.
+SEC("uprobe")
+int go_request_write(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  __u64 id = bpf_get_current_pid_tgid(), r = ctx->ax;
+  bpf_map_update_elem(&go_req, &id, &r, BPF_ANY);
   return 0;
 }

@@ -39,7 +39,9 @@ add_custom_command(OUTPUT ${GEN}/made_by.skel.h
   COMMENT "the made-by loader's skeleton")
 add_custom_target(optum_observe_bpf DEPENDS ${GEN}/observe.skel.h ${GEN}/made_by.skel.h)
 
-add_executable(optum-observe observe.cpp made_by.cpp)
+# The core's ELF and DWARF readers name native frames (--native).
+add_executable(optum-observe observe.cpp made_by.cpp ${PROJECT_SOURCE_DIR}/Core/src/elf.cpp ${PROJECT_SOURCE_DIR}/Core/src/dwarf.cpp)
+target_include_directories(optum-observe PRIVATE ${PROJECT_SOURCE_DIR}/Core/include)
 add_dependencies(optum-observe optum_observe_bpf)
 target_include_directories(optum-observe PRIVATE ${GEN} ${OPTUM_LIBBPF_INCLUDE})
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)

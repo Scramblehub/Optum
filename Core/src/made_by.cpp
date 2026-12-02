@@ -156,6 +156,7 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
   std::map<uint64_t, std::map<uint64_t, Stack>> ustack;              // pid -> ns -> the stack at a URL parse
   std::map<std::pair<uint64_t, uint64_t>, std::map<uint64_t, Stack>> refs;   // (pid, handle) -> ns -> stack at uv_ref
   std::map<std::pair<uint64_t, uint64_t>, std::map<uint64_t, Stack>> tasks;  // (pid, context) -> ns -> creator's stack
+  std::map<std::pair<uint64_t, uint64_t>, std::map<uint64_t, Stack>> go_requests;  // (pid, *Request) -> ns -> RoundTrip's stack
   std::map<std::pair<uint64_t, uint64_t>, TlsConn> tls;              // (pid, record ns) -> its connection
   std::set<std::pair<uint64_t, uint64_t>> tls_failed;
   std::map<uint64_t, std::pair<std::string, std::string>> py_names;  // code object -> (qualified name, file)
@@ -163,6 +164,7 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
     std::string name, scope, file;
   };
   std::map<std::pair<uint64_t, uint64_t>, PhpName> php_names;        // (pid, frame) -> names
+  std::map<std::pair<uint64_t, uint64_t>, std::pair<std::string, std::string>> native_names;  // (pid, return address) -> (function, file)
   std::map<uint64_t, uint64_t> php_build_of;                         // pid -> build
 
   std::string line;
@@ -194,6 +196,7 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
       else if (at == "url") ustack[pid][ns] = stack_of(d["stack"]);
       else if (at == "ref") refs[{pid, key}][ns] = stack_of(d["stack"]);
       else if (at == "task") tasks[{pid, key}][ns] = stack_of(d["stack"]);
+      else if (at == "go_request") go_requests[{pid, key}][ns] = stack_of(d["stack"]);
     } else if (k == "made_by.tls") {
       const uint64_t ns = d.value("ns", uint64_t{0});
       if (d.value("failed", false)) tls_failed.insert({pid, ns});
@@ -202,6 +205,7 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
       const uint64_t addr = d.value("addr", uint64_t{0});
       if (d.value("lang", "") == "py") py_names[addr] = {d.value("name", ""), d.value("file", "")};
       else if (d.value("lang", "") == "php") php_names[{pid, addr}] = {d.value("name", ""), d.value("scope", ""), d.value("file", "")};
+      else if (d.value("lang", "") == "native") native_names[{pid, addr}] = {d.value("name", ""), d.value("file", "")};
     }
   }
 
@@ -246,6 +250,15 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
     if (path.empty()) return "";
     if (it->second.name == "{main}") return "php:" + rel(path, root);
     return "php:" + (it->second.scope.empty() ? "" : it->second.scope + "::") + it->second.name;
+  };
+
+  // Native (Go, C, C++, Rust): as the binary frontend names a function with debug information,
+  // c:<its file, relative to the root>#<its symbol>.
+  auto native_node = [&](uint64_t pid, uint64_t a) -> std::string {
+    const auto it = native_names.find({pid, a});
+    if (it == native_names.end() || it->second.second.empty()) return "";
+    const std::string path = own(it->second.second);
+    return path.empty() ? "" : "c:" + rel(path, root) + "#" + it->second.first;
   };
 
   // JavaScript: each process's functions from V8's log, mapped to the graph by the lines enclosing them.
@@ -525,7 +538,10 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
     auto first_own = [&](const Stack& frames) -> std::string {
       for (auto fr : frames) {
         if (w.lang == "py" && py_names.count(fr) && py_names[fr].first == "Handle._run") break;  // asyncio's loop
-        const std::string n = w.lang == "py" ? py_node(fr) : w.lang == "php" ? php_node(w.pid, fr) : js_node(w.pid, fr);
+        const std::string n = w.lang == "py"       ? py_node(fr)
+                              : w.lang == "php"    ? php_node(w.pid, fr)
+                              : w.lang == "native" ? native_node(w.pid, fr)
+                                                   : js_node(w.pid, fr);
         if (!n.empty()) return n;
       }
       return "";
@@ -550,6 +566,17 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
         if (it != t->second.begin()) {
           maker = first_own(std::prev(it)->second);
           if (!maker.empty()) ++stats["by_the_task_creating_stack"];
+        }
+      }
+    }
+    if (maker.empty() && w.lang == "native" && w.ctx) {
+      // Go's net/http: the request's caller, from the stack at its RoundTrip (the latest for this
+      // *Request before the write: a request's memory can be reused).
+      if (const auto g = go_requests.find({w.pid, w.ctx}); g != go_requests.end()) {
+        auto it = g->second.upper_bound(w.ns);
+        if (it != g->second.begin()) {
+          maker = first_own(std::prev(it)->second);
+          if (!maker.empty()) ++stats["by_the_go_round_trip"];
         }
       }
     }

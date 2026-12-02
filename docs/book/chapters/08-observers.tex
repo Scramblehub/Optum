@@ -184,7 +184,10 @@ structures to name the function:
   \item PHP's handler rule knows two routers so far (WordPress's REST server and EspoCRM's API);
         a company's own router is named to the converter. Requests through any other router are
         credited to the nearest PHP function, often the database layer.
-  \item TLS plaintext is read in OpenSSL; Go's own TLS library is next.
+  \item TLS plaintext is read in OpenSSL and in Go's own TLS library. Go's HTTP client writes from
+        its own goroutines, so a thin Go layer joins each write to its caller. Functions the Go
+        compiler inlined have no frame of their own and are credited to their caller; Go servers'
+        handlers aren't named yet.
   \item The language layers and the converter are in C++ now: \cmd{optum-observe --made-by} and
         \cmd{optum made-by}. The bpftrace prototype and its Python converter stay only until the
         tracers retire.

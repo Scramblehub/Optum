@@ -10,7 +10,9 @@
 //   {"kind":"made_by.stack","at":"handle|url|ref|task","lang":"js","pid":..,"tid":..,"ns":..,"key":..,"stack":[...]}
 //    (Node: the stack where a socket's handle was made, at a URL parse, at a keep-alive socket's reuse;
 //    Python asyncio, "task": the stack that created a task, key its contextvars Context)
-//   {"kind":"made_by.name","lang":"py|php","pid":..,"addr":..,"name":"...","scope":"<PHP class>","file":"..."}
+//   {"kind":"made_by.name","lang":"py|php|native","pid":..,"addr":..,"name":"...","scope":"<PHP class>","file":"..."}
+// A native frame is a return address; its name is the function holding it, its file the one the
+// debug information declares it in.
 // A PHP frame is its zend_function's address with the request's number in the top 16 bits; a PHP
 // write's ctx is that number and build the PHP build's index (the order of --php).
 //
@@ -35,6 +37,8 @@ struct MadeByOptions {
   std::vector<std::string> node;    // Node binaries (official builds: symbols and V8's v8dbg_* metadata)
   std::vector<nlohmann::json> php;  // PHP builds' offsets (Core/observe/lang/php/php_offsets.py), one each
   std::vector<std::string> libssl;  // OpenSSL libraries (SSL_write's plaintext); Node binaries are added
+  std::vector<std::string> native;  // native programs (Go, C, C++, Rust) whose frames are named, from
+                                    // their symbols and debug information; Go's TLS probed in each
 };
 
 // A Node binary's V8 offsets, from its own v8dbg_* metadata (what Core/observe/lang/js/v8_offsets.py
