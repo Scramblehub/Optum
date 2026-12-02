@@ -65,13 +65,13 @@ handler's. The address pair joins them. Output is edges `py:push_order -> http:P
 js:routes/invoices.js#create`, written as an Optum graph (`optum made-by --ir`) that
 `optum merge` joins with the static graph. Edge kinds: `sends_to`, `triggers`, `reads`, `writes`.
 
-Status: done for Python and Node. `check_made_by.sh` 5 of 5 edges across processes and languages;
+Status: done for Python, Node, PHP and Go, in the C++ observer and core. `check_made_by.sh` 5 of 5 edges across processes and languages;
 `check_made_by_more.sh` covers TLS (OpenSSL: Python, libpq, Node's own), Node keep-alive and Python
 asyncio, each on a fixture. On the test company, every request of its scripts credited, matching the
 static graph (commits 21ab555, 08b187a).
-Moving into the C++ observer (`optum-observe --made-by`, `Core/observe/bpf/made_by.bpf.c` and
-`made_by.cpp`), one language at a time; each step is checked with the same fixtures and converter
-(`MADE_BY_OBSERVER=1 tools/lab/check_made_by.sh`). Done: the write records (HTTP requests and
+In the C++ observer (`optum-observe --made-by`, `Core/observe/bpf/made_by.bpf.c` and
+`made_by.cpp`), moved one language at a time from a bpftrace prototype and checked with the same
+fixtures at each step (`tools/lab/check_made_by*.sh`): the write records (HTTP requests and
 responses, Postgres, MySQL, the Node preload's marker), each connection's two ends, the stack at
 connect, and Python's stack with its names; Node's stack (the frame-pointer walk from the innermost
 live JavaScript-to-C++ entry; V8's offsets read from the binary's own ELF symbols, one build per
@@ -90,10 +90,10 @@ length), with each runtime's offsets passed in by the loader, never compiled in.
 The converter is in the C++ core too: `optum made-by EVENTS --root DIR [--graph] [--v8-logs]
 [--n8n PID=LOG --clock S] [--php-build N] [--php-dispatcher Class::method] -o edges.json --ir
 observed.json` (`Core/src/made_by.cpp`, with the n8n and PHP layers), reading the observer's events
-directly. Every rule of `made_by_to_trace.py` carried over, in the same order of maker sources;
+directly. Every rule of the Python prototype (`made_by_to_trace.py`, retired) carried over, in the same order of maker sources;
 one fix: a Postgres Parse message's query is its second field (the prototype took the last but
 one, which a parameter list or a cut capture moves). `tests/tools/check_made_by.py` covers each
-rule without root (CI); the fixtures above, with `MADE_BY_OBSERVER=1`, convert with it.
+rule without root (CI); the lab fixtures above convert with it.
 
 Native programs (Go, C, C++, Rust: `--native PATH`): any process that isn't Python, Node or PHP gets
 the frame-pointer walk's return addresses; for a `--native` program the observer names each with
@@ -128,8 +128,8 @@ pointer, because the runtime keeps frames in its own memory or generates code at
 | JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `lang/js/` (`js_calls.bt`, `v8_offsets.py`), `node --jitless --log-code`; `optum_node_preload.js`, optional and applied by the customer, makes `fetch` credit exact (below) | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
 | Ruby, Java | Yes, but only to switch on the runtime's own probes | both publish method entry and return as USDT probes | `lang/usdt/` (`usdt_calls.bt`, `ruby_probes_on.rb`) | right on the fixture; no real project measured |
 | Python C extensions | Yes | stripped wheels have no symbols; names come from the module's `PyMethodDef` tables | `lang/c_ext/` (`boundary.bt`, `ext_methods.py`) | 4 of 4 boundary edges on the fixture; psycopg2 (stripped) named through its tables |
-| PHP (mod_php) | Yes | the interpreter runs every function; official images build without USDT probes | `lang/php/` (`made_by_php.bt`, `php_offsets.py`: each build's offsets from its own installed headers; `optum made-by`: the routed handler, the first of the program's own frames below a known router's dispatch frame: WordPress REST, EspoCRM, Laravel, Symfony (and Drupal), Slim 4, CodeIgniter 4, or a company's own by `--php-dispatcher Class::method`) | fixture `observe-made-by-php` 6 of 6 (`tools/lab/check_made_by_php.sh`: own router, a plain query and a prepared statement, an unrouted script); test company: WooCommerce endpoint to handler to tables; EspoCRM 402 of 402 contact lookups joined from the Python caller to `sql:contact` |
-| n8n flows (a tool, not a language) | Yes | every HTTP step runs the same JavaScript, so no stack names the step | `made_by/made_by_n8n.py`: n8n's own event log (step started/finished), only those lines copied | test company: the orders flow's 6 steps, every request credited, all on the static graph's step edges |
+| PHP (mod_php) | Yes | the interpreter runs every function; official images build without USDT probes | `lang/php/` (`php_offsets.py`, read by `optum-observe --php`: each build's offsets from its own installed headers; `optum made-by`: the routed handler, the first of the program's own frames below a known router's dispatch frame: WordPress REST, EspoCRM, Laravel, Symfony (and Drupal), Slim 4, CodeIgniter 4, or a company's own by `--php-dispatcher Class::method`) | fixture `observe-made-by-php` 6 of 6 (`tools/lab/check_made_by_php.sh`: own router, a plain query and a prepared statement, an unrouted script); test company: WooCommerce endpoint to handler to tables; EspoCRM 402 of 402 contact lookups joined from the Python caller to `sql:contact` |
+| n8n flows (a tool, not a language) | Yes | every HTTP step runs the same JavaScript, so no stack names the step | `optum made-by --n8n`: n8n's own event log (step started/finished), only those lines copied | test company: the orders flow's 6 steps, every request credited, all on the static graph's step edges |
 | Go (made-by) | A thin one, for `net/http`'s client | requests are written from the connection's goroutine | `bpf/made_by.bpf.c` (`go_round_trip`, `go_request_write`, `go_tls_write`), `--native` | fixture `observe-made-by-go` 4 of 4 (plain and TLS) |
 | Node addons, .NET | Not built | N-API addons would reuse the Python-extension approach | | open |
 
@@ -138,6 +138,12 @@ trace format. Both are prototypes: the step after is moving them into `optum-obs
 rule that analysis lives in the C++ core.
 
 ## What is retired
+
+The made-by prototype (bpftrace probes `Core/observe/made_by/*.bt`, `tools/lab/made_by_probe.sh`, and
+the Python converter `made_by_to_trace.py` with its n8n and PHP layers) is retired: everything it
+did is in `optum-observe --made-by` and `optum made-by`, checked fixture by fixture and on the test
+company before it went.
+
 
 `Core/tracers/python_trace.py` and `Core/tracers/js_profile_trace.py` are **retired in waiting**: the
 tests (`tests/tools/check_tracers.py`, `tests/plateau/`) and `tools/lab/compare_js.py` still use them.
@@ -176,7 +182,7 @@ So for Python test suites the observer's run was 3x to 9x quicker than the trace
 
 | Was | Is |
 |---|---|
-| `testco/observe/ebpf/made_by*.bt`, `made_by_stack.bt.in`, `made_by_to_trace.py` | `Core/observe/made_by/` |
+| `testco/observe/ebpf/made_by*.bt`, `made_by_stack.bt.in`, `made_by_to_trace.py` | `Core/observe/made_by/`, then retired (December 2026): `optum-observe --made-by`, `optum made-by` |
 | `testco/observe/ebpf/py_calls*` | `Core/observe/lang/python/` |
 | `testco/observe/ebpf/js_calls*`, `tools/lab/v8_offsets.py` | `Core/observe/lang/js/` |
 | `testco/observe/ebpf/usdt_calls*`, `ruby_probes_on.rb` | `Core/observe/lang/usdt/` |

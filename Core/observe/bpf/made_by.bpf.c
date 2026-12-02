@@ -2,7 +2,7 @@
 // optum-observe's made-by layer (docs/observer-architecture.md, layer 2): at each socket write that
 // starts an HTTP request, an HTTP response, a Postgres message or a MySQL command, the stack of the
 // program's own language at that moment, and the connection's two ends. Loaded only with --made-by.
-// The port of Core/observe/made_by/made_by.bt (bpftrace) into the C++ observer; the languages so far:
+// (It replaced a bpftrace prototype, retired in December 2026.) The languages:
 //
 //   Python  the thread state, recorded at each frame evaluation (_PyEval_EvalFrameDefault; run with
 //           PYTHONPERFSUPPORT=1 so it is called per frame), gives the current frame and those below it;

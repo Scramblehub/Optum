@@ -92,6 +92,10 @@ write("js", 50, 150, b"OPTUM-MADEBY1 5004 pushRefund /app/client.js:12:3\n")
 write("js", 50, 151, b"POST /refunds HTTP/1.1\r\nHost: pay\r\n\r\n", [], (CLI, 5004), (SRV, 443))
 # n8n: the request written while "Create invoice" ran (wall clock = probe clock + --clock).
 write("js", 60, 2_000_000_000, b"POST /jsonrpc HTTP/1.1\r\nHost: acct\r\n\r\n", [], (CLI, 5005), (SRV, 8069))
+# n8n: two steps overlap (another execution's "Notify" runs too): the one whose static edge reaches
+# the endpoint wins; a request outside every step is left unattributed.
+write("js", 60, 2_100_000_000, b"POST /hook HTTP/1.1\r\nHost: chat\r\n\r\n", [], (CLI, 5012), (SRV, 80))
+write("js", 60, 9_000_000_000, b"POST /jsonrpc HTTP/1.1\r\nHost: acct\r\n\r\n", [], (CLI, 5013), (SRV, 8069))
 # Written with no frame of the program on the stack: the stack at connect.
 events.append({"kind": "made_by.connect", "lang": "py", "pid": 10, "tid": 10, "ns": 160, "fd": 9, "remote": [SRV, 9000], "stack": [2], "handle": 0})
 write("py", 10, 161, b"GET /late HTTP/1.1\r\nHost: late\r\n\r\n", [1], (CLI, 5006), (SRV, 9000), fd=9)
@@ -121,11 +125,14 @@ with tempfile.TemporaryDirectory() as d:
     graph = os.path.join(d, "graph.json")
     json.dump({"nodes": [{"id": "js:client.js#pushRefund", "kind": "function", "frontend": "js",
                           "loc": {"file": "client.js", "line": 10, "end_line": 20}}],
-               "edges": [{"from": "n8n:wf1/Create invoice", "to": "http:acct/jsonrpc", "kind": "writes"}]}, open(graph, "w"))
+               "edges": [{"from": "n8n:wf1/Create invoice", "to": "http:acct/jsonrpc", "kind": "writes"},
+                         {"from": "n8n:wf2/Notify", "to": "http:chat/hook", "kind": "sends_to"}]}, open(graph, "w"))
     log = os.path.join(d, "n8n.log")
     with open(log, "w") as f:  # the step from 1.5 s to 2.5 s on the wall clock (--clock 1000: 1001.5 s .. 1002.5 s)
         for ev_name, t in (("n8n.node.started", "1970-01-01T00:16:41.500Z"), ("n8n.node.finished", "1970-01-01T00:16:42.500Z")):
             f.write(json.dumps({"eventName": ev_name, "ts": t, "payload": {"executionId": "1", "workflowId": "wf1", "nodeName": "Create invoice"}}) + "\n")
+        for ev_name, t in (("n8n.node.started", "1970-01-01T00:16:42.000Z"), ("n8n.node.finished", "1970-01-01T00:16:42.300Z")):
+            f.write(json.dumps({"eventName": ev_name, "ts": t, "payload": {"executionId": "2", "workflowId": "wf2", "nodeName": "Notify"}}) + "\n")
     dep = os.path.join(d, "deployment.json")  # names a server by its port when no Host header was captured
     json.dump({"systems": {"ledger": {"hosts": ["ledger.internal:7000"]}, "other": {"note": "no hosts"}}}, open(dep, "w"))
     out, ir = os.path.join(d, "edges.json"), os.path.join(d, "ir.json")
@@ -145,6 +152,7 @@ with tempfile.TemporaryDirectory() as d:
             ("py:main.fetch_all", "http:api/items", "sends_to"): 1,
             ("js:client.js#pushRefund", "http:pay/refunds", "sends_to"): 1,
             ("n8n:wf1/Create invoice", "http:acct/jsonrpc", "writes"): 1,
+            ("n8n:wf2/Notify", "http:chat/hook", "sends_to"): 1,
             ("py:client.push_order", "http:late/late", "sends_to"): 1,
             ("py:client.push_order", "http:bank/secure", "sends_to"): 1,
             ("py:client.push_order", "http:ledger.internal:7000/entries", "sends_to"): 1,
@@ -157,9 +165,9 @@ with tempfile.TemporaryDirectory() as d:
         s = r["stats"]
         check(s.get("tls_retries_dropped") == 1, f"the failed TLS write isn't dropped: {s}")
         check(s.get("php_by_the_routed_handler") == 2, f"PHP's handler rule: {s}")
-        check(s.get("by_the_task_creating_stack") == 1 and s.get("by_the_preload") == 1 and s.get("n8n_by_the_running_step") == 1
+        check(s.get("by_the_task_creating_stack") == 1 and s.get("by_the_preload") == 1 and s.get("n8n_by_the_running_step") == 2 and s.get("n8n_no_step") == 1
               and s.get("by_the_connecting_stack") == 1 and s.get("by_the_go_round_trip") == 1, f"maker sources: {s}")
-        check(r["unattributed"] == [{"to": "http:x/nobody", "count": 1}], f"unattributed: {r['unattributed']}")
+        check(r["unattributed"] == [{"to": "http:acct/jsonrpc", "count": 1}, {"to": "http:x/nobody", "count": 1}], f"unattributed: {r['unattributed']}")
         g = json.load(open(ir))
         kinds = {n["id"]: n["kind"] for n in g["nodes"]}
         check(kinds.get("sql:orders") == "store" and kinds.get("n8n:wf1/Create invoice") == "step"
