@@ -198,6 +198,86 @@ ojson describe(const Pairing& p, const std::string& a_key, const std::string& b_
   return d;
 }
 
+// The workflow edits (from the pre-process markers or the MCP tools), each checked against the
+// recordings: what it would change, in how many cases, and whether the evidence fits the op.
+ojson declared_edits(const std::map<std::string, Rec>& recs, const json& answers, double min_gap_seconds, std::set<std::string>& declared_keys) {
+  ojson declared = ojson::array();
+  {
+    for (const auto& o : answers.value("workflow_edits", json::array())) {
+      const std::string op = str(o, "op");
+      ojson out = {{"id", str(o, "id")}, {"op", op}, {"name", str(o, "name")}, {"source", str(o, "source")},
+                   {"confirmed", str(o, "status") == "confirmed"}};
+      if (!str(o, "marked_by").empty()) out["marked_by"] = str(o, "marked_by");
+      std::string evidence, warning;
+      if (op == "bridge" || op == "join") {
+        const std::string a = str(o["from"], "system") + "|" + str(o["from"], "resource");
+        const std::string b = str(o["to"], "system") + "|" + str(o["to"], "resource");
+        declared_keys.insert(a + ">" + b);
+        const Pairing p = pair_up(recs, a, b, str(o["key"], "from"), str(o["key"], "to"));
+        if (!str(o, "typical").empty()) out["typical"] = str(o, "typical");
+        const ojson d = describe(p, a, b, str(o["key"], "from"), str(o["key"], "to"));  // kept: items() is a view of it
+        for (const auto& [k, v] : d.items()) out[k] = v;
+        evidence = p.gaps.empty() ? "not seen in this window: no records joined by the key"
+                                  : std::to_string(p.gaps.size()) + " cases joined by the key";
+        if (!p.gaps.empty()) {
+          const double m = median(p.gaps);
+          if (op == "bridge" && m < min_gap_seconds) warning = "the gap is under a minute: software joins these, so it's a join, not a bridge";
+          if (op == "join" && m > 3600) warning = "the gap is over an hour: something happens off the software between, so it's a bridge";
+        }
+      } else if (op == "divide") {
+        const std::string wk = str(o["workflow"], "system") + "|" + str(o["workflow"], "resource");
+        const std::string field = str(o["by"], "field");
+        std::map<std::string, std::string> part_of;
+        for (const auto& p : o["parts"])
+          for (const auto& v : p["values"]) part_of[v.is_string() ? v.get<std::string>() : v.dump()] = str(p, "name");
+        std::map<std::string, long long> counts;
+        long long none = 0, records = 0;
+        for (const auto& [k, r] : recs) {
+          if (r.system + "|" + r.resource != wk) continue;
+          ++records;
+          std::set<std::string> parts;
+          if (!field.empty()) {
+            const auto it = r.fields.find(field);
+            if (it != r.fields.end() && part_of.count(it->second)) parts.insert(part_of[it->second]);
+          } else {
+            for (const auto& a : r.actors)
+              if (part_of.count(a)) parts.insert(part_of[a]);
+          }
+          if (parts.size() == 1) ++counts[*parts.begin()];
+          else ++none;  // no part, or (by actor) more than one
+        }
+        ojson split = ojson::object();
+        for (const auto& [n, c] : counts) split[n] = c;
+        out["workflow"] = o["workflow"];
+        out["by"] = o["by"];
+        out["records"] = records;
+        out["parts"] = split;
+        out["in_no_part"] = none;
+        evidence = records ? std::to_string(records - none) + " of " + std::to_string(records) + " records fall in a part" : "no records of it in this window";
+        if (counts.size() < 2 && records) warning = "only one part has records: nothing to divide in this window";
+      } else if (op == "merge") {
+        ojson per = ojson::array();
+        long long empty = 0;
+        for (const auto& w : o["workflows"]) {
+          long long n = 0;
+          for (const auto& [k, r] : recs)
+            if (r.system == str(w, "system") && r.resource == str(w, "resource")) ++n;
+          per.push_back({{"system", str(w, "system")}, {"resource", str(w, "resource")}, {"records", n}});
+          if (!n) ++empty;
+        }
+        out["workflows"] = per;
+        evidence = std::to_string(per.size() - empty) + " of " + std::to_string(per.size()) + " workflows have records in this window";
+        if (empty) warning = "a workflow to merge has no records here: check its system and resource";
+      }
+      out["evidence"] = evidence;
+      if (!warning.empty()) out["warning"] = warning;
+      out["status"] = std::string(out["confirmed"].get<bool>() ? "confirmed" : "proposed") + ": " + evidence;
+      declared.push_back(out);
+    }
+  }
+  return declared;
+}
+
 }  // namespace
 
 std::vector<std::string> check_answers(const json& a) {
@@ -318,82 +398,8 @@ ojson find_bridges(const BridgeOptions& opt) {
     candidates.push_back(c);
   }
 
-  // The workflow edits (from the pre-process markers or the MCP tools), each checked against the
-  // recordings: what it would change, in how many cases, and whether the evidence fits the op.
-  ojson declared = ojson::array();
   std::set<std::string> declared_keys;
-  if (opt.answers)
-    for (const auto& o : opt.answers->value("workflow_edits", json::array())) {
-      const std::string op = str(o, "op");
-      ojson out = {{"id", str(o, "id")}, {"op", op}, {"name", str(o, "name")}, {"source", str(o, "source")},
-                   {"confirmed", str(o, "status") == "confirmed"}};
-      if (!str(o, "marked_by").empty()) out["marked_by"] = str(o, "marked_by");
-      std::string evidence, warning;
-      if (op == "bridge" || op == "join") {
-        const std::string a = str(o["from"], "system") + "|" + str(o["from"], "resource");
-        const std::string b = str(o["to"], "system") + "|" + str(o["to"], "resource");
-        declared_keys.insert(a + ">" + b);
-        const Pairing p = pair_up(recs, a, b, str(o["key"], "from"), str(o["key"], "to"));
-        if (!str(o, "typical").empty()) out["typical"] = str(o, "typical");
-        const ojson d = describe(p, a, b, str(o["key"], "from"), str(o["key"], "to"));  // kept: items() is a view of it
-        for (const auto& [k, v] : d.items()) out[k] = v;
-        evidence = p.gaps.empty() ? "not seen in this window: no records joined by the key"
-                                  : std::to_string(p.gaps.size()) + " cases joined by the key";
-        if (!p.gaps.empty()) {
-          const double m = median(p.gaps);
-          if (op == "bridge" && m < opt.min_gap_seconds) warning = "the gap is under a minute: software joins these, so it's a join, not a bridge";
-          if (op == "join" && m > 3600) warning = "the gap is over an hour: something happens off the software between, so it's a bridge";
-        }
-      } else if (op == "divide") {
-        const std::string wk = str(o["workflow"], "system") + "|" + str(o["workflow"], "resource");
-        const std::string field = str(o["by"], "field");
-        std::map<std::string, std::string> part_of;
-        for (const auto& p : o["parts"])
-          for (const auto& v : p["values"]) part_of[v.is_string() ? v.get<std::string>() : v.dump()] = str(p, "name");
-        std::map<std::string, long long> counts;
-        long long none = 0, records = 0;
-        for (const auto& [k, r] : recs) {
-          if (r.system + "|" + r.resource != wk) continue;
-          ++records;
-          std::set<std::string> parts;
-          if (!field.empty()) {
-            const auto it = r.fields.find(field);
-            if (it != r.fields.end() && part_of.count(it->second)) parts.insert(part_of[it->second]);
-          } else {
-            for (const auto& a : r.actors)
-              if (part_of.count(a)) parts.insert(part_of[a]);
-          }
-          if (parts.size() == 1) ++counts[*parts.begin()];
-          else ++none;  // no part, or (by actor) more than one
-        }
-        ojson split = ojson::object();
-        for (const auto& [n, c] : counts) split[n] = c;
-        out["workflow"] = o["workflow"];
-        out["by"] = o["by"];
-        out["records"] = records;
-        out["parts"] = split;
-        out["in_no_part"] = none;
-        evidence = records ? std::to_string(records - none) + " of " + std::to_string(records) + " records fall in a part" : "no records of it in this window";
-        if (counts.size() < 2 && records) warning = "only one part has records: nothing to divide in this window";
-      } else if (op == "merge") {
-        ojson per = ojson::array();
-        long long empty = 0;
-        for (const auto& w : o["workflows"]) {
-          long long n = 0;
-          for (const auto& [k, r] : recs)
-            if (r.system == str(w, "system") && r.resource == str(w, "resource")) ++n;
-          per.push_back({{"system", str(w, "system")}, {"resource", str(w, "resource")}, {"records", n}});
-          if (!n) ++empty;
-        }
-        out["workflows"] = per;
-        evidence = std::to_string(per.size() - empty) + " of " + std::to_string(per.size()) + " workflows have records in this window";
-        if (empty) warning = "a workflow to merge has no records here: check its system and resource";
-      }
-      out["evidence"] = evidence;
-      if (!warning.empty()) out["warning"] = warning;
-      out["status"] = std::string(out["confirmed"].get<bool>() ? "confirmed" : "proposed") + ": " + evidence;
-      declared.push_back(out);
-    }
+  const ojson declared = opt.answers ? declared_edits(recs, *opt.answers, opt.min_gap_seconds, declared_keys) : ojson::array();
   for (auto& c : candidates)
     if (declared_keys.count(c["from"]["system"].get<std::string>() + "|" + c["from"]["resource"].get<std::string>() + ">" +
                             c["to"]["system"].get<std::string>() + "|" + c["to"]["resource"].get<std::string>()))
@@ -436,6 +442,86 @@ std::string bridges_markdown(const ojson& r) {
   if (r["candidates"].empty()) md << "None.\n";
   for (const auto& c : r["candidates"]) line(c);
   return md.str();
+}
+
+ojson workflow_edit_evidence(const std::map<std::string, std::vector<json>>& by_tool, const json& answers, double min_gap_seconds) {
+  std::set<std::string> keys;
+  return declared_edits(records_of(by_tool), answers, min_gap_seconds, keys);
+}
+
+std::map<std::string, std::map<std::string, std::vector<json>>> divide_recordings(const std::map<std::string, std::vector<json>>& by_tool,
+                                                                                  const json& edit) {
+  const std::string system = str(edit["workflow"], "system"), resource = str(edit["workflow"], "resource");
+  const std::string field = str(edit["by"], "field");
+  std::map<std::string, std::string> part_of_value;
+  for (const auto& p : edit["parts"])
+    for (const auto& v : p["values"]) part_of_value[v.is_string() ? v.get<std::string>() : v.dump()] = str(p, "name");
+  // Each case record's part: by its field's last written value, or by the one client that wrote it.
+  std::map<std::string, std::string> part_of;  // id -> part ("" if none, or more than one)
+  for (const auto& [k, r] : records_of(by_tool)) {
+    if (r.system != system || r.resource != resource) continue;
+    std::set<std::string> parts;
+    if (!field.empty()) {
+      const auto it = r.fields.find(field);
+      if (it != r.fields.end() && part_of_value.count(it->second)) parts.insert(part_of_value[it->second]);
+    } else {
+      for (const auto& a : r.actors)
+        if (part_of_value.count(a)) parts.insert(part_of_value[a]);
+    }
+    part_of[r.id] = parts.size() == 1 ? *parts.begin() : "";
+  }
+  // The ids a recording is about, when it is about the case resource.
+  auto ids_of = [&](const json& r) {
+    std::set<std::string> ids;
+    const json body = r.contains("request") && r["request"].is_object() && r["request"].contains("body") ? r["request"]["body"] : json();
+    const json resp = r.contains("response") && r["response"].is_object() && r["response"].contains("body") ? r["response"]["body"] : json();
+    const json params = body.is_object() && body.contains("params") ? body["params"] : json();
+    if (params.is_object() && params.contains("args") && params["args"].is_array() && params["args"].size() >= 5) {
+      const json& args = params["args"];
+      if (!args[3].is_string() || args[3].get<std::string>() != resource) return ids;
+      if (args[4] == "create") ids.insert(id_text(resp.is_object() && resp.contains("result") ? resp["result"] : json()));
+      else if (args.size() > 5 && args[5].is_array() && !args[5].empty()) {
+        const json& first = args[5][0];
+        if (first.is_array())
+          for (const auto& x : first) ids.insert(id_text(x));
+        else
+          ids.insert(id_text(first));
+      }
+      return ids;
+    }
+    const std::string raw = r.value("path", "");
+    const std::string path = template_path(raw);
+    const bool has_id = path.ends_with("/{}");
+    const std::string res_path = has_id ? path.substr(0, path.size() - 3) : path;
+    if (res_path.substr(res_path.find_last_of('/') + 1) != resource) return ids;
+    if (has_id) {
+      const std::string p = raw.substr(0, raw.find('?'));
+      ids.insert(p.substr(p.find_last_of('/') + 1));
+    } else if (resp.is_object() && resp.contains("id")) {
+      ids.insert(id_text(resp["id"]));
+    }
+    return ids;
+  };
+  std::map<std::string, std::map<std::string, std::vector<json>>> out;
+  for (const auto& p : edit["parts"]) {
+    const std::string part = str(p, "name");
+    auto& kept = out[part];
+    for (const auto& [tool, recs] : by_tool) {
+      auto& list = kept[tool];
+      for (const auto& r : recs) {
+        if (tool == system) {
+          bool other = false;
+          for (const auto& id : ids_of(r)) {
+            const auto it = part_of.find(id);
+            if (it != part_of.end() && it->second != part) other = true;
+          }
+          if (other) continue;  // another part's case (or one in no part)
+        }
+        list.push_back(r);
+      }
+    }
+  }
+  return out;
 }
 
 }  // namespace optum

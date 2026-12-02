@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 
+#include "optum/answers.hpp"
 #include "optum/infer.hpp"
 #include "optum/usage.hpp"
 #include "optum/simplicity.hpp"
@@ -891,6 +892,120 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
 
 }  // namespace
 
+// The processes: the workflows as the company says they are (docs/answers.md). Each kind of case is a
+// process of its own, until a confirmed workflow edit says otherwise: a bridge makes one process of
+// two with a step off the software between, a join one process of two without; a divide makes one
+// process per part (each part's workflow derived from its own cases), a merge one of several. A
+// proposed edit isn't applied, and an edit naming a workflow the model doesn't have isn't either:
+// both are listed with the reason. Facts appear as declared, beside what's observed.
+ojson apply_workflow_edits(const ojson& case_kinds, const json& answers, const std::map<std::string, std::vector<json>>& by_tool,
+                           const std::map<std::string, std::string>& actor_of) {
+  check_answers(answers);
+  const ojson evidence = workflow_edit_evidence(by_tool, answers);
+  std::map<std::string, const ojson*> kind_of;  // "system resource" -> its workflow
+  for (const auto& k : case_kinds)
+    if (k.contains("case") && k["case"].is_string()) kind_of[k["case"].get<std::string>()] = &k;
+  auto name_of = [](const json& w) { return w.value("system", "") + " " + w.value("resource", ""); };
+  auto main_path = [](const ojson& k) {
+    return k.contains("variants") && !k["variants"].empty() ? k["variants"][0]["steps"] : ojson::array();
+  };
+  std::map<std::string, std::string> used;  // kind -> the edit that took it
+  ojson processes = ojson::array(), not_applied = ojson::array();
+  const json edits = answers.value("workflow_edits", json::array());
+  for (std::size_t i = 0; i < edits.size(); ++i) {
+    const json& o = edits[i];
+    const ojson& ev = evidence[i];
+    const std::string id = o.value("id", ""), op = o.value("op", "");
+    if (o.value("status", "proposed") != "confirmed") {
+      not_applied.push_back({{"id", id}, {"op", op}, {"why", "proposed: a person confirms it first"}});
+      continue;
+    }
+    std::vector<std::string> names;
+    if (op == "bridge" || op == "join") names = {name_of(o["from"]), name_of(o["to"])};
+    else if (op == "divide") names = {name_of(o["workflow"])};
+    else
+      for (const auto& w : o["workflows"]) names.push_back(name_of(w));
+    std::string why;
+    for (const auto& n : names) {
+      if (!kind_of.count(n)) why = n + " isn't a workflow in the model (no records with a lifecycle)";
+      else if (used.count(n)) why = n + " is already in edit " + used[n];
+      if (!why.empty()) break;
+    }
+    if (!why.empty()) {
+      not_applied.push_back({{"id", id}, {"op", op}, {"why", why}});
+      continue;
+    }
+    for (const auto& n : names) used[n] = id;
+    ojson base = {{"op", op}, {"edit", id}, {"source", o.value("source", "")}, {"marked_by", o.value("marked_by", "")}, {"evidence", ev.value("evidence", "")}};
+    if (ev.contains("warning")) base["warning"] = ev["warning"];
+    if (op == "bridge" || op == "join") {
+      const ojson& a = *kind_of[names[0]];
+      const ojson& b = *kind_of[names[1]];
+      ojson p = {{"name", o.value("name", names[0] + " to " + names[1])}};
+      p.update(base);
+      p["kinds"] = names;
+      p["cases"] = ev.value("pairs", 0LL);
+      ojson steps = ojson::array();
+      for (const auto& st : main_path(a)) steps.push_back(st);
+      if (op == "bridge") {
+        std::string off = "off the software";
+        if (o.contains("typical")) off += ": typically " + o["typical"].get<std::string>();
+        if (ev.contains("gap")) off += " (measured median " + ev["gap"]["median"].get<std::string>() + ")";
+        steps.push_back(off);
+      }
+      for (const auto& st : main_path(b)) steps.push_back(st);
+      p["steps"] = steps;
+      p["key"] = o["key"];
+      if (ev.contains("gap")) p["gap"] = ev["gap"];
+      processes.push_back(p);
+    } else if (op == "merge") {
+      ojson p = {{"name", o["name"]}};
+      p.update(base);
+      p["kinds"] = names;
+      long long cases = 0;
+      ojson places = ojson::array();
+      for (const auto& n : names) {
+        const long long c = (*kind_of[n]).value("cases", 0LL);
+        cases += c;
+        places.push_back({{"case", n}, {"cases", c}, {"steps", main_path(*kind_of[n])}});
+      }
+      p["cases"] = cases;
+      p["places"] = places;
+      processes.push_back(p);
+    } else {  // divide: each part's workflow, from its own cases
+      const auto parts = divide_recordings(by_tool, o);
+      for (const auto& part : o["parts"]) {
+        const std::string pname = part["name"].get<std::string>();
+        ojson p = {{"name", pname}};
+        p.update(base);
+        p["kinds"] = names;
+        p["by"] = o["by"];
+        p["values"] = part["values"];
+        const ojson derived = derive_workflows(parts.at(pname), actor_of);
+        ojson wf = nullptr;
+        for (const auto& k : derived)
+          if (k.value("case", "") == names[0]) wf = k;
+        p["cases"] = wf.is_null() ? 0LL : wf.value("cases", 0LL);
+        p["steps"] = wf.is_null() ? ojson::array() : main_path(wf);
+        p["workflow"] = wf;
+        processes.push_back(p);
+      }
+    }
+  }
+  // Every kind no edit took: a process as observed.
+  ojson out_processes = ojson::array();
+  for (const auto& k : case_kinds)
+    if (k.contains("case") && k["case"].is_string() && !used.count(k["case"].get<std::string>()))
+      out_processes.push_back({{"name", k["case"]}, {"op", "observed"}, {"kinds", {k["case"]}}, {"cases", k.value("cases", 0LL)}, {"steps", main_path(k)}});
+  for (auto& p : processes) out_processes.push_back(std::move(p));
+  ojson facts = ojson::array();
+  for (const auto& f : answers.value("facts", json::array()))
+    facts.push_back({{"id", f.value("id", "")}, {"kind", f.value("kind", "")}, {"fact", f.value("fact", "")}, {"source", f.value("source", "")},
+                     {"basis", "declared"}});
+  return {{"processes", out_processes}, {"not_applied", not_applied}, {"facts", facts},
+          {"rule", "a kind of case is a process until a confirmed edit in the answers file joins, bridges, divides or merges it"}};
+}
+
 ojson build_model(const ModelInputs& in) {
   if (!in.graph || !in.diagnosis) throw IrError("model: needs a graph and its diagnosis");
   const Deployment dep = load_deployment(in.deployment);
@@ -1090,6 +1205,13 @@ ojson build_model(const ModelInputs& in) {
     if (!case_kinds.empty()) workflows = case_kinds[0];
     else workflows = {{"case", nullptr}, {"note", "no record with a lifecycle (a status set by writes) in the recordings"}};
     scheduled_reads = find_scheduled_reads(recs, dep, unit_ids, actor_of);
+  }
+  ojson processes = nullptr;
+  if (!in.answers.empty()) {
+    std::ifstream af(in.answers);
+    if (!af) throw IrError(in.answers.string() + ": cannot open");
+    const json answers = json::parse(af);
+    processes = apply_workflow_edits(case_kinds, answers, by_tool, actor_of);
   }
   // An endpoint seen in traffic is described by what was observed on it; the static placeholder
   // (POST /jsonrpc) hands its functions to the observed operations and goes.
@@ -1623,6 +1745,7 @@ ojson build_model(const ModelInputs& in) {
   m["scheduled_reads"] = scheduled_reads;
   m["workflows"] = workflows;
   m["case_kinds"] = case_kinds;
+  if (!processes.is_null()) m["processes"] = processes;
   {
     // The terms (docs/plans/ip-clean-room.md): recordings withheld, and systems whose terms nobody recorded.
     ojson t = ojson::object();
@@ -1727,6 +1850,26 @@ std::string model_markdown(const ojson& m) {
       const auto& t = w["transitions"][k];
       s << "| " << t["from"].get<std::string>() << " | " << t["to"].get<std::string>() << " | " << t["cases"].dump()
         << " | " << t["median_seconds"].dump() << " s |\n";
+    }
+  }
+  if (m.contains("processes")) {
+    const auto& pr = m["processes"];
+    s << "\n## Processes (with the answers file's confirmed edits)\n\n";
+    for (const auto& p : pr["processes"]) {
+      std::string steps;
+      const ojson psteps = p.value("steps", ojson::array());
+      for (const auto& st : psteps) steps += (steps.empty() ? "" : " → ") + st.get<std::string>();
+      s << "- **" << p["name"].get<std::string>() << "** (" << p["op"].get<std::string>()
+        << (p.contains("edit") ? ", edit " + p["edit"].get<std::string>() + ", from " + p["source"].get<std::string>() : std::string()) << "): "
+        << p["cases"].dump() << " cases" << (steps.empty() ? "" : ": " + steps) << "\n";
+      if (p.contains("places"))
+        for (const auto& pl : p["places"]) s << "  - in " << pl["case"].get<std::string>() << ": " << pl["cases"].dump() << " cases\n";
+      if (p.contains("warning")) s << "  - warning: " << p["warning"].get<std::string>() << "\n";
+    }
+    for (const auto& n : pr["not_applied"]) s << "- not applied: " << n["op"].get<std::string>() << " " << n["id"].get<std::string>() << ": " << n["why"].get<std::string>() << "\n";
+    if (!pr["facts"].empty()) {
+      s << "\nDeclared facts (not observed):\n\n";
+      for (const auto& f : pr["facts"]) s << "- " << f["fact"].get<std::string>() << " (" << f["source"].get<std::string>() << ")\n";
     }
   }
   if (!m["outside_the_code"].empty()) {

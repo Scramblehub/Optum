@@ -104,11 +104,17 @@ there's one place to check and test them:
 
 ## Next
 
-- **The model reads the answers file and applies the confirmed edits:**
-  - a bridge joins two workflows into one process, with the offline time as a step of its own (how
-    long fabrication takes is often where the time goes);
+- **Done (2026-12-02): `optum model --answers FILE` applies the confirmed edits.** The model gains a
+  `processes` section: each kind of case is a process until a confirmed edit says otherwise.
+  - a bridge joins two workflows into one process, with the offline time as a step of its own (the
+    typical time declared, and the gap measured);
   - a join links them without one;
-  - a divide makes two processes of one, a merge one of several;
-  - facts appear in the evidence as declared, beside what's observed.
+  - a divide makes one process per part, each derived from its own cases (its own path, its own
+    actors); a merge makes one of several, with the cases in each place;
+  - a proposed edit isn't applied, nor one taking a workflow another edit already took: each is
+    listed with the reason;
+  - facts appear as declared, beside what's observed.
+
+  Still open: `optum plan` targets a process rather than a kind of case.
 - **Optum Suite** shows the joined process in Flows, the offline step drawn as off the software.
 - **Seasonal facts** feed the plans' questions on what never ran in the window.
