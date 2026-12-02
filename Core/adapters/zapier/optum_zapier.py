@@ -28,8 +28,10 @@ PROTOCOL = "optum-frontend/0.1"
 IR_VERSION = "0.1.0"
 NAME = "zapier"
 
-CORE_APPS = {"filter", "formatter", "paths", "delay", "code", "storage", "schedule", "digest", "looping", "subzap", "utilities",
+CORE_APPS = {"filter", "formatter", "paths", "delay", "code", "schedule", "digest", "looping", "subzap", "utilities",
              "email", "rss", "lookuptable"}
+# Storage by Zapier: values kept by Zapier between runs. A store, read and written, not logic: data that
+# lives only inside the glue, and moves with it when it's replaced.
 
 
 def major_minor(version):
@@ -165,6 +167,16 @@ def add_step_effects(b, step, n, rel, warn):
     type_of = str(n.get("type_of", ""))
     params = n.get("params") if isinstance(n.get("params"), dict) else {}
     if app in CORE_APPS or type_of == "filter":
+        return
+    if app == "storage":
+        store = "zapier-storage:" + str(params.get("store") or "default")
+        b.node(store, "store", "Storage by Zapier", attrs={"persistent": True, "kept_by": "zapier"})
+        reads = type_of in ("read", "search") or action.startswith(("get", "retrieve", "list"))
+        key = params.get("key")
+        attrs = {"operation": action}
+        if isinstance(key, str) and key:
+            attrs["keys"] = [key]
+        b.edge(step, store, "reads" if reads else "writes", attrs=attrs)
         return
     if app == "webhooks":
         if "hook" in action:  # catch hook: data sent to the zap, not a call out
