@@ -17,6 +17,11 @@ struct ProvenanceInputs {
   std::filesystem::path service;               // the generated service's folder
   std::vector<std::filesystem::path> stores;   // function stores (for the entries' origins and licences)
   std::vector<std::string> allowed_licences;   // licences fine for the customer's use (beyond Optum's own)
+  // The audit log with the plan's approvals: given, the chain is verified, the service generated again
+  // from its plan.json and answers.json on those approvals, and every file compared with the folder's
+  // (a file the polish log names may differ); the header's approvers must be the log's. Not given, the
+  // code is matched to the plan by its header and step markers only, and the report says so.
+  std::filesystem::path audit_log;
 };
 
 nlohmann::ordered_json provenance(const ProvenanceInputs& in);

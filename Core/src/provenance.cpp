@@ -1,12 +1,15 @@
 // optum provenance: where each part of a generated service comes from (provenance.hpp).
 #include "optum/provenance.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <map>
+#include <random>
 #include <regex>
 #include <set>
 #include <sstream>
 
+#include "optum/audit.hpp"
 #include "optum/generate.hpp"
 #include "optum/ir.hpp"
 #include "optum/store.hpp"
@@ -138,6 +141,76 @@ ojson provenance(const ProvenanceInputs& in) {
   out["store_entries"] = entries;
   out["wall"] = wall;
   const fs::path polish = in.service / "polish.jsonl";
+  std::set<std::string> polished_files;  // the files the polish log names, by their name in the service
+  if (fs::exists(polish)) {
+    std::ifstream p(polish);
+    for (std::string l; std::getline(p, l);) {
+      const json e = json::parse(l, nullptr, false);
+      if (e.is_object() && e.contains("file") && e["file"].is_string()) polished_files.insert(e["file"].get<std::string>());
+    }
+  }
+  auto polished = [&](const std::string& name) {
+    for (const auto& f : polished_files)
+      if (f == name || (f.size() > name.size() && f.compare(f.size() - name.size(), name.size(), name) == 0 && f[f.size() - name.size() - 1] == '/'))
+        return true;
+    return false;
+  };
+
+  // The code against what its approved plan generates: the same inputs, the same files.
+  ojson regen;
+  if (in.audit_log.empty()) {
+    regen = {{"checked", false}, {"why", "no audit log given (--audit): the code was matched to the plan by its header and step markers only"}};
+  } else if (const AuditCheck c = audit_verify(in.audit_log); !c.ok) {
+    regen = {{"checked", false}, {"why", "the audit log is broken"}};
+    findings.push_back({{"finding", "the audit log is broken"}, {"problem", c.problem}});
+  } else if (answers.is_discarded() || !answers.is_object()) {
+    regen = {{"checked", false}, {"why", "no answers.json: the service can't be generated again"}};
+    findings.push_back({{"finding", "the code can't be checked against its plan"}, {"why", "no readable answers.json"}});
+  } else {
+    std::random_device rd;
+    const fs::path tmp = fs::temp_directory_path() / ("optum-provenance-" + hash + "-" + std::to_string(rd()));
+    GenerateInputs gi;
+    gi.plan = plan;
+    gi.answers = answers;
+    gi.audit_log = in.audit_log;
+    gi.stores = in.stores;
+    gi.out = tmp;
+    gi.test_bench = test_bench;
+    gi.language = js ? "js" : "python";
+    gi.approval_any_time = true;
+    try {
+      const ojson rep = generate_service(gi);
+      ojson same = ojson::array(), changed_by_polish = ojson::array(), differs = ojson::array();
+      for (const auto& f : rep["files"]) {
+        const std::string name = f.get<std::string>();
+        auto read = [](const fs::path& p) {
+          std::ifstream x(p, std::ios::binary);
+          return x ? std::string((std::istreambuf_iterator<char>(x)), std::istreambuf_iterator<char>()) : std::string("\x01missing");
+        };
+        if (read(tmp / name) == read(in.service / name)) same.push_back(name);
+        else if (polished(name)) changed_by_polish.push_back(name);
+        else {
+          differs.push_back(name);
+          findings.push_back({{"finding", "the code isn't what its approved plan generates"}, {"file", name},
+                              {"so", "a change no polish session logged: review it, or generate again from the approved plan"}});
+        }
+      }
+      std::vector<std::string> log_who = rep["approved_by"].get<std::vector<std::string>>(), code_who = approvers;
+      std::sort(log_who.begin(), log_who.end());
+      std::sort(code_who.begin(), code_who.end());
+      if (log_who != code_who)
+        findings.push_back({{"finding", "the code's approvers aren't the audit log's"}, {"code_says", approvers}, {"audit_log", rep["approved_by"]}});
+      regen = {{"checked", true}, {"audit_log", in.audit_log.string()}, {"approved_by", rep["approved_by"]}, {"same", same},
+               {"changed_by_polish", changed_by_polish}, {"differs", differs}};
+    } catch (const std::exception& e) {
+      regen = {{"checked", false}, {"why", e.what()}};
+      findings.push_back({{"finding", "the plan can't be generated from the audit log's approvals"}, {"why", e.what()}});
+    }
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+  }
+  out["regenerated"] = regen;
+
   ojson pol = ojson::array();
   if (fs::exists(polish)) {
     std::ifstream p(polish);
@@ -166,6 +239,12 @@ std::string provenance_markdown(const ojson& r) {
   for (const auto& e : r["store_entries"])
     s << "- " << e["name"].get<std::string>() << ": " << (e["origin"].is_string() ? e["origin"].get<std::string>() : "?") << ", licence "
       << (e["licence"].is_string() ? e["licence"].get<std::string>() : "?") << "\n";
+  const auto& rg = r["regenerated"];
+  s << "\nRegenerated from the approved plan: "
+    << (rg["checked"].get<bool>() ? std::to_string(rg["same"].size()) + " files the same, " + std::to_string(rg["changed_by_polish"].size()) +
+                                        " changed by polish (logged), " + std::to_string(rg["differs"].size()) + " differing"
+                                  : "not checked (" + rg["why"].get<std::string>() + ")")
+    << ".\n";
   s << "\nPolish: " << (r["polish"].is_string() ? r["polish"].get<std::string>() : std::to_string(r["polish"].size()) + " changes") << ".\n";
   if (!r["findings"].empty()) {
     s << "\n## Findings\n\n";
