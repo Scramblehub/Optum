@@ -70,7 +70,7 @@ output.
 | the contracts | an operation the old glue never called; a field the contract doesn't have | the stage's contract check |
 | replay | any recorded case that doesn't agree | `optum replay` |
 | no secrets, no personal data in code or fixtures | a key, a token, an email in the source | the recorder's detectors, reused |
-| the hooks present | a service without health, metrics or security events | to build, with the hooks |
+| the hooks present | a service without health, metrics or security events | `optum gate` (the generator emits them) |
 | the code reader can follow it | calls Optum's own frontend can't resolve (found by the loop back: the generated helpers) | to fix in the generator or the Python frontend |
 | lint and types | anything the language's standard tools flag | wired into the gate |
 

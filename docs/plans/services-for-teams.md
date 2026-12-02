@@ -336,6 +336,14 @@ with them is the customer's.
 
 **What each service emits** (the platform standards' "knowing it works", made concrete):
 
+*Built (2026-12-02), in every service `optum generate` writes, Python and JavaScript: `GET /health`;
+`GET /ready` (the platform's store and each kept system's address checked, 503 naming what isn't
+ready); `GET /metrics` (Prometheus text: cases by outcome, calls, errors and seconds per kept system and
+operation); structured JSON log lines with ids and timings, never a record's values; security events
+for unknown paths and malformed events. `optum gate` checks they're present. Still to build: time per
+plan step, sync staleness, sign-in and sensitive-class events (with sign-in), the proposed monitors,
+OpenTelemetry export.*
+
 | Hook | What | Generated from |
 |---|---|---|
 | health | liveness and readiness, with each dependency checked (its store, the kept systems it calls) | the plan's dependencies |

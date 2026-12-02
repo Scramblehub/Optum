@@ -13,7 +13,7 @@
 //   syntax      the language's own compiler reads every file (python3 -m py_compile, node --check)
 //   provenance  every store entry's origin and licence, and no vendor text across the wall
 //   replay      every recorded case equivalent (optum replay run's report, when given)
-//   hooks       not built yet: the health, metrics and security-event hooks; reported, not passed
+//   hooks       /health, /ready and /metrics served, structured logs and security events emitted
 // Each check: pass, fail (with its findings), or not run (with why). The gate passes when none fails.
 
 #include <filesystem>

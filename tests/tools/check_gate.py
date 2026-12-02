@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """optum gate (docs/plans/polish-layer.md §1): the gate as one command. A generated service, Python and
-JavaScript, passes (replay and hooks not run, and said so). Then each check is made to fail on its
-own: the plan changed after generation (plan), a write the plan doesn't have (contracts), the claim
+JavaScript, passes (replay not run, and said so). Then each check is made to fail on its
+own: the plan changed after generation (plan), a write the plan doesn't have (contracts), the hooks gone, the claim
 gone and a migration without its way down (standards), an email address in a fixture (secrets), a
 syntax error (syntax); and a replay report with a case that differs fails, one where every case is
 equivalent passes.
@@ -51,8 +51,8 @@ with tempfile.TemporaryDirectory() as d:
         gen[lang] = out
         rc, cs, rep = status(out)
         check(rc == 0 and rep.get("passed") is True, f"{lang}: the generated service passes: {[(k, c['status']) for k, c in cs.items()]}")
-        check(cs.get("replay", {}).get("status") == "not run" and cs.get("hooks", {}).get("status") == "not run", f"{lang}: replay and hooks not run, said so")
-        check(all(cs.get(k, {}).get("status") == "pass" for k in ("plan", "contracts", "standards", "secrets", "security", "provenance")),
+        check(cs.get("replay", {}).get("status") == "not run", f"{lang}: replay not run, said so")
+        check(all(cs.get(k, {}).get("status") == "pass" for k in ("plan", "contracts", "standards", "secrets", "security", "provenance", "hooks")),
               f"{lang}: every check passes: {[(k, c['status']) for k, c in cs.items()]}")
 
     def broken(lang, name):
@@ -89,6 +89,12 @@ with tempfile.TemporaryDirectory() as d:
     missing = [f.get("missing", "") for f in cs["standards"].get("findings", [])]
     check(rc == 1 and any("idempotency" in m for m in missing) and any("way down" in m for m in missing), f"standards: {missing}")
 
+    # The hooks gone.
+    dst, svc = broken("python", "hooks")
+    open(svc, "w").write(open(svc).read().replace('"/metrics"', '"/stats"'))
+    rc, cs, _ = status(dst)
+    check(rc == 1 and cs["hooks"]["status"] == "fail" and "/metrics" in json.dumps(cs["hooks"]), f"a hook missing: {cs['hooks']}")
+
     # Personal data in a fixture.
     dst, _ = broken("python", "secrets")
     os.makedirs(os.path.join(dst, "fixtures"))
@@ -116,7 +122,7 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 0 and cs["replay"]["status"] == "pass", f"a replay where every case agrees: {cs['replay']}")
 
     md = run("gate", gen["python"], "--store", STORE).stdout
-    check("**passed**" in md and "| hooks | not run |" in md, "the markdown report")
+    check("**passed**" in md and "| hooks | pass |" in md and "| replay | not run |" in md, "the markdown report")
 
 print("gate: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)

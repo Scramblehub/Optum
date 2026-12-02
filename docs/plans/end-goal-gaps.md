@@ -134,7 +134,7 @@ Becoming "the subscription" means operating many systems for each customer, whic
 risk on Optum. Missing:
 
 - **Operations:**
-  - the hooks and monitors (planned);
+  - the hooks and monitors (hooks built in every generated service; monitors next);
   - an on-call and incident process;
   - status reporting;
   - a 99.9% target with credits.
