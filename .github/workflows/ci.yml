@@ -1,8 +1,8 @@
 name: CI
+# Run by hand (the Actions tab, or gh workflow run CI): the minutes are limited, so the suite runs on
+# the developer's machine before each push (tools/test_local.sh: the same presets and tests).
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 # A newer push to the same branch or PR makes an older run pointless: cancel it.
 concurrency:

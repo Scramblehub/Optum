@@ -3,21 +3,24 @@
 `optum graph` reads code without running it. `optum verify` checks the result against calls
 observed while the code actually ran: how many of them the graph has, and why it misses the rest.
 
-> The tracers below are retired in waiting: the kernel observer produces the same traces with no code in
-> the program ([observer-architecture.md](observer-architecture.md)). They stay while tests use them.
+Traces come from the kernel observer's calls layer, with no code in the program
+([observer-architecture.md](observer-architecture.md)). It needs root, so it runs in the lab VM;
+CI's checks read traces it recorded (`observed.trace.json` beside each sample,
+`tools/lab/record_verify_traces.sh`).
 
 ```sh
-# Python: run a program (or a test suite) under the tracer
-python3 Core/tracers/python_trace.py --root app/ -o trace.json -- app/main.py --some-flag
-python3 Core/tracers/python_trace.py --root app/ -o trace.json -m pytest -- tests/
+# Python (CPython 3.12): every call, counted in the kernel
+sudo optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 app/main.py > calls.jsonl
+python3 Core/observe/lang/python/py_calls_to_trace.py calls.jsonl --root app/ -o trace.json
 
-# JavaScript: profile with V8, then convert the profiles using the graph
-node --cpu-prof --cpu-prof-interval 5 --cpu-prof-dir prof/ app/index.js
+# JavaScript (Node, interpreter only): every call, named from V8's code log and the graph
+sudo optum-observe --calls-only --comm node --node "$(command -v node)" > calls.jsonl &   # then:
+node --jitless --log-code --logfile=logs/v8-%p.log --no-logfile-per-isolate app/index.js   # stop the observer
 optum graph app/ -q -o graph.json
-python3 Core/tracers/js_profile_trace.py --graph graph.json --root app/ --profiles prof/ -o trace.json
+python3 Core/observe/lang/js/js_calls_to_trace.py calls.jsonl --logs logs/ --graph graph.json --root app/ -o trace.json
 
 optum graph app/ -q -o graph.json
-optum verify graph.json trace.json            # or --json, and --min-recall 0.9 for CI
+optum verify graph.json trace.json            # or --json, and --min-recall 0.9
 ```
 
 The report gives the observed calls, how many are in the graph (`exact` or `inferred` edges), and
@@ -37,23 +40,19 @@ Any tool can write one, so other languages can be checked too:
 
 Ids are the graph's node ids. Self-calls are ignored, and repeated pairs count once.
 
-## What the tracers record
+## What a trace records
 
-| | Python (`python_trace.py`) | JavaScript (`js_profile_trace.py`) |
+The observer's calls are converted by each language's adapter, with the rules of the tracers they
+replaced (`python_trace.py`, `js_profile_trace.py`, retired in December 2026), so recall figures
+before and after compare:
+
+| | Python (`py_calls_to_trace.py`) | JavaScript (`js_calls_to_trace.py`) |
 |---|---|---|
-| How | `sys.setprofile`, every call, in-process | V8 CPU profiles: sampled, so rare calls can be missed |
-| Counted | every call made by a call instruction, direct or indirect (callbacks, dispatch tables, `getattr`) | parent → child frames of the project's named functions |
-| Left out | class bodies running, operators, property access: not calls in the source | getters and setters; frames not at a function's start |
-| Constructors | `Cls()` → the class actually called (read from the running `__init__`/`__new__`, so `Sub()` stays `Sub` when it inherits its constructor); `super().__init__()` → that `__init__` | a constructor frame → its class, unless the graph has an explicit `super(...)` call |
+| How | every frame evaluation, counted in the kernel | every call into V8's interpreter, counted in the kernel |
+| Counted | every call made by a call instruction (read from the same Python's bytecode), direct or indirect (callbacks, dispatch tables, `getattr`) | caller → callee functions of the project, named from V8's code log |
+| Left out | class bodies running, operators, property access: not calls in the source; a generator's resumptions (its call is counted when it starts) | V8's own builtins between the two |
+| Constructors | `Cls()` → the class actually built (the type of the running `__init__`/`__new__`'s first argument); `super().__init__()` → that `__init__` | a constructor frame → its class, unless the graph has an explicit `super(...)` call |
 | Ids | as the Python frontend names them, `@def` included | from the graph, by file and line |
-
-The JavaScript tracer sets aside **skip-level artifacts**: a sampled profile sometimes shows A
-calling C although the code is A -> B -> C (B was inlined, or its frame missed). A call A -> C is
-set aside when its total count is at most 5, every profile that has it also has a chain
-A -> B -> C (or A -> B -> X -> C) of observed calls, and each call on that chain is at least twice
-as frequent. They are not in `calls`; they are listed in the trace's `skip_level_artifacts`
-(`from`, `to`, `count`, `via`), which `verify` ignores, so recall can be quoted with and without
-them. `--keep-skip-level` counts them as calls again.
 
 In JavaScript, a class without a constructor runs an implicit one: its frame counts as the class
 (`new Sub()`), and the base constructor it calls (an implicit `super(...)`, not in the source) is

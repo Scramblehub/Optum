@@ -1,7 +1,8 @@
 """A small standard-library workload, for measuring the Python frontend's recall on real code.
 
     optum graph "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')" -q -o stdlib.json
-    python3 -I Core/tracers/python_trace.py --root <that stdlib path> -o trace.json -- tests/tools/stdlib_workload.py
+    sudo optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 -I tests/tools/stdlib_workload.py > calls.jsonl
+    python3 Core/observe/lang/python/py_calls_to_trace.py calls.jsonl --root <that stdlib path> -o trace.json
     optum verify stdlib.json trace.json
 
 Results: docs/notes/2026-11-18-python-frontend-eval.md and docs/verify.md.

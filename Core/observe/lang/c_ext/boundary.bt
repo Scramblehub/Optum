@@ -1,7 +1,7 @@
 // Calls across the native boundary inside one Python process, from the kernel (multi-language plan,
 // step 3): Python calling into a C extension, C calling C, and C calling back into Python
 // (py:use.run -> c:fastmath.c#apply -> py:use.double). A prototype; EXT is the extension's .so
-// (boundary_probe.sh fills it in), run with PYTHONPERFSUPPORT=1 (as py_calls.bt).
+// (boundary_probe.sh fills it in), run with PYTHONPERFSUPPORT=1 (as the calls layer).
 //
 // At each of the extension's functions:
 //   entry   counted by (its address, its return address, the thread's current Python frame's code,
@@ -16,7 +16,7 @@
 // the C function called this Python function (C -> Python). (A Python frame further down a callback's
 // own calls has another Python frame below it, and is the Python observer's to count.)
 //
-// CPython 3.12 offsets as in py_calls.bt: PyThreadState cframe 56, current_frame 0; frame f_code 0;
+// CPython 3.12 offsets as in the calls layer (Core/observe/calls.cpp): PyThreadState cframe 56, current_frame 0; frame f_code 0;
 // code co_firstlineno 68, co_filename 112, co_qualname 128; a str's text at 40.
 
 BEGIN

@@ -1,0 +1,59 @@
+{
+ "trace_version": "0.1",
+ "source": "tests/fixtures/programs/python/imports",
+ "language": "python",
+ "observed_by": "eBPF (optum-observe --calls), no tracer in the process",
+ "stats": {
+  "map_full": false,
+  "generator_resumed": 0,
+  "hits": 6788,
+  "under_root": 13,
+  "not_a_call_site": 0,
+  "no_bytecode": 0,
+  "class_body": 0,
+  "names_missing": 0
+ },
+ "calls": [
+  {
+   "from": "py:main",
+   "to": "py:main.run",
+   "count": 1,
+   "lines": [
+    11
+   ]
+  },
+  {
+   "from": "py:main",
+   "to": "py:shop.orders.place_order",
+   "count": 1,
+   "lines": [
+    12
+   ]
+  },
+  {
+   "from": "py:main.run",
+   "to": "py:shop.orders.place_order",
+   "count": 1,
+   "lines": [
+    7
+   ]
+  },
+  {
+   "from": "py:shop.orders.place_order",
+   "to": "py:shop.pricing.discount",
+   "count": 2,
+   "lines": [
+    9
+   ]
+  },
+  {
+   "from": "py:shop.orders.place_order",
+   "to": "py:shop.pricing.price_with_tax",
+   "count": 2,
+   "lines": [
+    10
+   ]
+  }
+ ],
+ "recorded": "optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 (CPython 3.12, lab VM), then py_calls_to_trace.py; re-record with tools/lab/record_verify_traces.sh when the program changes"
+}

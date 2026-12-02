@@ -1,0 +1,43 @@
+{
+ "trace_version": "0.1",
+ "source": "tests/fixtures/programs/python/basic_calls",
+ "language": "python",
+ "observed_by": "eBPF (optum-observe --calls), no tracer in the process",
+ "stats": {
+  "map_full": false,
+  "generator_resumed": 0,
+  "hits": 3235,
+  "under_root": 5,
+  "not_a_call_site": 0,
+  "no_bytecode": 0,
+  "class_body": 0,
+  "names_missing": 0
+ },
+ "calls": [
+  {
+   "from": "py:app.report",
+   "to": "py:app.factorial",
+   "count": 1,
+   "lines": [
+    18
+   ]
+  },
+  {
+   "from": "py:app.report",
+   "to": "py:app.parse",
+   "count": 1,
+   "lines": [
+    17
+   ]
+  },
+  {
+   "from": "py:app.report",
+   "to": "py:app.total",
+   "count": 1,
+   "lines": [
+    18
+   ]
+  }
+ ],
+ "recorded": "optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 (CPython 3.12, lab VM), then py_calls_to_trace.py; re-record with tools/lab/record_verify_traces.sh when the program changes"
+}

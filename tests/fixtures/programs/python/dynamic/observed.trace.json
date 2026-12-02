@@ -1,0 +1,101 @@
+{
+ "trace_version": "0.1",
+ "source": "tests/fixtures/programs/python/dynamic",
+ "language": "python",
+ "observed_by": "eBPF (optum-observe --calls), no tracer in the process",
+ "stats": {
+  "map_full": false,
+  "generator_resumed": 0,
+  "hits": 3244,
+  "under_root": 15,
+  "not_a_call_site": 0,
+  "no_bytecode": 0,
+  "class_body": 1,
+  "names_missing": 0
+ },
+ "calls": [
+  {
+   "from": "py:plugins",
+   "to": "py:plugins.handler",
+   "count": 2,
+   "lines": [
+    14,
+    19
+   ]
+  },
+  {
+   "from": "py:plugins",
+   "to": "py:plugins.handler.register",
+   "count": 2,
+   "lines": [
+    14,
+    19
+   ]
+  },
+  {
+   "from": "py:plugins",
+   "to": "py:plugins.main",
+   "count": 1,
+   "lines": [
+    47
+   ]
+  },
+  {
+   "from": "py:plugins.Ops.run",
+   "to": "py:plugins.Ops.double",
+   "count": 1,
+   "lines": [
+    33
+   ]
+  },
+  {
+   "from": "py:plugins.apply",
+   "to": "py:plugins.do_charge",
+   "count": 1,
+   "lines": [
+    25
+   ]
+  },
+  {
+   "from": "py:plugins.apply",
+   "to": "py:plugins.do_refund",
+   "count": 1,
+   "lines": [
+    25
+   ]
+  },
+  {
+   "from": "py:plugins.each",
+   "to": "py:plugins.do_charge",
+   "count": 2,
+   "lines": [
+    37
+   ]
+  },
+  {
+   "from": "py:plugins.main",
+   "to": "py:plugins.Ops.run",
+   "count": 1,
+   "lines": [
+    42
+   ]
+  },
+  {
+   "from": "py:plugins.main",
+   "to": "py:plugins.apply",
+   "count": 2,
+   "lines": [
+    41
+   ]
+  },
+  {
+   "from": "py:plugins.main",
+   "to": "py:plugins.each",
+   "count": 1,
+   "lines": [
+    43
+   ]
+  }
+ ],
+ "recorded": "optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 (CPython 3.12, lab VM), then py_calls_to_trace.py; re-record with tools/lab/record_verify_traces.sh when the program changes"
+}

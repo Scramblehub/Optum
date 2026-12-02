@@ -1,0 +1,253 @@
+{
+ "trace_version": "0.1",
+ "source": "tests/fixtures/programs/python/flows",
+ "language": "python",
+ "observed_by": "eBPF (optum-observe --calls), no tracer in the process",
+ "stats": {
+  "map_full": false,
+  "generator_resumed": 0,
+  "hits": 5044,
+  "under_root": 41,
+  "not_a_call_site": 0,
+  "no_bytecode": 0,
+  "class_body": 8,
+  "names_missing": 0
+ },
+ "calls": [
+  {
+   "from": "py:flows",
+   "to": "py:flows.Field.__set_name__",
+   "count": 1,
+   "lines": [
+    35
+   ]
+  },
+  {
+   "from": "py:flows",
+   "to": "py:flows.Registry.__init_subclass__",
+   "count": 2,
+   "lines": [
+    35,
+    60
+   ]
+  },
+  {
+   "from": "py:flows",
+   "to": "py:flows.main",
+   "count": 1,
+   "lines": [
+    131
+   ]
+  },
+  {
+   "from": "py:flows",
+   "to": "py:flows.tagged",
+   "count": 1,
+   "lines": [
+    105
+   ]
+  },
+  {
+   "from": "py:flows",
+   "to": "py:flows.tagged.wrap",
+   "count": 1,
+   "lines": [
+    105
+   ]
+  },
+  {
+   "from": "py:flows.Greeter.greet",
+   "to": "py:flows.Person.name",
+   "count": 1,
+   "lines": [
+    114
+   ]
+  },
+  {
+   "from": "py:flows.Meta.__call__",
+   "to": "py:flows.Counted.__init__",
+   "count": 1,
+   "lines": [
+    52
+   ]
+  },
+  {
+   "from": "py:flows.Registry",
+   "to": "py:flows.shout",
+   "count": 2,
+   "lines": [
+    20
+   ]
+  },
+  {
+   "from": "py:flows.apply",
+   "to": "py:flows.shout",
+   "count": 1,
+   "lines": [
+    66
+   ]
+  },
+  {
+   "from": "py:flows.apply",
+   "to": "py:flows.whisper",
+   "count": 1,
+   "lines": [
+    66
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.Bag",
+   "count": 1,
+   "lines": [
+    124
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.Bag.__len__",
+   "count": 2,
+   "lines": [
+    126,
+    127
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.Greeter.greet",
+   "count": 1,
+   "lines": [
+    127
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.Meta.__call__",
+   "count": 1,
+   "lines": [
+    127
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.Plain",
+   "count": 1,
+   "lines": [
+    127
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.apply",
+   "count": 1,
+   "lines": [
+    123
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.make_bag",
+   "count": 1,
+   "lines": [
+    126
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.make_formatter",
+   "count": 1,
+   "lines": [
+    125
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.make_formatter.fmt",
+   "count": 1,
+   "lines": [
+    125
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.relay",
+   "count": 1,
+   "lines": [
+    123
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.render",
+   "count": 1,
+   "lines": [
+    124
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.size",
+   "count": 1,
+   "lines": [
+    124
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.task",
+   "count": 1,
+   "lines": [
+    126
+   ]
+  },
+  {
+   "from": "py:flows.main",
+   "to": "py:flows.whisper",
+   "count": 1,
+   "lines": [
+    127
+   ]
+  },
+  {
+   "from": "py:flows.make_bag",
+   "to": "py:flows.Bag",
+   "count": 1,
+   "lines": [
+    92
+   ]
+  },
+  {
+   "from": "py:flows.relay",
+   "to": "py:flows.apply",
+   "count": 1,
+   "lines": [
+    71
+   ]
+  },
+  {
+   "from": "py:flows.render",
+   "to": "py:flows.shout",
+   "count": 1,
+   "lines": [
+    81
+   ]
+  },
+  {
+   "from": "py:flows.size",
+   "to": "py:flows.Bag.__iter__",
+   "count": 1,
+   "lines": [
+    76
+   ]
+  },
+  {
+   "from": "py:flows.size",
+   "to": "py:flows.Bag.__len__",
+   "count": 2,
+   "lines": [
+    76
+   ]
+  }
+ ],
+ "recorded": "optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 (CPython 3.12, lab VM), then py_calls_to_trace.py; re-record with tools/lab/record_verify_traces.sh when the program changes"
+}

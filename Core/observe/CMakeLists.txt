@@ -37,10 +37,20 @@ add_custom_command(OUTPUT ${GEN}/made_by.skel.h
   COMMAND ${OPTUM_BPFTOOL} gen skeleton ${GEN}/made_by.bpf.o name made_by_bpf > ${GEN}/made_by.skel.h
   DEPENDS ${GEN}/made_by.bpf.o
   COMMENT "the made-by loader's skeleton")
-add_custom_target(optum_observe_bpf DEPENDS ${GEN}/observe.skel.h ${GEN}/made_by.skel.h)
+# The calls layer (bpf/calls.bpf.c): loaded only with --calls.
+add_custom_command(OUTPUT ${GEN}/calls.bpf.o
+  COMMAND ${OPTUM_CLANG} -g -O2 -target bpf -D__TARGET_ARCH_x86 -I${GEN} -I${OPTUM_LIBBPF_INCLUDE}
+          -I${CMAKE_CURRENT_SOURCE_DIR}/bpf -c ${CMAKE_CURRENT_SOURCE_DIR}/bpf/calls.bpf.c -o ${GEN}/calls.bpf.o
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bpf/calls.bpf.c ${CMAKE_CURRENT_SOURCE_DIR}/bpf/calls_config.h ${GEN}/vmlinux.h
+  COMMENT "the calls eBPF programs")
+add_custom_command(OUTPUT ${GEN}/calls.skel.h
+  COMMAND ${OPTUM_BPFTOOL} gen skeleton ${GEN}/calls.bpf.o name calls_bpf > ${GEN}/calls.skel.h
+  DEPENDS ${GEN}/calls.bpf.o
+  COMMENT "the calls loader's skeleton")
+add_custom_target(optum_observe_bpf DEPENDS ${GEN}/observe.skel.h ${GEN}/made_by.skel.h ${GEN}/calls.skel.h)
 
 # The core's ELF and DWARF readers name native frames (--native).
-add_executable(optum-observe observe.cpp made_by.cpp ${PROJECT_SOURCE_DIR}/Core/src/elf.cpp ${PROJECT_SOURCE_DIR}/Core/src/dwarf.cpp)
+add_executable(optum-observe observe.cpp made_by.cpp calls.cpp ${PROJECT_SOURCE_DIR}/Core/src/elf.cpp ${PROJECT_SOURCE_DIR}/Core/src/dwarf.cpp)
 target_include_directories(optum-observe PRIVATE ${PROJECT_SOURCE_DIR}/Core/include)
 add_dependencies(optum-observe optum_observe_bpf)
 target_include_directories(optum-observe PRIVATE ${GEN} ${OPTUM_LIBBPF_INCLUDE})
