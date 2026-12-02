@@ -7,6 +7,11 @@
 //           _PyEval_EvalFrameDefault): at each frame evaluation, the new frame's code and its caller's
 //           (the thread's current frame), counted by (caller, its instruction offset, callee, the
 //           type a constructor builds, whether the frame is starting); each code object named once
+//   Node    node --jitless (V8's interpreter only): every JavaScript call enters
+//           Builtins_InterpreterEntryTrampoline, with the function called in rdi; the caller is the
+//           function of the nearest JavaScript frame with bytecode below (a builtin's frame, forEach
+//           calling a callback, is walked past). Counted by (process, caller's SharedFunctionInfo,
+//           callee's), named by the adapter from V8's code log
 //
 // Scope: process names and cgroups, as the other layers; and a command's process tree (optum-observe
 // ... -- CMD), followed through fork.
@@ -64,6 +69,24 @@ struct {
   __type(key, struct py_call);
   __type(value, __u64);
 } py_calls SEC(".maps");
+
+// Node: each build's offsets, and the calls counted.
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, CALLS_JS_BUILDS);
+  __type(key, __u32);
+  __type(value, struct calls_js_build);
+} calls_js_builds SEC(".maps");
+struct js_call {
+  __u64 caller, callee;
+  __u32 pid, pad;
+};
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 2000000);
+  __type(key, struct js_call);
+  __type(value, __u64);
+} js_calls SEC(".maps");
 
 // Code objects (address, first line) and types (address, name's address) already named.
 struct name_key {
@@ -223,6 +246,49 @@ int BPF_UPROBE(py_eval, void* tstate, void* frame) {
     __u64 one = 1;
     if (bpf_map_update_elem(&py_calls, &k, &one, BPF_NOEXIST) != 0) {
       n = bpf_map_lookup_elem(&py_calls, &k);  // another CPU added it meanwhile; else the map is full
+      if (n) __sync_fetch_and_add(n, 1);
+      else {
+        count(2);
+        return 0;
+      }
+    }
+  }
+  count(1);
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------- Node
+
+SEC("uprobe")
+int js_call(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  __u32 b = (__u32)bpf_get_attach_cookie(ctx);
+  struct calls_js_build* o = bpf_map_lookup_elem(&calls_js_builds, &b);
+  if (!o) return 0;
+  __u64 sfi = rd(PT_REGS_PARM1(ctx) - o->tag + o->shared);
+  __u64 fp = PT_REGS_FP(ctx), caller = 0;
+  // The nearest frame of a function of the program: a JavaScript frame (its context slot a Context, a
+  // heap object: low bit set; a builtin's or stub's holds a frame-type marker, a Smi) whose function
+  // has bytecode (function_data a heap object; V8's own functions hold a Smi, the builtin's number).
+  for (int i = 0; i < 8; i++) {
+    if (!fp) break;
+    if (rd(fp + o->fp_context) & 1) {
+      __u64 s = rd(rd(fp + o->fp_function) - o->tag + o->shared);
+      if (rd(s - o->tag + o->function_data) & 1) {
+        caller = s;
+        break;
+      }
+    }
+    fp = rd(fp);
+  }
+  struct js_call k = {.caller = caller, .callee = sfi, .pid = bpf_get_current_pid_tgid() >> 32, .pad = 0};
+  __u64* n = bpf_map_lookup_elem(&js_calls, &k);
+  if (n) {
+    __sync_fetch_and_add(n, 1);
+  } else {
+    __u64 one = 1;
+    if (bpf_map_update_elem(&js_calls, &k, &one, BPF_NOEXIST) != 0) {
+      n = bpf_map_lookup_elem(&js_calls, &k);
       if (n) __sync_fetch_and_add(n, 1);
       else {
         count(2);

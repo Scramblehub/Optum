@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # In the lab VM: one JavaScript plateau repository's tests run under the kernel observer
-# (Core/observe/lang/js/js_calls.bt, node --jitless) and turned into an Optum trace, mapped to the
-# graph of the same source as the profiler tracer maps its profiles. Needs root (bpftrace) and the
+# (optum-observe --calls, node --jitless) and turned into an Optum trace, mapped to the
+# graph of the same source as the profiler tracer maps its profiles. Needs root (optum-observe) and the
 # official node build (~/node20: its InterpreterEntryTrampoline symbol and V8 metadata).
 #
 #   tools/lab/plateau_js.sh NAME ROOT_REL      NAME: the checkout in ~/repos/NAME
@@ -26,16 +26,16 @@ case "$NAME" in
   yargs)        tests() { node "${F[@]}" --enable-source-maps node_modules/mocha/lib/cli/cli.js ./test/*.mjs --require ./test/before.mjs --timeout=24000; } ;;
   *) echo "no recipe for $NAME" >&2; exit 2 ;;
 esac
-"$OPTUM/tools/lab/js_probe.sh" "$NODE" > "$OUT/js-$NAME.bt"
 sudo rm -f "$OUT/js-$NAME.calls.json"
-sudo BPFTRACE_MAX_MAP_KEYS=4000000 bpftrace -q -f json -o "$OUT/js-$NAME.calls.json" "$OUT/js-$NAME.bt" 2> "$OUT/js-$NAME.bt.log" &
-BT=$!
-sleep 5
+# The calls layer of the C++ observer, on every node process (the recipes start several).
+sudo "$OPTUM/build/release/Core/observe/optum-observe" --calls-only --comm node --node "$NODE" > "$OUT/js-$NAME.calls.json" 2> "$OUT/js-$NAME.obs.log" &
+OB=$!
+sleep 3
 t0=$(date +%s)
 tests > "$OUT/js-$NAME.test.log" 2>&1 || echo "[$NAME] some tests failed (js-$NAME.test.log)" >&2
 t1=$(date +%s)
-sudo pkill -INT -P "$BT" bpftrace 2>/dev/null || true
-wait "$BT" 2>/dev/null || true
+sudo pkill -INT -P "$OB" optum-observe 2>/dev/null || true
+wait "$OB" 2>/dev/null || true
 "$OPTUM/build/release/Core/optum" graph "$ROOT" -q -o "$OUT/js-$NAME.graph.json"
 python3 "$OPTUM/Core/observe/lang/js/js_calls_to_trace.py" "$OUT/js-$NAME.calls.json" --logs "$LOGS" --graph "$OUT/js-$NAME.graph.json" --root "$ROOT" \
   -o "$OUT/js-$NAME.obs.json" 2> "$OUT/js-$NAME.conv.log"

@@ -826,6 +826,7 @@ int main(int argc, char** argv) {
     co.comms = comms;
     for (const auto& [id, name] : cgroup_names) co.cgroups.push_back(id);
     co.python = python.empty() ? std::vector<std::string>{"/usr/bin/python3.12"} : python;
+    co.node = node;
     if (!optum_observe::calls_start(co, &rb)) return 1;
   }
   if (made_by) {

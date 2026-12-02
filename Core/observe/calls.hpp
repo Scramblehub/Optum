@@ -5,6 +5,8 @@
 //   {"kind":"calls.py_type","tp":..,"name":"..."}                                       each constructed type
 //   {"kind":"calls.py","pcode":..,"pline":..,"offset":..,"code":..,"line":..,"tp":..,"start":0|1,"count":..}
 //                                                                                       at the end: the counts
+//   {"kind":"calls.js","pid":..,"caller":..,"callee":..,"count":..}               at the end: Node's counts
+//                                                                                       (SharedFunctionInfos; named from V8's code log)
 //   {"kind":"calls.stats","counted":..,"not_counted_map_full":..,"dropped_ring_full":..}
 //
 // Converted to an Optum trace by the language's own adapter (Core/observe/lang/python/py_calls_to_trace.py:
@@ -23,6 +25,7 @@ struct CallsOptions {
   std::vector<std::string> comms;
   std::vector<uint64_t> cgroups;
   std::vector<std::string> python;  // files holding CPython 3.12's _PyEval_EvalFrameDefault
+  std::vector<std::string> node;    // Node binaries (official builds), run with --jitless
 };
 
 bool calls_start(const CallsOptions& o, ring_buffer** rb);

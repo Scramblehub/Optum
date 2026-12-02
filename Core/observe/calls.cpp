@@ -11,6 +11,7 @@
 
 #include "bpf/calls_config.h"
 #include "calls.skel.h"
+#include "made_by.hpp"  // v8_offsets
 
 namespace optum_observe {
 namespace {
@@ -24,6 +25,10 @@ struct PyCall {  // as calls.bpf.c lays it out
   uint64_t code, tp;
   int32_t pline, line;
   uint32_t start, pad;
+};
+struct JsCall {
+  uint64_t caller, callee;
+  uint32_t pid, pad;
 };
 struct PyCode {
   uint32_t kind, flags;
@@ -96,6 +101,22 @@ bool calls_start(const CallsOptions& o, ring_buffer** rb) {
     if (!u) std::cerr << "optum-observe: calls: couldn't probe Python's frame evaluation in " << py << "\n";
     else links.push_back(u), std::cerr << "optum-observe: calls: Python calls from " << py << "\n";
   }
+  uint32_t build = 0;
+  for (const auto& node : o.node) {
+    const auto off = v8_offsets(node);
+    if (off.empty() || build >= CALLS_JS_BUILDS) {
+      std::cerr << "optum-observe: calls: no V8 metadata in " << node << "\n";
+      continue;
+    }
+    calls_js_build jb{off["fp_function"].get<int>(), off["fp_context"].get<int>(), off["shared"].get<int>(),
+                      off["function_data"].get<int>(), off["heap_object_tag"].get<int>(), 0};
+    bpf_map__update_elem(skel->maps.calls_js_builds, &build, sizeof build, &jb, sizeof jb, BPF_ANY);
+    LIBBPF_OPTS(bpf_uprobe_opts, uo, .bpf_cookie = build, .func_name = "Builtins_InterpreterEntryTrampoline");
+    bpf_link* u = bpf_program__attach_uprobe_opts(skel->progs.js_call, -1, node.c_str(), 0, &uo);
+    if (!u) std::cerr << "optum-observe: calls: couldn't probe V8's interpreter entry in " << node << "\n";
+    else links.push_back(u), std::cerr << "optum-observe: calls: JavaScript calls from " << node << " (run it with --jitless)\n";
+    ++build;
+  }
   const int fd = bpf_map__fd(skel->maps.calls_events);
   if (*rb) return ring_buffer__add(*rb, fd, on_event, nullptr) == 0;
   return (*rb = ring_buffer__new(fd, on_event, nullptr, nullptr)) != nullptr;
@@ -120,6 +141,15 @@ void calls_dump() {
                        {"line", k.line}, {"tp", k.tp}, {"start", k.start}, {"count", n}})
                      .dump()
               << "\n";
+  }
+  JsCall j{}, jn{};
+  first = true;
+  while (bpf_map__get_next_key(skel->maps.js_calls, first ? nullptr : &j, &jn, sizeof jn) == 0) {
+    first = false;
+    j = jn;
+    uint64_t n = 0;
+    if (bpf_map__lookup_elem(skel->maps.js_calls, &j, sizeof j, &n, sizeof n, 0) != 0) continue;
+    std::cout << json({{"kind", "calls.js"}, {"pid", j.pid}, {"caller", j.caller}, {"callee", j.callee}, {"count", n}}).dump() << "\n";
   }
   uint64_t v[3] = {};
   for (uint32_t i = 0; i < 3; ++i) bpf_map__lookup_elem(skel->maps.calls_stats, &i, sizeof i, &v[i], sizeof v[i], 0);

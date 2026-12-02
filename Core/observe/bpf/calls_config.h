@@ -10,3 +10,9 @@ struct calls_config {
   unsigned int py_unicode_length, py_unicode_data, py_object_type;
   unsigned int py_type_name, py_type_flags, py_heaptype_qualname;
 };
+
+// One Node build's V8 offsets (its own v8dbg_* metadata): calls_js_builds[i], i the uprobe's cookie.
+#define CALLS_JS_BUILDS 8
+struct calls_js_build {
+  int fp_function, fp_context, shared, function_data, tag, pad;
+};

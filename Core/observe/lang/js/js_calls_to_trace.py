@@ -103,6 +103,9 @@ def main():
             d = json.loads(line)
             if d.get("type") == "map":
                 m.update(d["data"])
+            elif d.get("kind") == "calls.js":  # optum-observe --calls
+                key = f"{d['pid']},{d['caller']},{d['callee']}"
+                m.setdefault("@calls", {})[key] = m.get("@calls", {}).get(key, 0) + d["count"]
     implicit_ids = set(classes.values())
     calls, stats = collections.Counter(), collections.Counter()
     for key, n in m.get("@calls", {}).items():
