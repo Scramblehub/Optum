@@ -397,8 +397,24 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
       if (o.contains("resource") && o["resource"].is_string()) op_resource[key] = o["resource"].get<std::string>();
     }
   }
+  // The workflow the target works in: of the model's kinds of case, the first (the most records)
+  // where one of the targets acted; else the main one (a model from before kinds: its one workflow).
+  const ojson* workflow = m.contains("workflows") ? &m["workflows"] : nullptr;
+  if (m.contains("case_kinds") && m["case_kinds"].is_array()) {
+    for (const auto& k : m["case_kinds"]) {
+      bool acts = false;
+      const ojson by_actor = k.contains("by_actor") ? k["by_actor"] : ojson::object();
+      for (const auto& [actor, _] : by_actor.items())
+        for (const auto& t : targets) acts = acts || actor == t || actor.starts_with(t + " or ") || actor.ends_with(" or " + t) ||
+                                               actor.find(" or " + t + " or ") != std::string::npos;
+      if (acts) {
+        workflow = &k;
+        break;
+      }
+    }
+  }
   const std::string workflow_case =
-      m.contains("workflows") && m["workflows"].contains("case") && m["workflows"]["case"].is_string() ? m["workflows"]["case"].get<std::string>() : "";
+      workflow && workflow->contains("case") && (*workflow)["case"].is_string() ? (*workflow)["case"].get<std::string>() : "";
 
   // The clients that run the target (the deployment's runs).
   std::ifstream dep_in(in.deployment);
@@ -1447,7 +1463,7 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
 
   // The trigger: what the old component ran on, and the step its work follows in the workflow.
   std::map<std::string, long long> before;
-  for (const auto& v : m.contains("workflows") && m["workflows"].contains("variants") ? m["workflows"]["variants"] : ojson::array()) {
+  for (const auto& v : workflow && workflow->contains("variants") ? (*workflow)["variants"] : ojson::array()) {
     const auto& st = v["steps"];
     for (std::size_t i = 0; i < st.size(); ++i) {
       bool ours = false;

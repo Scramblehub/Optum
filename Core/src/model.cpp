@@ -483,6 +483,7 @@ struct Event {
   json created;                                      // for a create: the fields of the new record
 };
 
+// Every kind of case's workflow, the most records first (an empty array when no record has a lifecycle).
 ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
                        const std::map<std::string, std::string>& actor_of) {
   std::vector<Event> events;
@@ -563,165 +564,183 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       values.push_back(std::move(flat));
     }
   }
-  // The case: the resource with a lifecycle (its status set by writes) and the most records.
-  std::string case_key;
-  for (const auto& [k, ids] : lifecycle_records) {
-    if (case_key.empty() || ids.size() > lifecycle_records[case_key].size()) case_key = k;
-  }
-  ojson out = ojson::object();
-  if (case_key.empty()) {
-    out["case"] = nullptr;
-    out["note"] = "no record with a lifecycle (a status set by writes) in the recordings";
-    return out;
-  }
-  const std::string case_system = case_key.substr(0, case_key.find('|'));
-  const std::string case_resource = case_key.substr(case_key.find('|') + 1);
-  std::string singular = case_resource;
-  if (singular.size() > 1 && singular.back() == 's') singular.pop_back();
-  const std::set<std::string>& case_ids = records[case_key];
+  // The kinds of case: every resource with a lifecycle (its status set by writes), the most records
+  // first (orders, then tickets, say). Each gets its own workflow: its cases, their steps, what was
+  // made for them. A kind whose records were mostly made for another kind's cases (an invoice per
+  // order) is marked part of it.
+  std::vector<std::string> kinds;
+  for (const auto& [k, ids] : lifecycle_records) kinds.push_back(k);
+  std::stable_sort(kinds.begin(), kinds.end(),
+                   [&](const std::string& a, const std::string& b) { return lifecycle_records[a].size() > lifecycle_records[b].size(); });
+  // One kind's workflow, and the records it tied to its cases ("system|resource|id" -> case).
+  auto workflow_of = [&](const std::string& case_key, std::map<std::string, std::string>& linked) -> ojson {
+    ojson out = ojson::object();
+    const std::string case_system = case_key.substr(0, case_key.find('|'));
+    const std::string case_resource = case_key.substr(case_key.find('|') + 1);
+    std::string singular = case_resource;
+    if (singular.size() > 1 && singular.back() == 's') singular.pop_back();
+    const std::set<std::string>& case_ids = records[case_key];
 
-  std::vector<std::size_t> order(events.size());
-  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return events[a].at < events[b].at; });
-  std::map<std::string, std::string> linked;  // record -> case id
-  std::map<std::string, std::vector<std::pair<double, std::string>>> steps;  // case id -> (time, step)
-  std::map<std::string, long long> basis;
-  std::map<std::string, std::map<std::string, std::set<std::string>>> by_actor;  // actor -> action -> cases
-  long long unlinked = 0;
-  struct Created {
-    std::string c, actor, system, resource, record;
-    json fields;
-  };
-  std::vector<Created> created;  // records created in other systems, with the case each belongs to
-  for (const std::size_t i : order) {
-    const Event& e = events[i];
-    std::string c, why;
-    if (!e.record.empty() && e.resource_key == case_key) {
-      c = e.record.substr(e.record.rfind('|') + 1);
-      why = "own id";
-    } else if (!e.record.empty() && linked.count(e.record)) {
-      c = linked[e.record];
-      why = "linked record";
-    } else {
-      std::set<std::string> by_field, by_text;
-      for (const auto& [key, v] : values[i]) {
-        const std::string name = last_name(key);
-        if (name == singular + "_id" || name == singular) {
-          const std::string id = id_text(v);
-          if (case_ids.count(id)) by_field.insert(id);
-        } else if (v.is_string()) {
-          // A number in text names the case only when the case's own word comes right before it
-          // ("order 41", "Order #41", "order: 41"): "batch 7" or "ref 2026-11" never does.
-          const auto& str = v.get_ref<const std::string&>();
-          if (std::none_of(str.begin(), str.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); })) continue;
-          std::string tok;
-          std::size_t tok_start = 0;
-          for (std::size_t k = 0; k <= str.size(); ++k) {
-            if (k < str.size() && std::isdigit(static_cast<unsigned char>(str[k]))) {
-              if (tok.empty()) tok_start = k;
-              tok += str[k];
-              continue;
+    std::vector<std::size_t> order(events.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return events[a].at < events[b].at; });
+    std::map<std::string, std::vector<std::pair<double, std::string>>> steps;  // case id -> (time, step)
+    std::map<std::string, long long> basis;
+    std::map<std::string, std::map<std::string, std::set<std::string>>> by_actor;  // actor -> action -> cases
+    long long unlinked = 0;
+    struct Created {
+      std::string c, actor, system, resource, record;
+      json fields;
+    };
+    std::vector<Created> created;  // records created in other systems, with the case each belongs to
+    for (const std::size_t i : order) {
+      const Event& e = events[i];
+      std::string c, why;
+      if (!e.record.empty() && e.resource_key == case_key) {
+        c = e.record.substr(e.record.rfind('|') + 1);
+        why = "own id";
+      } else if (!e.record.empty() && linked.count(e.record)) {
+        c = linked[e.record];
+        why = "linked record";
+      } else {
+        std::set<std::string> by_field, by_text;
+        for (const auto& [key, v] : values[i]) {
+          const std::string name = last_name(key);
+          if (name == singular + "_id" || name == singular) {
+            const std::string id = id_text(v);
+            if (case_ids.count(id)) by_field.insert(id);
+          } else if (v.is_string()) {
+            // A number in text names the case only when the case's own word comes right before it
+            // ("order 41", "Order #41", "order: 41"): "batch 7" or "ref 2026-11" never does.
+            const auto& str = v.get_ref<const std::string&>();
+            if (std::none_of(str.begin(), str.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); })) continue;
+            std::string tok;
+            std::size_t tok_start = 0;
+            for (std::size_t k = 0; k <= str.size(); ++k) {
+              if (k < str.size() && std::isdigit(static_cast<unsigned char>(str[k]))) {
+                if (tok.empty()) tok_start = k;
+                tok += str[k];
+                continue;
+              }
+              if (!tok.empty() && case_ids.count(tok) && (k == str.size() || !std::isalnum(static_cast<unsigned char>(str[k])))) {
+                std::size_t b = tok_start;
+                while (b > 0 && (str[b - 1] == ' ' || str[b - 1] == '#' || str[b - 1] == ':' || str[b - 1] == '-' || str[b - 1] == '.')) --b;
+                std::size_t w = b;
+                while (w > 0 && std::isalpha(static_cast<unsigned char>(str[w - 1]))) --w;
+                std::string word = str.substr(w, b - w);
+                for (auto& ch : word) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (b < tok_start && (word == singular || word == singular + "s" || word == case_resource)) by_text.insert(tok);
+              }
+              tok.clear();
             }
-            if (!tok.empty() && case_ids.count(tok) && (k == str.size() || !std::isalnum(static_cast<unsigned char>(str[k])))) {
-              std::size_t b = tok_start;
-              while (b > 0 && (str[b - 1] == ' ' || str[b - 1] == '#' || str[b - 1] == ':' || str[b - 1] == '-' || str[b - 1] == '.')) --b;
-              std::size_t w = b;
-              while (w > 0 && std::isalpha(static_cast<unsigned char>(str[w - 1]))) --w;
-              std::string word = str.substr(w, b - w);
-              for (auto& ch : word) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-              if (b < tok_start && (word == singular || word == singular + "s" || word == case_resource)) by_text.insert(tok);
-            }
-            tok.clear();
           }
         }
+        if (by_field.size() == 1) {
+          c = *by_field.begin();
+          why = "field named " + singular + "_id";
+        } else if (by_field.empty() && by_text.size() == 1) {
+          c = *by_text.begin();
+          why = "text mentioning the " + singular + " (weaker)";
+        }
       }
-      if (by_field.size() == 1) {
-        c = *by_field.begin();
-        why = "field named " + singular + "_id";
-      } else if (by_field.empty() && by_text.size() == 1) {
-        c = *by_text.begin();
-        why = "text mentioning the " + singular + " (weaker)";
+      if (c.empty()) {
+        ++unlinked;
+        continue;
       }
+      if (!e.record.empty() && !linked.count(e.record)) linked[e.record] = c;
+      basis[why]++;
+      steps[c].emplace_back(e.at, e.step);
+      by_actor[e.actor][e.action].insert(c);
+      const std::string e_system = e.resource_key.substr(0, e.resource_key.find('|'));
+      if (e.action.starts_with("create ") && e_system != case_system)
+        created.push_back({c, e.actor, e_system, e.action.substr(7), e.record, e.created});
     }
-    if (c.empty()) {
-      ++unlinked;
-      continue;
-    }
-    if (!e.record.empty() && !linked.count(e.record)) linked[e.record] = c;
-    basis[why]++;
-    steps[c].emplace_back(e.at, e.step);
-    by_actor[e.actor][e.action].insert(c);
-    const std::string e_system = e.resource_key.substr(0, e.resource_key.find('|'));
-    if (e.action.starts_with("create ") && e_system != case_system)
-      created.push_back({c, e.actor, e_system, e.action.substr(7), e.record, e.created});
-  }
 
-  // Variants (each case's sequence of steps, repeats collapsed) and transitions with timings.
-  std::map<std::vector<std::string>, long long> variants;
-  std::map<std::pair<std::string, std::string>, std::vector<double>> trans;
-  for (auto& [c, seq] : steps) {
-    std::vector<std::string> v;
-    std::vector<double> at;
-    for (const auto& [t, st] : seq) {
-      if (!v.empty() && v.back() == st) continue;
-      v.push_back(st);
-      at.push_back(t);
+    // Variants (each case's sequence of steps, repeats collapsed) and transitions with timings.
+    std::map<std::vector<std::string>, long long> variants;
+    std::map<std::pair<std::string, std::string>, std::vector<double>> trans;
+    for (auto& [c, seq] : steps) {
+      std::vector<std::string> v;
+      std::vector<double> at;
+      for (const auto& [t, st] : seq) {
+        if (!v.empty() && v.back() == st) continue;
+        v.push_back(st);
+        at.push_back(t);
+      }
+      variants[v]++;
+      for (std::size_t k = 1; k < v.size(); ++k) trans[{v[k - 1], v[k]}].push_back(at[k] - at[k - 1]);
     }
-    variants[v]++;
-    for (std::size_t k = 1; k < v.size(); ++k) trans[{v[k - 1], v[k]}].push_back(at[k] - at[k - 1]);
+    std::vector<std::pair<std::vector<std::string>, long long>> vs(variants.begin(), variants.end());
+    std::stable_sort(vs.begin(), vs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    ojson variants_json = ojson::array();
+    for (std::size_t k = 0; k < vs.size() && k < 10; ++k) variants_json.push_back({{"cases", vs[k].second}, {"steps", vs[k].first}});
+    std::vector<std::pair<std::pair<std::string, std::string>, std::vector<double>>> ts(trans.begin(), trans.end());
+    std::stable_sort(ts.begin(), ts.end(), [](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
+    ojson trans_json = ojson::array();
+    for (auto& [ft, secs] : ts) {
+      std::sort(secs.begin(), secs.end());
+      const double median = secs.size() % 2 ? secs[secs.size() / 2] : (secs[secs.size() / 2 - 1] + secs[secs.size() / 2]) / 2;
+      trans_json.push_back({{"from", ft.first}, {"to", ft.second}, {"cases", static_cast<long long>(secs.size())},
+                            {"median_seconds", static_cast<double>(static_cast<long long>(median * 10.0 + 0.5)) / 10.0}});
+    }
+    ojson basis_json = ojson::object();
+    for (const auto& [b, n] : basis) basis_json[b] = n;
+    out["case"] = case_system + " " + case_resource;
+    out["cases"] = static_cast<long long>(steps.size());
+    out["variants"] = variants_json;
+    out["more_variants"] = vs.size() > 10 ? static_cast<long long>(vs.size() - 10) : 0;
+    out["transitions"] = trans_json;
+    out["linked_by"] = basis_json;
+    ojson actors = ojson::object();
+    for (const auto& [actor, acts] : by_actor) {
+      ojson a = ojson::object();
+      for (const auto& [act, cs] : acts) a[act] = static_cast<long long>(cs.size());
+      actors[actor] = a;
+    }
+    out["by_actor"] = actors;  // what each actor did, in how many cases
+    out["writes_not_linked"] = unlinked;
+    // Amounts: each record created for a case, with the case's total and the record's amount where
+    // both are observable (the field the total lives in is named, so the claim can be checked).
+    std::string total_field;
+    const auto totals = case_totals(by_tool, case_system, case_resource, case_ids, total_field);
+    auto cents = [](double d) { return std::round(d * 100.0) / 100.0; };
+    ojson amounts = ojson::array();
+    for (const auto& cr : created) {
+      ojson a = ojson::object();
+      a["case"] = cr.c;
+      a["actor"] = cr.actor;
+      a["system"] = cr.system;
+      a["resource"] = cr.resource;
+      const auto tit = totals.find(cr.c);
+      double amount = 0;
+      const bool has_amount = record_amount(cr.fields, amount);
+      a["case_total"] = tit == totals.end() ? ojson(nullptr) : ojson(cents(tit->second));
+      a["record_amount"] = has_amount ? ojson(cents(amount)) : ojson(nullptr);
+      a["agree"] = tit == totals.end() || !has_amount ? ojson(nullptr) : ojson(std::fabs(tit->second - amount) <= 0.0100001);
+      amounts.push_back(a);
+    }
+    out["created_records"] = amounts;
+    out["case_total_field"] = total_field.empty() ? ojson(nullptr) : ojson(total_field);
+    return out;
+  };
+  ojson all = ojson::array();
+  std::vector<std::pair<std::string, std::map<std::string, std::string>>> done;  // earlier kinds: case name, links
+  for (const auto& k : kinds) {
+    std::map<std::string, std::string> linked;
+    ojson w = workflow_of(k, linked);
+    const auto& ids = records[k];
+    for (const auto& [name, links] : done) {
+      std::size_t tied = 0;
+      for (const auto& id : ids) tied += links.count(k + "|" + id);
+      if (!ids.empty() && tied * 2 >= ids.size()) {
+        w["part_of"] = name;  // most of its records were made for that kind's cases
+        break;
+      }
+    }
+    done.emplace_back(w["case"].get<std::string>(), std::move(linked));
+    all.push_back(std::move(w));
   }
-  std::vector<std::pair<std::vector<std::string>, long long>> vs(variants.begin(), variants.end());
-  std::stable_sort(vs.begin(), vs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
-  ojson variants_json = ojson::array();
-  for (std::size_t k = 0; k < vs.size() && k < 10; ++k) variants_json.push_back({{"cases", vs[k].second}, {"steps", vs[k].first}});
-  std::vector<std::pair<std::pair<std::string, std::string>, std::vector<double>>> ts(trans.begin(), trans.end());
-  std::stable_sort(ts.begin(), ts.end(), [](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
-  ojson trans_json = ojson::array();
-  for (auto& [ft, secs] : ts) {
-    std::sort(secs.begin(), secs.end());
-    const double median = secs.size() % 2 ? secs[secs.size() / 2] : (secs[secs.size() / 2 - 1] + secs[secs.size() / 2]) / 2;
-    trans_json.push_back({{"from", ft.first}, {"to", ft.second}, {"cases", static_cast<long long>(secs.size())},
-                          {"median_seconds", static_cast<double>(static_cast<long long>(median * 10.0 + 0.5)) / 10.0}});
-  }
-  ojson basis_json = ojson::object();
-  for (const auto& [b, n] : basis) basis_json[b] = n;
-  out["case"] = case_system + " " + case_resource;
-  out["cases"] = static_cast<long long>(steps.size());
-  out["variants"] = variants_json;
-  out["more_variants"] = vs.size() > 10 ? static_cast<long long>(vs.size() - 10) : 0;
-  out["transitions"] = trans_json;
-  out["linked_by"] = basis_json;
-  ojson actors = ojson::object();
-  for (const auto& [actor, acts] : by_actor) {
-    ojson a = ojson::object();
-    for (const auto& [act, cs] : acts) a[act] = static_cast<long long>(cs.size());
-    actors[actor] = a;
-  }
-  out["by_actor"] = actors;  // what each actor did, in how many cases
-  out["writes_not_linked"] = unlinked;
-  // Amounts: each record created for a case, with the case's total and the record's amount where
-  // both are observable (the field the total lives in is named, so the claim can be checked).
-  std::string total_field;
-  const auto totals = case_totals(by_tool, case_system, case_resource, case_ids, total_field);
-  auto cents = [](double d) { return std::round(d * 100.0) / 100.0; };
-  ojson amounts = ojson::array();
-  for (const auto& cr : created) {
-    ojson a = ojson::object();
-    a["case"] = cr.c;
-    a["actor"] = cr.actor;
-    a["system"] = cr.system;
-    a["resource"] = cr.resource;
-    const auto tit = totals.find(cr.c);
-    double amount = 0;
-    const bool has_amount = record_amount(cr.fields, amount);
-    a["case_total"] = tit == totals.end() ? ojson(nullptr) : ojson(cents(tit->second));
-    a["record_amount"] = has_amount ? ojson(cents(amount)) : ojson(nullptr);
-    a["agree"] = tit == totals.end() || !has_amount ? ojson(nullptr) : ojson(std::fabs(tit->second - amount) <= 0.0100001);
-    amounts.push_back(a);
-  }
-  out["created_records"] = amounts;
-  out["case_total_field"] = total_field.empty() ? ojson(nullptr) : ojson(total_field);
-  return out;
+  return all;
 }
 
 }  // namespace
@@ -802,7 +821,8 @@ ojson build_model(const ModelInputs& in) {
   };
   std::vector<Outside> outside;
   std::map<std::string, std::string> actor_of;  // "client|system|METHOD /path" -> component(s) or the client
-  ojson workflows = ojson::object();
+  ojson workflows = ojson::object();     // the main kind of case's workflow (the most records)
+  ojson case_kinds = ojson::array();     // every kind's, the main one first
   ojson window = ojson::array({nullptr, nullptr});
   ojson usage = nullptr;
   ojson scheduled_reads = ojson::array();
@@ -908,7 +928,9 @@ ojson build_model(const ModelInputs& in) {
     InferOptions io;
     io.recordings = in.recordings;
     const auto recs = load_recordings(io);
-    workflows = derive_workflows(recs, actor_of);
+    case_kinds = derive_workflows(recs, actor_of);
+    if (!case_kinds.empty()) workflows = case_kinds[0];
+    else workflows = {{"case", nullptr}, {"note", "no record with a lifecycle (a status set by writes) in the recordings"}};
     scheduled_reads = find_scheduled_reads(recs, dep, unit_ids, actor_of);
   }
   // An endpoint seen in traffic is described by what was observed on it; the static placeholder
@@ -1194,12 +1216,14 @@ ojson build_model(const ModelInputs& in) {
   // code matches none, and that's fine.
   ojson capabilities = ojson::array();
   std::map<std::string, std::vector<std::string>> caps_of;  // component -> capability names
-  if (workflows.contains("case") && workflows["case"].is_string()) {
-    const std::string case_name = workflows["case"].get<std::string>();
+  // Per kind of case (orders' billing, tickets' lifecycle...), the main kind first.
+  for (const auto& wf : case_kinds) {
+    if (!wf.contains("case") || !wf["case"].is_string()) continue;
+    const std::string case_name = wf["case"].get<std::string>();
     const std::string case_system = case_name.substr(0, case_name.find(' '));
     const std::string case_resource = case_name.substr(case_name.find(' ') + 1);
-    const ojson& by_actor = workflows["by_actor"];
-    const long long all_cases = workflows["cases"].get<long long>();
+    const ojson& by_actor = wf["by_actor"];
+    const long long all_cases = wf["cases"].get<long long>();
     // An actor is a component, or "a or b" when the traffic can't tell which of several it was.
     auto is_actor_of = [](const std::string& actor, const std::string& comp) {
       bool mine = actor == comp;
@@ -1235,8 +1259,8 @@ ojson build_model(const ModelInputs& in) {
     // case's total are both observable; everything else is "not observable".
     auto amount_agreement = [&](const std::string& comp, const std::string& res) {
       std::map<std::string, std::vector<const ojson*>> per_case;
-      if (workflows.contains("created_records")) {
-        for (const auto& cr : workflows["created_records"]) {
+      if (wf.contains("created_records")) {
+        for (const auto& cr : wf["created_records"]) {
           if (cr["resource"] == res && is_actor_of(cr["actor"].get<std::string>(), comp)) per_case[cr["case"].get<std::string>()].push_back(&cr);
         }
       }
@@ -1410,6 +1434,7 @@ ojson build_model(const ModelInputs& in) {
       }
       cap["implementations"] = im_json;
       if (outside_of.count(name)) cap["outside_the_code"] = outside_of[name];
+      cap["case"] = case_name;
       cap["of_cases"] = all_cases;
       capabilities.push_back(cap);
     }
@@ -1439,6 +1464,7 @@ ojson build_model(const ModelInputs& in) {
   m["outside_the_code"] = unattributed;
   m["scheduled_reads"] = scheduled_reads;
   m["workflows"] = workflows;
+  m["case_kinds"] = case_kinds;
   m["capabilities"] = capabilities;
   m["simplicity"] = build_simplicity(si);
   if (!usage.is_null()) m["usage"] = usage;
@@ -1496,9 +1522,12 @@ std::string model_markdown(const ojson& m) {
       }
     }
   }
-  if (m.contains("workflows") && m["workflows"].contains("cases")) {
-    const auto& w = m["workflows"];
-    s << "\n## Workflow: " << w["case"].get<std::string>() << " (" << w["cases"].dump() << " cases)\n\n";
+  // Every kind of case (a model saved before there were kinds: its one workflow).
+  ojson kinds = m.contains("case_kinds") && !m["case_kinds"].empty() ? m["case_kinds"] : ojson::array();
+  if (kinds.empty() && m.contains("workflows") && m["workflows"].contains("cases")) kinds.push_back(m["workflows"]);
+  for (const auto& w : kinds) {
+    s << "\n## Workflow: " << w["case"].get<std::string>() << " (" << w["cases"].dump() << " cases"
+      << (w.contains("part_of") ? "; made for " + w["part_of"].get<std::string>() + " cases" : std::string()) << ")\n\n";
     s << "Most common paths:\n\n";
     for (std::size_t k = 0; k < w["variants"].size() && k < 3; ++k) {
       const auto& v = w["variants"][k];

@@ -99,6 +99,8 @@ ojson build_scorecard(const ScorecardInputs& in) {
     const ojson& wf = member(m, "workflows");
     c.add("workflows", "cases followed", member(wf, "cases"), str(wf, "case"), nullptr, "measured (observed)", "optum model");
     c.add("workflows", "writes not linked to a case", member(wf, "writes_not_linked"), "writes", "lower", "measured (observed)", "optum model");
+    if (m.contains("case_kinds") && m["case_kinds"].is_array())
+      c.add("workflows", "kinds of case followed", static_cast<long long>(m["case_kinds"].size()), "kinds", nullptr, "measured (observed)", "optum model");
   }
 
   if (in.link) {

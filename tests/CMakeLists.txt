@@ -263,6 +263,7 @@ if(Python3_FOUND)
   # No decision on no evidence or on garbage (docs/notes/2026-11-23-workshop-limits-audit.md, W1, W14, W15).
   add_test(NAME no_evidence COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_no_evidence.py $<TARGET_FILE:optum>)
   add_test(NAME model_text_links COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_links.py $<TARGET_FILE:optum>)
+  add_test(NAME model_case_kinds COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_case_kinds.py $<TARGET_FILE:optum>)
   add_test(NAME cost_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cost.py $<TARGET_FILE:optum>)
   # optum link on fresh test company data, scored against its ground truth (docs/link.md).
   add_test(NAME testco_link COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_link.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
