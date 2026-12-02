@@ -1,5 +1,9 @@
 #include "optum/dwarf.hpp"
 
+#include <zlib.h>
+
+#include <cstring>
+
 #include <cstring>
 #include <filesystem>
 #include <optional>
@@ -531,11 +535,26 @@ class Reader {
 }  // namespace
 
 std::vector<Function> functions(const elf::File& f) {
+  // Compressed sections (SHF_COMPRESSED: Go's, and gcc's with -gz) are inflated here: an Elf64_Chdr
+  // (type 1 = zlib, reserved, the inflated size, its alignment), then the zlib stream.
+  std::vector<std::vector<std::uint8_t>> inflated;
+  inflated.reserve(9);
   auto sec = [&](const char* name) -> std::span<const std::uint8_t> {
     const elf::Section* s = f.section(name);
     if (!s) return {};
-    if (s->flags & 0x800) throw IrError(f.path.string() + ": compressed debug info isn't supported yet");  // SHF_COMPRESSED
-    return f.bytes(*s);
+    const auto raw = f.bytes(*s);
+    if (!(s->flags & 0x800)) return raw;  // SHF_COMPRESSED
+    auto rd32 = [&](std::size_t o) { std::uint32_t v = 0; std::memcpy(&v, raw.data() + o, 4); return v; };
+    auto rd64 = [&](std::size_t o) { std::uint64_t v = 0; std::memcpy(&v, raw.data() + o, 8); return v; };
+    if (raw.size() < 24 || rd32(0) != 1) throw IrError(f.path.string() + ": " + name + ": compressed other than with zlib");
+    const std::uint64_t size = rd64(8);
+    if (size > (std::uint64_t{1} << 32)) throw IrError(f.path.string() + ": " + name + ": implausible inflated size");
+    std::vector<std::uint8_t> out(size);
+    uLongf n = static_cast<uLongf>(size);
+    if (uncompress(out.data(), &n, raw.data() + 24, static_cast<uLong>(raw.size() - 24)) != Z_OK || n != size)
+      throw IrError(f.path.string() + ": " + name + ": its zlib stream doesn't inflate");
+    inflated.push_back(std::move(out));
+    return inflated.back();
   };
   Sections s{sec(".debug_info"), sec(".debug_abbrev"), sec(".debug_str"), sec(".debug_line_str"),
              sec(".debug_line"),  sec(".debug_str_offsets"), sec(".debug_addr"), sec(".debug_rnglists"),

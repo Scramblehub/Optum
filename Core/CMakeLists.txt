@@ -72,8 +72,9 @@ target_include_directories(optum_core PUBLIC include)
 target_include_directories(optum_core SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)  # compressed debug sections (Go's)
 target_link_libraries(optum_core PUBLIC nlohmann_json::nlohmann_json
-                      PRIVATE tree_sitter tree_sitter_python tree_sitter_javascript
+                      PRIVATE ZLIB::ZLIB tree_sitter tree_sitter_python tree_sitter_javascript
                               tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto)
 target_compile_options(optum_core PRIVATE ${OPTUM_WARNINGS})
 
