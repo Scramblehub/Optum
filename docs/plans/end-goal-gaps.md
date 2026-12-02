@@ -215,8 +215,8 @@ Each stays on its own list:
 - email capture;
 - Shopify's schema;
 - request-side contract checks (from the Stripe drills);
-- terms per system, enforced;
-- `optum provenance`;
+- terms per system, enforced (done: `optum terms`, withheld at load);
+- `optum provenance` (done);
 - `optum mcp` and the polish session;
 - Optum Suite's Compare, Develop and live checks.
 

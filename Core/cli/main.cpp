@@ -33,6 +33,7 @@
 #include "optum/http.hpp"
 #include "optum/audit_report.hpp"
 #include "optum/check_service.hpp"
+#include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
 #include "optum/link.hpp"
@@ -436,6 +437,9 @@ int main(int argc, char** argv) {
   infer_cmd->add_option("--tool", infer_tools, "Only this tool (repeatable)");
   infer_cmd->add_option("--client", infer_clients, "Only calls made by this client (repeatable)");
   infer_cmd->add_option("-o,--out", infer_out, "Output folder")->required();
+  std::string infer_dep;
+  std::vector<std::string> infer_withheld;
+  infer_cmd->add_option("--deployment", infer_dep, "The deployment file: a system whose terms don't allow observing it is learned nothing from");
   infer_cmd->add_flag("-q,--quiet", quiet, "Don't print the summary to stderr");
 
   std::string model_contracts;
@@ -780,6 +784,25 @@ int main(int argc, char** argv) {
   link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string terms_dep;
+  auto* terms_cmd = app.add_subcommand("terms", "What each system's terms allow Optum to do: observe, export, probe (unclear counts as forbidden)");
+  terms_cmd->footer("Example: optum terms deployment.json\nTerms are recorded per system in the deployment (\"terms\": {\"observe\": \"allowed\", ...}), after the customer's\n"
+                    "counsel reads them (docs/plans/ip-clean-room.md). Exits 1 while a system in scope has none recorded.");
+  terms_cmd->add_option("deployment", terms_dep, "The deployment file")->required();
+
+  std::string pv_dir, pv_format = "md";
+  std::vector<std::string> pv_stores, pv_licences;
+  auto* pv_cmd = app.add_subcommand("provenance", "Where each part of a generated service comes from: plan step, evidence, store origin and licence");
+  pv_cmd->footer(
+      "Example: optum provenance generated/orders --store Core/store -f md\n"
+      "Also guards the clean room's wall: free text in the plan or answers that may be a vendor's is flagged (docs/plans/ip-clean-room.md).\n"
+      "Exits 1 when there's a finding.");
+  pv_cmd->add_option("service", pv_dir, "The generated service's folder")->required();
+  pv_cmd->add_option("--store", pv_stores, "A function store (repeatable)");
+  pv_cmd->add_option("--allow-licence", pv_licences, "A licence fine for the customer's use (repeatable)");
+  pv_cmd->add_option("-f,--format", pv_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  pv_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string cs_dir, cs_format = "md";
   std::vector<std::string> cs_allow;
   auto* cs_cmd = app.add_subcommand("check-service", "The gate's security check on a service's source: secrets, dangerous calls, dependencies");
@@ -930,7 +953,15 @@ int main(int argc, char** argv) {
       infer_opts.tools.insert(infer_tools.begin(), infer_tools.end());
       infer_opts.clients.insert(infer_clients.begin(), infer_clients.end());
       if (!infer_opts.n8n.empty()) require_exists(infer_opts.n8n.string(), "folder");
+      if (!infer_dep.empty()) {
+        std::ifstream din(infer_dep);
+        if (!din) throw optum::IrError(infer_dep + ": cannot open");
+        infer_opts.deployment = nlohmann::json::parse(din);
+        infer_opts.withheld = &infer_withheld;
+      }
       const auto r = optum::infer(infer_opts);
+      for (const auto& w : infer_withheld)
+        std::cerr << "optum infer: " << w << "'s recordings withheld: its terms don't allow observing it (docs/plans/ip-clean-room.md)\n";
       std::filesystem::create_directories(infer_out);
       const std::filesystem::path out(infer_out);
       for (const auto& [tool, spec] : r.specs) write_text(spec.dump(1) + "\n", (out / (tool + ".spec.json")).string());
@@ -1365,6 +1396,35 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*terms_cmd) {
+      std::ifstream din(terms_dep);
+      if (!din) throw optum::IrError(terms_dep + ": cannot open");
+      const nlohmann::json dep = nlohmann::json::parse(din);
+      bool missing = false;
+      std::cout << "| System | Observe | Export | Probe |\n|---|---|---|---|\n";
+      const nlohmann::json systems = dep.value("systems", nlohmann::json::object());
+      for (const auto& [name, sys] : systems.items()) {
+        if (sys.contains("retired")) continue;
+        std::cout << "| " << name;
+        for (const char* use : {"observe", "export", "probe"}) {
+          const std::string t = optum::terms_for(dep, name, use);
+          missing = missing || t == "not recorded";
+          std::cout << " | " << t;
+        }
+        std::cout << " |\n";
+      }
+      if (missing) std::cout << "\nSome systems have no terms recorded: read them (with the customer's counsel) before observing.\n";
+      return missing ? 1 : 0;
+    }
+    if (*pv_cmd) {
+      optum::ProvenanceInputs pi;
+      pi.service = pv_dir;
+      for (const auto& st : pv_stores) pi.stores.push_back(st);
+      pi.allowed_licences = pv_licences;
+      const auto r = optum::provenance(pi);
+      const int rc = write_text(pv_format == "json" ? r.dump(1) + "\n" : optum::provenance_markdown(r), out_path);
+      return rc ? rc : (r["findings"].empty() ? 0 : 1);
     }
     if (*cs_cmd) {
       optum::CheckServiceInputs ci;

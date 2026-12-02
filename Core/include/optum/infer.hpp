@@ -55,7 +55,15 @@ struct InferOptions {
   // {"tool", "at", "type", "resource", "record", "status", "request"}): the writes a tool makes by
   // itself (renewals, retries, automations), which never show in the company's traffic
   std::filesystem::path events;
+  // optional: the deployment (parsed). A system whose terms (docs/plans/ip-clean-room.md) don't allow
+  // observing it ("observe": "forbidden" or "unclear") has its recordings withheld, named in `withheld`.
+  nlohmann::json deployment;
+  std::vector<std::string>* withheld = nullptr;
 };
+
+// A system's terms for one use (observe, export, probe): "allowed", "forbidden" (unclear counts as
+// forbidden), or "not recorded" when the deployment has no terms for it.
+std::string terms_for(const nlohmann::json& deployment, const std::string& system, const std::string& use);
 
 struct InferResult {
   std::vector<std::pair<std::string, nlohmann::ordered_json>> specs;  // tool -> spec, by tool name
