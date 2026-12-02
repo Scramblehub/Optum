@@ -17,7 +17,7 @@ value is copied from its report, with that report's basis.
 | simplicity | services paid for (and unused), places a customer is kept (from traffic), lines of glue, glue components, flow nodes, integrations, data paths | `optum model` |
 | service usage | each service's share of the kinds of record it offers; services using under 20%; paid services without a published description | `optum model --contracts` |
 | what could go | components by replaceability class; capabilities done more than once | `optum model` |
-| workflows | cases followed; writes not linked to a case | `optum model` |
+| workflows | cases followed (the main kind); writes not linked to a case; kinds of case followed | `optum model` |
 | people | people; most and median places one person is kept (from holdings); people kept in more than one place; conflicts; link precision and recall when scored | `optum link` |
 | cost | owning and the SaaS a month, the saving, break-even, all with the cost case's firmness | `optum cost` |
 | agreement | each replayed service's share of cases agreeing, and its coverage | `optum replay` |
