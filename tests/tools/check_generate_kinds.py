@@ -58,6 +58,7 @@ with tempfile.TemporaryDirectory() as d:
         src = open(os.path.join(d, "out", "service.py")).read()
         check("def graphql_json(" in src and "def soap_xml(" in src, "the store's GraphQL and SOAP clients are copied in")
         platform = types.ModuleType("optum_platform")
+        platform.ClaimLost = type("ClaimLost", (Exception,), {})
         platform.Platform = type("Platform", (), {"__init__": lambda self, *a, **k: None, "migrate": lambda self: 1})
         sys.modules["optum_platform"] = platform
         sys.modules.setdefault("requests", types.ModuleType("requests"))

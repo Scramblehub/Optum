@@ -43,10 +43,14 @@ class _Tx:
         return None
     def audit(self, *a, **k):
         return None
+class ClaimLost(Exception):
+    pass
 class _Claim:
     done = False
     busy = False
-    def finish(self, result): pass
+    def finish(self, result, also=None):
+        if also:
+            also(_Tx())
     def release(self, reason): pass
 class Platform:
     def __init__(self, *a, **k): pass
@@ -62,10 +66,11 @@ class Platform {
   constructor() {}
   async migrate() { return 1; }
   async transaction(actor, fn) { return fn({ execute: async () => ({ rows: [] }), audit: async () => null }); }
-  async claim() { return { done: false, busy: false, finish: async () => null, release: async () => null }; }
+  async claim() { return { done: false, busy: false, finish: async (r, also) => (also ? also({ audit: async () => null }) : null), release: async () => null }; }
   async draft() { return null; }
 }
-module.exports = { Platform };
+class ClaimLost extends Error {}
+module.exports = { ClaimLost, Platform };
 '''
 
 
