@@ -46,20 +46,12 @@ ojson audit_report(const AuditReportInputs& in) {
   };
 
   ojson stages = ojson::array();
-  // 1. Right-size seats: no build, at the next renewal (or now, for monthly plans).
-  {
-    ojson items = ojson::array();
-    double saving = 0;
-    for (const auto& t : tools)
-      if (t.contains("seats") && t["seats"]["unused"].get<long>() > 0) {
-        saving += t["seats"]["unused_monthly"].get<double>();
-        items.push_back({{"tool", t["vendor"]}, {"unused_seats", t["seats"]["unused"]}, {"of", t["seats"]["paid"]}, {"monthly", t["seats"]["unused_monthly"]},
-                         {"by", t.contains("cost") ? t["cost"]["next_renewal"] : json(nullptr)}, {"basis", t["seats"]["basis"]}});
-      }
-    if (!items.empty())
-      stages.push_back({{"stage", "right-size seats"}, {"effort", "none: an admin change, by the renewal date"}, {"monthly_saving", money(saving)},
-                        {"items", items}, {"basis", "discover: seats paid minus the users active in the window"}});
-  }
+  // Each tool's saving is counted once, under its strongest action: cancelled (its whole bill), else
+  // dropped in a consolidation (its whole bill), else its unused seats. Worked out in that order,
+  // shown cheapest to act on first.
+  std::map<std::string, std::string> counted;  // tool (words) -> the stage that counts it
+  std::set<std::string> kept_by_consolidation;
+  ojson rightsize_stage, cancel_stage, consolidate_stage;
   // 2. Cancel what is paid for and not used: discovered with no active user, or a paid system the
   // model saw nothing call.
   {
@@ -70,6 +62,7 @@ ojson audit_report(const AuditReportInputs& in) {
       if (t.contains("users") && t["users"]["active"].get<long>() == 0 && monthly_of(t) > 0) {
         saving += monthly_of(t);
         listed.insert(words(t["vendor"].get<std::string>()));
+        counted[words(t["vendor"].get<std::string>())] = "cancel what isn't used";
         items.push_back({{"tool", t["vendor"]}, {"monthly", monthly_of(t)}, {"why", "nobody signed in within the window"}, {"basis", "discover: sign-ins and expenses"}});
       }
     if (in.model.contains("simplicity"))
@@ -78,18 +71,20 @@ ojson audit_report(const AuditReportInputs& in) {
           const json* t = tool_by(p.value("system", ""));
           const double m = t ? monthly_of(*t) : 0;
           saving += m;
+          counted[words(p.value("system", ""))] = "cancel what isn't used";
           items.push_back({{"tool", p["system"]}, {"monthly", t ? json(m) : json(nullptr)}, {"why", "nothing called it in the recorded window"},
                            {"basis", std::string("model: recordings") + (t ? "; cost: discover" : "; no cost found for it")}});
         }
     if (!items.empty())
-      stages.push_back({{"stage", "cancel what isn't used"}, {"effort", "none: cancel before the renewal"}, {"monthly_saving", money(saving)},
-                        {"items", items}, {"basis", "discover and model, per item"}});
+      cancel_stage = {{"stage", "cancel what isn't used"}, {"effort", "none: cancel before the renewal"}, {"monthly_saving", money(saving)},
+                      {"items", items}, {"basis", "discover and model, per item"}};
   }
-  // 3. Consolidate tools that do the same job (two CRMs): keep the most used, drop the others.
+  // 3. Consolidate tools that do the same job (two CRMs): keep the most used, drop the others. Among
+  // the tools not cancelled: a cancelled one is counted there already.
   {
     std::map<std::string, std::vector<const json*>> by_category;
     for (const auto& t : tools)
-      if (!t.value("category", "").empty()) by_category[t["category"].get<std::string>()].push_back(&t);
+      if (!t.value("category", "").empty() && !counted.count(words(t.value("vendor", "")))) by_category[t["category"].get<std::string>()].push_back(&t);
     ojson items = ojson::array();
     double saving = 0;
     for (auto& [cat, ts] : by_category) {
@@ -100,15 +95,40 @@ ojson audit_report(const AuditReportInputs& in) {
       });
       ojson drop = ojson::array();
       double s = 0;
-      for (std::size_t i = 1; i < ts.size(); ++i) drop.push_back((*ts[i])["vendor"].get<std::string>()), s += monthly_of(*ts[i]);
+      for (std::size_t i = 1; i < ts.size(); ++i) {
+        drop.push_back((*ts[i])["vendor"].get<std::string>()), s += monthly_of(*ts[i]);
+        counted[words((*ts[i])["vendor"].get<std::string>())] = "consolidate tools doing the same job";
+      }
+      kept_by_consolidation.insert(words((*ts[0])["vendor"].get<std::string>()));
       saving += s;
       items.push_back({{"category", cat}, {"keep", (*ts[0])["vendor"]}, {"drop", drop}, {"monthly", money(s)},
                        {"basis", "discover: the catalog's category; kept: the most active users, then the dearest"}});
     }
     if (!items.empty())
-      stages.push_back({{"stage", "consolidate tools doing the same job"}, {"effort", "a migration: Optum's link and replay prove it"}, {"monthly_saving", money(saving)},
-                        {"items", items}, {"basis", "discover, per item"}});
+      consolidate_stage = {{"stage", "consolidate tools doing the same job"}, {"effort", "a migration: Optum's link and replay prove it"},
+                           {"monthly_saving", money(saving)}, {"items", items}, {"basis", "discover, per item"}};
   }
+  // 1. Right-size seats: no build, at the next renewal (or now, for monthly plans). Not on a tool
+  // cancelled or dropped (its whole bill is counted there), nor on the one a consolidation keeps (its
+  // spare seats may take the dropped tools' users).
+  {
+    ojson items = ojson::array();
+    double saving = 0;
+    for (const auto& t : tools) {
+      const std::string w = words(t.value("vendor", ""));
+      if (!t.contains("seats") || t["seats"]["unused"].get<long>() <= 0 || counted.count(w) || kept_by_consolidation.count(w)) continue;
+      const double m = monthly_of(t) > 0 ? std::min(t["seats"]["unused_monthly"].get<double>(), monthly_of(t)) : t["seats"]["unused_monthly"].get<double>();
+      saving += m;
+      counted[w] = "right-size seats";
+      items.push_back({{"tool", t["vendor"]}, {"unused_seats", t["seats"]["unused"]}, {"of", t["seats"]["paid"]}, {"monthly", money(m)},
+                       {"by", t.contains("cost") ? t["cost"]["next_renewal"] : json(nullptr)}, {"basis", t["seats"]["basis"]}});
+    }
+    if (!items.empty())
+      rightsize_stage = {{"stage", "right-size seats"}, {"effort", "none: an admin change, by the renewal date"}, {"monthly_saving", money(saving)},
+                         {"items", items}, {"basis", "discover: seats paid minus the users active in the window"}};
+  }
+  for (ojson* st : {&rightsize_stage, &cancel_stage, &consolidate_stage})
+    if (!st->is_null()) stages.push_back(std::move(*st));
   // 4. Glue that could go: work done twice, or code nothing needs (the model's classes).
   ojson overlap = ojson::array();
   if (in.model.contains("components")) {
@@ -155,6 +175,7 @@ ojson audit_report(const AuditReportInputs& in) {
   out["summary"] = {{"tools", sm.value("tools", 0)}, {"undeclared", sm.value("undeclared", 0)}, {"monthly_spend", sm.value("monthly_spend", 0.0)},
                     {"unused_seats_monthly", sm.value("unused_seats_monthly", 0.0)}, {"potential_monthly_saving", money(potential)},
                     {"potential_yearly_saving", money(potential * 12)},
+                    {"counted", "each tool once, under its strongest action: cancelled, else dropped in a consolidation, else its unused seats"},
                     {"basis", "discover (sign-ins, expenses, egress, seats)" + std::string(in.model.is_object() && !in.model.empty() ? " and model (code and recordings)" : "")}};
   out["tools"] = tools;
   ojson undeclared = ojson::array();
@@ -180,7 +201,7 @@ std::string audit_report_markdown(const ojson& r) {
   if (r["as_of"].is_string()) s << "As of " << r["as_of"].get<std::string>() << ". ";
   s << sm["tools"].dump() << " tools found, " << sm["undeclared"].dump() << " that nobody declared; " << sm["monthly_spend"].dump() << " " << cur
     << " a month on them. **Potential saving: " << sm["potential_monthly_saving"].dump() << " " << cur << " a month (" << sm["potential_yearly_saving"].dump()
-    << " a year)**, from the stages below. Basis: " << sm["basis"].get<std::string>() << ".\n\n## Proposed stages, cheapest to act on first\n\n";
+    << " a year)**, from the stages below, each tool counted once. Basis: " << sm["basis"].get<std::string>() << ".\n\n## Proposed stages, cheapest to act on first\n\n";
   int k = 0;
   for (const auto& st : r["stages"]) {
     s << ++k << ". **" << st["stage"].get<std::string>() << "**: "

@@ -7,7 +7,13 @@
     "shop.testco.internal:8080"
    ],
    "monthly": 25,
-   "price_basis": "illustrative: the test company's made-up bill"
+   "price_basis": "illustrative: the test company's made-up bill",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "accounting": {
    "subscription": true,
@@ -18,13 +24,25 @@
     "account.move"
    ],
    "monthly": 22,
-   "price_basis": "illustrative: the test company's made-up bill"
+   "price_basis": "illustrative: the test company's made-up bill",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "payments": {
    "subscription": true,
    "hosts": [
     "payments.testco.internal:12111"
-   ]
+   ],
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "marketing": {
    "subscription": true,
@@ -32,7 +50,13 @@
     "marketing.testco.internal:9000"
    ],
    "monthly": 15,
-   "price_basis": "illustrative: the test company's made-up bill"
+   "price_basis": "illustrative: the test company's made-up bill",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "automation": {
    "subscription": true,
@@ -41,13 +65,25 @@
    ],
    "retired": "2026-11-21",
    "monthly": 20,
-   "price_basis": "illustrative: the test company's made-up bill"
+   "price_basis": "illustrative: the test company's made-up bill",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "hooks": {
    "hosts": [
     "hooks.testco.internal:3000"
    ],
-   "retired": "2026-11-21"
+   "retired": "2026-11-21",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "crm": {
    "subscription": true,
@@ -55,7 +91,13 @@
     "crm.testco.internal:8090"
    ],
    "monthly": 20,
-   "price_basis": "illustrative: the test company's made-up bill"
+   "price_basis": "illustrative: the test company's made-up bill",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "sheets": {
    "subscription": true,
@@ -64,7 +106,13 @@
    ],
    "retired": "2026-11-22",
    "monthly": 0,
-   "price_basis": "assumption: comes with the office suite kept for email"
+   "price_basis": "assumption: comes with the office suite kept for email",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   },
   "forms": {
    "subscription": true,
@@ -73,7 +121,13 @@
    ],
    "retired": "2026-11-22",
    "monthly": 25,
-   "price_basis": "illustrative: the test company's made-up bill"
+   "price_basis": "illustrative: the test company's made-up bill",
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
   }
  },
  "runs": {

@@ -107,7 +107,11 @@ Built (2026-12-02):
 - **`optum provenance SERVICE_DIR`:** each plan step with its evidence and its line in the code; the
   store entries copied in, with origin and licence (copyleft, missing or not on the customer's list is
   a finding); the approval; polish changes; and free text in the plan or answers that may be a
-  vendor's (markup, prose), flagged. Exits 1 on any finding.
+  vendor's (markup, prose), flagged. With `--audit LOG` (also on `optum gate`), the chain is verified
+  and the service generated again from its plan, answers and the log's approvals, then compared file
+  by file: a difference the polish log doesn't name is a finding, and so are approvers in the code's
+  header that aren't the log's. Without it, the code is matched only by its header and step markers,
+  and the report says so. Exits 1 on any finding.
 
 ## Decisions for you
 

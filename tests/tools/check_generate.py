@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # The generated service, with stand-ins for the platform and its clients.
     platform = types.ModuleType("optum_platform")
+    platform.ClaimLost = type("ClaimLost", (Exception,), {})
     platform.Platform = type("Platform", (), {"__init__": lambda self, *a, **k: None, "migrate": lambda self: 1})
     sys.modules["optum_platform"] = platform
     # The store's clients import requests; the test replaces the clients, so a stand-in is enough

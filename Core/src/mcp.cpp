@@ -310,6 +310,21 @@ std::string not_writable(const std::string& rel) {
   return "";
 }
 
+// The file a stack path names, with no link anywhere on its way (the stack itself may sit under one):
+// a link inside the stack could point anywhere, so it is refused for reading and writing alike. The
+// resolved path must still be under the stack's own resolved path.
+fs::path no_links(const fs::path& stack, const std::string& rel) {
+  fs::path at = stack;
+  for (const auto& part : fs::path(rel)) {
+    at /= part;
+    if (fs::is_symlink(at)) throw IrError(rel + ": a link on its path: refused (a link could lead out of the stack)");
+  }
+  const std::string root = fs::weakly_canonical(stack).generic_string() + "/";
+  const std::string real = fs::weakly_canonical(at).generic_string();
+  if (real.rfind(root, 0) != 0) throw IrError(rel + ": not inside the stack");
+  return at;
+}
+
 // The service folder a file belongs to: the nearest folder above it with a plan.json ("" = the stack).
 fs::path service_of(const fs::path& stack, const std::string& rel) {
   for (fs::path d = fs::path(rel).parent_path(); !d.empty(); d = d.parent_path())
@@ -352,7 +367,7 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      const std::string rel = inside(a.value("path", ""));
                      if (rel.empty()) throw IrError("not a path inside the stack");
                      if (const std::string why = secret_or_values(rel); !why.empty()) throw IrError(rel + ": not served: " + why);
-                     std::ifstream f(stack / rel, std::ios::binary);
+                     std::ifstream f(no_links(stack, rel), std::ios::binary);
                      if (!f) throw IrError(rel + ": no such file");
                      std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
                      if (text.size() > 256 * 1024) throw IrError(rel + ": over 256 KB");
@@ -407,11 +422,7 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      if (why.empty()) throw IrError("a change needs its reason (\"why\")");
                      if (const std::string no = not_writable(rel); !no.empty()) throw IrError(rel + ": not written: " + no);
                      on_branch();
-                     const fs::path target = stack / rel;
-                     // No following a link out of the stack.
-                     for (fs::path d = target.parent_path(); d != stack && d.string().size() > stack.string().size(); d = d.parent_path())
-                       if (fs::is_symlink(d)) throw IrError(rel + ": a folder on its path is a link: not written");
-                     if (fs::is_symlink(target)) throw IrError(rel + ": a link: not written");
+                     const fs::path target = no_links(stack, rel);  // no following a link out of the stack
                      fs::create_directories(target.parent_path());
                      {
                        std::ofstream f(target, std::ios::binary);

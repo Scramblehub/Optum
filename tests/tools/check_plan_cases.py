@@ -153,13 +153,16 @@ with tempfile.TemporaryDirectory() as d:
         def __init__(self, key):
             self.key, self.done, self.busy = key, store["claims"].get(key) == "done", False
 
-        def finish(self, result):
+        def finish(self, result, also=None):
+            if also:
+                also(Tx())
             store["claims"][self.key] = "done"
 
         def release(self, reason):
             store["claims"].pop(self.key, None)
 
     platform = types.ModuleType("optum_platform")
+    platform.ClaimLost = type("ClaimLost", (Exception,), {})
     platform.Platform = type("Platform", (), {"__init__": lambda self, *a, **k: None, "migrate": lambda self: 1,
                                               "transaction": lambda self, actor: contextlib.nullcontext(Tx()),
                                               "claim": lambda self, key, actor: Claim(key)})

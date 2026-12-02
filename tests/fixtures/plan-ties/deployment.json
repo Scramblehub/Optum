@@ -1,9 +1,30 @@
 {
  "about": "plan-ties fixture: the company's scripts run as \"company\".",
  "systems": {
-  "shop": {},
-  "accounting": {},
-  "crm": {}
+  "shop": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  },
+  "accounting": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  },
+  "crm": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  }
  },
  "runs": {
   "company": [

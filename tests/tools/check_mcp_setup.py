@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as d:
 
     os.makedirs(os.path.join(d, "code"))
     open(os.path.join(d, "code", "glue.py"), "w").write("pass\n")
-    json.dump({"systems": {"cad": {"hosts": ["cad:80"]}, "qc": {"hosts": ["qc:80"]}}}, open(os.path.join(d, "dep.json"), "w"))
+    json.dump({"systems": {"cad": {"hosts": ["cad:80"], "terms": {"observe": "allowed"}}, "qc": {"hosts": ["qc:80"], "terms": {"observe": "allowed"}}}}, open(os.path.join(d, "dep.json"), "w"))
     model = [OPTUM, "model", os.path.join(d, "code"), "--recordings", os.path.join(d, "rec"), "--deployment", os.path.join(d, "dep.json"),
              "--answers", answers, "-f", "json"]
     m = json.loads(subprocess.run(model, capture_output=True, text=True).stdout)

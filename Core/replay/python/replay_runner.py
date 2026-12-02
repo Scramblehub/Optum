@@ -63,6 +63,7 @@ def main():
     mirror = json.load(open(mirror_path))
     # A stand-in platform (replay judges behaviour, not storage) and, if needed, requests.
     platform = types.ModuleType("optum_platform")
+    platform.ClaimLost = type("ClaimLost", (Exception,), {})
     platform.Platform = type("Platform", (), {"__init__": lambda self, *a, **k: None, "migrate": lambda self: 1})
     sys.modules["optum_platform"] = platform
     try:
