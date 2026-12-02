@@ -185,9 +185,11 @@ if(Python3_FOUND AND NOT NO_JSONSCHEMA)
   add_test(NAME schema_accepts_expected COMMAND ${VALIDATE} ${PROGRAM_EXPECTED})
 endif()
 
-# Runtime traces (docs/verify.md): the Python tracer runs each runnable sample, and every call it
-# observes must be in the graph, except the hard edges `dynamic` misses by design, and in `flows`
-# the call a metaclass's super().__call__() makes to __init__.
+# Runtime traces (docs/verify.md): each runnable sample's calls, as the observer recorded them in the
+# lab (optum-observe --calls; observed.trace.json beside the sample: CI has no root to observe with;
+# re-recorded by tools/lab/record_verify_traces.sh when a sample changes), must be in the graph,
+# except the hard edges `dynamic` misses by design, and in `flows` the call a metaclass's
+# super().__call__() makes to __init__.
 if(Python3_FOUND)
   set(PY_VERIFY_MIN_dynamic 0.7)
   set(PY_VERIFY_MIN_flows 0.96)
@@ -201,9 +203,8 @@ if(Python3_FOUND)
     endif()
     set(dir ${FIXTURES}/programs/python/${name})
     set(g ${CMAKE_CURRENT_BINARY_DIR}/verify_${name}_graph.json)
-    set(tr ${CMAKE_CURRENT_BINARY_DIR}/verify_${name}_trace.json)
     add_test(NAME verify_python_${name}
-             COMMAND sh -c "${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/Core/tracers/python_trace.py --root ${dir} -o ${tr} -- ${dir}/${script} > /dev/null && $<TARGET_FILE:optum> graph ${dir} -q -o ${g} && $<TARGET_FILE:optum> verify ${g} ${tr} --min-recall ${min}")
+             COMMAND sh -c "$<TARGET_FILE:optum> graph ${dir} -q -o ${g} && $<TARGET_FILE:optum> verify ${g} ${dir}/observed.trace.json --min-recall ${min}")
   endforeach()
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bad_trace.json "{\"trace_version\": \"9.0\", \"calls\": []}")
   add_test(NAME cli_verify_rejects_bad_trace
@@ -289,10 +290,6 @@ if(Python3_FOUND)
                    --optum $<TARGET_FILE:optum> --sample ${FIXTURES}/fixes/merge_duplicates
                    --work ${CMAKE_CURRENT_BINARY_DIR}/fix_edges)
   set_tests_properties(fix_merge_duplicates_edges PROPERTIES TIMEOUT 120)
-  add_test(NAME tracers_edge_cases
-           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_tracers.py
-                   --work ${CMAKE_CURRENT_BINARY_DIR}/tracer_edges)
-  set_tests_properties(tracers_edge_cases PROPERTIES TIMEOUT 120)
 endif()
 
 # External adapters (docs/protocol.md). Need Python, but not jsonschema.

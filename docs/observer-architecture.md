@@ -124,8 +124,8 @@ pointer, because the runtime keeps frames in its own memory or generates code at
 | Language | Needs a tool? | Why | Where | Status |
 |---|---|---|---|---|
 | C, C++, Go, Rust (with symbols) | **No** language tool; one generic probe | functions are in the binary's own symbols and DWARF; return address names the caller | `lang/native/` (`native_calls.bt`) | C: 6 repos, every observed edge real (jansson, libyaml, libuv, lua, zstd, mbedtls); C++, Go, Rust: every edge and count right on the fixture |
-| Python | Yes | frames live in CPython's heap; offsets of the thread state and frame are version specific | `lang/python/` (`py_calls.bt`, run with `PYTHONPERFSUPPORT=1`) | CPython 3.12 measured; 3.13+ untested; 5 plateau repos match or beat the tracer |
-| JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `lang/js/` (`js_calls.bt`, `v8_offsets.py`), `node --jitless --log-code`; `optum_node_preload.js`, optional and applied by the customer, makes `fetch` credit exact (below) | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
+| Python | Yes | frames live in CPython's heap; offsets of the thread state and frame are version specific | `optum-observe --calls` (`bpf/calls.bpf.c`, run with `PYTHONPERFSUPPORT=1`), `lang/python/py_calls_to_trace.py` | CPython 3.12 measured; 3.13+ untested; 5 plateau repos match or beat the tracer |
+| JavaScript (V8) | Yes | JIT code has no stable addresses; offsets are read from each Node binary's `v8dbg` metadata, functions named from V8's code log | `optum-observe --calls` (V8's offsets read from the binary), `lang/js/js_calls_to_trace.py`, `node --jitless --log-code`; `optum_node_preload.js`, optional and applied by the customer, makes `fetch` credit exact (below) | 5 repos; none of the profiler's 33 extra edges is a call in the source; official Node only (Ubuntu's lacks a symbol) |
 | Ruby, Java | Yes, but only to switch on the runtime's own probes | both publish method entry and return as USDT probes | `lang/usdt/` (`usdt_calls.bt`, `ruby_probes_on.rb`) | right on the fixture; no real project measured |
 | Python C extensions | Yes | stripped wheels have no symbols; names come from the module's `PyMethodDef` tables | `lang/c_ext/` (`boundary.bt`, `ext_methods.py`) | 4 of 4 boundary edges on the fixture; psycopg2 (stripped) named through its tables |
 | PHP (mod_php) | Yes | the interpreter runs every function; official images build without USDT probes | `lang/php/` (`php_offsets.py`, read by `optum-observe --php`: each build's offsets from its own installed headers; `optum made-by`: the routed handler, the first of the program's own frames below a known router's dispatch frame: WordPress REST, EspoCRM, Laravel, Symfony (and Drupal), Slim 4, CodeIgniter 4, or a company's own by `--php-dispatcher Class::method`) | fixture `observe-made-by-php` 6 of 6 (`tools/lab/check_made_by_php.sh`: own router, a plain query and a prepared statement, an unrouted script); test company: WooCommerce endpoint to handler to tables; EspoCRM 402 of 402 contact lookups joined from the Python caller to `sql:contact` |
@@ -145,11 +145,14 @@ did is in `optum-observe --made-by` and `optum made-by`, checked fixture by fixt
 company before it went.
 
 
-`Core/tracers/python_trace.py` and `Core/tracers/js_profile_trace.py` are **retired in waiting**: the
-tests (`tests/tools/check_tracers.py`, `tests/plateau/`) and `tools/lab/compare_js.py` still use them.
-They go when the plateau loop's ground truth is switched to the observer. The static frontends stay:
-the observer sees only code that runs, and how much of a codebase the tests reach was measured to
-vary (jansson 99.6% of the compiler's edges, libyaml 70.5%).
+The per-language tracers (`Core/tracers/python_trace.py`, `js_profile_trace.py`) are retired: the
+plateau loop's ground truth is the observer's calls layer (`optum-observe --calls`: Python and
+JavaScript call counts, in C++; the same edges and counts as the bpftrace probes it replaced, on
+the verify samples, boltons, chalk and commander.js). CI's verify checks read traces the observer
+recorded in the lab (`tools/lab/record_verify_traces.sh`), since CI has no root. The static
+frontends stay: the observer sees only code that runs, and how much of a codebase the tests reach
+was measured to vary (jansson 99.6% of the compiler's edges, libyaml 70.5%). Still bpftrace: the
+native, USDT and C-extension call probes (`lang/native`, `lang/usdt`, `lang/c_ext`).
 
 ## Faster monitoring and graphing: what is measured
 
@@ -184,7 +187,7 @@ So for Python test suites the observer's run was 3x to 9x quicker than the trace
 |---|---|
 | `testco/observe/ebpf/made_by*.bt`, `made_by_stack.bt.in`, `made_by_to_trace.py` | `Core/observe/made_by/`, then retired (December 2026): `optum-observe --made-by`, `optum made-by` |
 | `testco/observe/ebpf/py_calls*` | `Core/observe/lang/python/` |
-| `testco/observe/ebpf/js_calls*`, `tools/lab/v8_offsets.py` | `Core/observe/lang/js/` |
+| `testco/observe/ebpf/js_calls*`, `tools/lab/v8_offsets.py` | `Core/observe/lang/js/`, then `optum-observe --calls` (December 2026) |
 | `testco/observe/ebpf/usdt_calls*`, `ruby_probes_on.rb` | `Core/observe/lang/usdt/` |
 | `testco/observe/ebpf/native_calls*` | `Core/observe/lang/native/` |
 | `testco/observe/ebpf/boundary*`, `ext_methods.py` | `Core/observe/lang/c_ext/` |

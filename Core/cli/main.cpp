@@ -407,9 +407,10 @@ int main(int argc, char** argv) {
   double verify_min_recall = 0.0;
   auto* verify_cmd = app.add_subcommand("verify", "Check a graph against calls observed at runtime (a trace)");
   verify_cmd->footer(
-      "Example: python3 Core/tracers/python_trace.py --root app/ -o trace.json -- app/main.py\n"
+      "Example: sudo optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 app/main.py > calls.jsonl\n"
+      "         python3 Core/observe/lang/python/py_calls_to_trace.py calls.jsonl --root app/ -o trace.json\n"
       "         optum graph app/ -q -o graph.json && optum verify graph.json trace.json\n"
-      "Traces come from the tracers in Core/tracers/ (docs/verify.md). Exits 1 below --min-recall.");
+      "Traces come from the observer's calls layer (docs/verify.md). Exits 1 below --min-recall.");
   verify_cmd->add_option("graph", verify_graph, "Graph JSON (from optum graph)")->required();
   verify_cmd->add_option("trace", verify_trace, "Trace JSON (observed calls)")->required();
   verify_cmd->add_flag("--json", verify_json, "Print the report as JSON");

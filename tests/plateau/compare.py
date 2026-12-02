@@ -6,7 +6,7 @@ gain in one kind of edge can't hide a loss in another (docs/plans/plateau.md).
     compare.py --after G.json --sole-support RULE [--trace TRACE.json] [--json]
 
 Inputs: two `optum graph` outputs for the same code (before and after a change) and one trace
-(`Core/tracers`) of a real run. LABELS (optional) maps "caller -> callee" to a cause category from
+(the observer's calls layer, `optum-observe --calls`) of a real run. LABELS (optional) maps "caller -> callee" to a cause category from
 an analyst's hand classification (K1, row B, ...): recall is then reported per category too.
 
 Reports, before and after:

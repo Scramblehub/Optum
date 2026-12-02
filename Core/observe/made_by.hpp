@@ -41,8 +41,7 @@ struct MadeByOptions {
                                     // their symbols and debug information; Go's TLS probed in each
 };
 
-// A Node binary's V8 offsets, from its own v8dbg_* metadata (what Core/observe/lang/js/v8_offsets.py
-// reads): fp_function, fp_context, shared, function_data, heap_object_tag. Empty when it has none.
+// A Node binary's V8 offsets, from its own post-mortem metadata (v8dbg_* symbols): fp_function, fp_context, shared, function_data, heap_object_tag. Empty when it has none.
 nlohmann::json v8_offsets(const std::string& binary);
 
 // Loads and attaches the made-by programs and adds their ring buffer to rb (or makes rb when it is

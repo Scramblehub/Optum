@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The observer's Python call counts (optum-observe --calls; or py_calls.bt's, bpftrace -f json) into an Optum trace, by the rules of the per-language
-tracer it is meant to replace (Core/tracers/python_trace.py), so `optum verify` and the plateau
+"""The observer's Python call counts (optum-observe --calls) into an Optum trace, by the rules of the per-language
+tracer it replaced (python_trace.py, retired in December 2026), so `optum verify` and the plateau
 comparisons read both the same way:
 
 - only calls whose caller and callee are both under the root, named as the tracer names them;
@@ -42,8 +42,8 @@ def package_base(root):
 
 
 def load_maps(path):
-    """The counts and names, from optum-observe --calls (its calls.* lines), or from py_calls.bt
-    (bpftrace -f json: its maps), in the bpftrace maps' shape."""
+    """The counts and names, from optum-observe --calls (its calls.* lines; an older bpftrace run's
+    maps are read too), keyed as the rules below read them."""
     maps = {}
     for line in open(path):
         line = line.strip()

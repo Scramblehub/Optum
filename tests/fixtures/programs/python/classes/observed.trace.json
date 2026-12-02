@@ -1,0 +1,139 @@
+{
+ "trace_version": "0.1",
+ "source": "tests/fixtures/programs/python/classes",
+ "language": "python",
+ "observed_by": "eBPF (optum-observe --calls), no tracer in the process",
+ "stats": {
+  "map_full": false,
+  "generator_resumed": 0,
+  "hits": 3252,
+  "under_root": 23,
+  "not_a_call_site": 0,
+  "no_bytecode": 0,
+  "class_body": 4,
+  "names_missing": 0
+ },
+ "calls": [
+  {
+   "from": "py:shapes",
+   "to": "py:shapes.Canvas",
+   "count": 1,
+   "lines": [
+    54
+   ]
+  },
+  {
+   "from": "py:shapes",
+   "to": "py:shapes.Canvas.main_area",
+   "count": 1,
+   "lines": [
+    54
+   ]
+  },
+  {
+   "from": "py:shapes",
+   "to": "py:shapes.Shape.describe",
+   "count": 2,
+   "lines": [
+    52
+   ]
+  },
+  {
+   "from": "py:shapes",
+   "to": "py:shapes.describe_square",
+   "count": 1,
+   "lines": [
+    53
+   ]
+  },
+  {
+   "from": "py:shapes",
+   "to": "py:shapes.make_all",
+   "count": 1,
+   "lines": [
+    51
+   ]
+  },
+  {
+   "from": "py:shapes.Canvas.__init__",
+   "to": "py:shapes.Square",
+   "count": 1,
+   "lines": [
+    35
+   ]
+  },
+  {
+   "from": "py:shapes.Canvas.main_area",
+   "to": "py:shapes.Square.area",
+   "count": 1,
+   "lines": [
+    38
+   ]
+  },
+  {
+   "from": "py:shapes.Circle.__init__",
+   "to": "py:shapes.Shape.__init__",
+   "count": 1,
+   "lines": [
+    26
+   ]
+  },
+  {
+   "from": "py:shapes.Shape.describe",
+   "to": "py:shapes.Circle.area",
+   "count": 1,
+   "lines": [
+    12
+   ]
+  },
+  {
+   "from": "py:shapes.Shape.describe",
+   "to": "py:shapes.Square.area",
+   "count": 2,
+   "lines": [
+    12
+   ]
+  },
+  {
+   "from": "py:shapes.Square.__init__",
+   "to": "py:shapes.Shape.__init__",
+   "count": 3,
+   "lines": [
+    17
+   ]
+  },
+  {
+   "from": "py:shapes.describe_square",
+   "to": "py:shapes.Shape.describe",
+   "count": 1,
+   "lines": [
+    47
+   ]
+  },
+  {
+   "from": "py:shapes.describe_square",
+   "to": "py:shapes.Square",
+   "count": 1,
+   "lines": [
+    46
+   ]
+  },
+  {
+   "from": "py:shapes.make_all",
+   "to": "py:shapes.Circle",
+   "count": 1,
+   "lines": [
+    42
+   ]
+  },
+  {
+   "from": "py:shapes.make_all",
+   "to": "py:shapes.Square",
+   "count": 1,
+   "lines": [
+    42
+   ]
+  }
+ ],
+ "recorded": "optum-observe --calls-only -- env PYTHONPERFSUPPORT=1 python3 (CPython 3.12, lab VM), then py_calls_to_trace.py; re-record with tools/lab/record_verify_traces.sh when the program changes"
+}

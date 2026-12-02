@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""js_calls.bt's counts (bpftrace -f json) and V8's code log into an Optum trace, by the rules of the
-profiler-based JS tracer it is meant to replace (Core/tracers/js_profile_trace.py), so `optum verify`
+"""The observer's JavaScript call counts (optum-observe --calls, node --jitless) and V8's code log into an Optum trace, by the rules of the
+profiler-based JS tracer it replaced (js_profile_trace.py, retired in December 2026), so `optum verify`
 reads both the same way:
 
 - each function is named from V8's log (node --log-code: code-creation lines give its name,
@@ -128,7 +128,7 @@ def main():
             stats["kept"] += n
     stats["sfi_moves"] = moves
     json.dump({"trace_version": "0.1", "source": root, "language": "javascript",
-               "observed_by": "eBPF (js_calls.bt, node --jitless), every call counted", "stats": dict(stats),
+               "observed_by": "eBPF (optum-observe --calls, node --jitless), every call counted", "stats": dict(stats),
                "calls": [{"from": x, "to": y, "count": c} for (x, y), c in sorted(calls.items())], "skip_level_artifacts": []},
               open(a.out, "w"), indent=1)
     print(json.dumps(dict(stats)), file=sys.stderr)

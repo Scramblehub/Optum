@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# In the lab VM: one Python plateau repository's tests, run twice — under the per-language tracer
-# (Core/tracers/python_trace.py) and under the kernel observer (optum-observe --calls) —
-# and the two traces compared edge by edge. Needs root (optum-observe), CPython 3.12 at /usr/bin/python3.12.
+# In the lab VM: one Python plateau repository's tests, run under the kernel observer (optum-observe
+# --calls): the plateau loop's ground truth, an Optum trace of every call between the repository's own
+# functions. Needs root (optum-observe), CPython 3.12 at /usr/bin/python3.12.
 #
 #   tools/lab/plateau_py.sh NAME ROOT_REL [TEST_ARGS...]
 #     NAME       the checkout in ~/repos/NAME
-#     ROOT_REL   the package directory recorded, relative to the checkout (the tracer's --root)
+#     ROOT_REL   the package directory recorded, relative to the checkout (the converter's --root)
 #     TEST_ARGS  pytest's arguments (default: tests)
-# Writes ~/results/NAME.json: edges in each, in both, only in one, counts that differ, and times.
-# REUSE_TRACE=1: keep an existing tracer run (the tracer is slow, and its result doesn't change).
+# Writes ~/results/NAME.obs.json (the trace) and ~/results/NAME.json (edges, time, the tests' result).
 set -euo pipefail
 NAME=$1 ROOT_REL=$2
 shift 2
@@ -47,30 +46,12 @@ sudo "$OPTUM/build/release/Core/observe/optum-observe" --calls-only --python /us
   -- /usr/bin/env PYTHONPERFSUPPORT=1 HOME="$HOME" "${PYTEST[@]}" > "$OUT/$NAME.calls.json" 2> "$OUT/$NAME.obs.log" || true
 t1=$(date +%s)
 "$VENV/bin/python" "$OPTUM/Core/observe/lang/python/py_calls_to_trace.py" "$OUT/$NAME.calls.json" --root "$ROOT" -o "$OUT/$NAME.obs.json" 2> "$OUT/$NAME.conv.log"
-t2=$(date +%s)
-if [[ "${REUSE_TRACE:-}" == 1 && -s "$OUT/$NAME.trace.json" ]]; then
-  log "tracer: reusing the earlier run"
-  t3=$((t2 + $(python3 -c "import json; print(json.load(open('$OUT/$NAME.json'))['tracer_seconds'])" 2>/dev/null || echo 0)))
-else
-  log "tracer"
-  "$VENV/bin/python" "$OPTUM/Core/tracers/python_trace.py" --root "$ROOT" -o "$OUT/$NAME.trace.json" -m pytest -- -q -p no:cacheprovider "${ARGS[@]}" > "$OUT/$NAME.trace.log" 2>&1 || true
-  t3=$(date +%s)
-fi
-python3 - "$OUT/$NAME.obs.json" "$OUT/$NAME.trace.json" "$NAME" $((t1 - t0)) $((t3 - t2)) "$OUT/$NAME.obs.log" "$OUT/$NAME.trace.log" > "$OUT/$NAME.json" <<'PY'
+python3 - "$OUT/$NAME.obs.json" "$NAME" $((t1 - t0)) "$OUT/$NAME.obs.log" > "$OUT/$NAME.json" <<'PY'
 import json, re, sys
-obs_f, tr_f, name, obs_s, tr_s, obs_log, tr_log = sys.argv[1:]
-o = {(c["from"], c["to"]): c["count"] for c in json.load(open(obs_f))["calls"]}
-t = {(c["from"], c["to"]): c["count"] for c in json.load(open(tr_f))["calls"]}
-both = set(o) & set(t)
-def summary(p):
-    m = re.findall(r"(\d+ (?:passed|failed)[^\n]*)", open(p, errors="replace").read())
-    return m[-1] if m else "?"
-print(json.dumps({"repo": name, "tracer_edges": len(t), "observer_edges": len(o), "both": len(both),
-                  "recall": round(100 * len(both) / len(t), 1) if t else None,
-                  "only_tracer": sorted(map(list, set(t) - set(o))), "only_observer": sorted(map(list, set(o) - set(t))),
-                  "count_differs": sorted([list(k) + [o[k], t[k]] for k in both if o[k] != t[k]]),
-                  "observer_seconds": int(obs_s), "tracer_seconds": int(tr_s),
-                  "observer_tests": summary(obs_log), "tracer_tests": summary(tr_log),
-                  "observer_stats": json.load(open(obs_f)).get("stats")}, indent=1))
+obs_f, name, obs_s, obs_log = sys.argv[1:]
+d = json.load(open(obs_f))
+m = re.findall(r"(\d+ (?:passed|failed)[^\n]*)", open(obs_log, errors="replace").read())
+print(json.dumps({"repo": name, "observed_edges": len(d["calls"]), "observer_seconds": int(obs_s),
+                  "tests": m[-1] if m else "?", "observer_stats": d.get("stats")}, indent=1))
 PY
-log "done: $(python3 -c "import json; d=json.load(open('$OUT/$NAME.json')); print(d['both'], 'of', d['tracer_edges'], 'tracer edges;', len(d['only_observer']), 'only observed;', len(d['count_differs']), 'counts differ')")"
+log "done: $(python3 -c "import json; d=json.load(open('$OUT/$NAME.json')); print(d['observed_edges'], 'observed edges in', d['observer_seconds'], 's;', d['tests'])")"

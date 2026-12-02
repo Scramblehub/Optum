@@ -69,7 +69,7 @@ bool calls_start(const CallsOptions& o, ring_buffer** rb) {
     std::cerr << "optum-observe: couldn't open the calls programs\n";
     return false;
   }
-  // CPython 3.12 (x86-64), as measured for py_calls.bt.
+  // CPython 3.12 (x86-64), measured with /proc/self/mem.
   auto& c = skel->rodata->cfg;
   c.py_tstate_cframe = 56, c.py_cframe_current = 0;
   c.py_frame_code = 0, c.py_frame_prev_instr = 56, c.py_frame_localsplus = 72;
