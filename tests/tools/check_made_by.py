@@ -6,7 +6,8 @@ request is credited, without root or eBPF. The live checks, with the observer it
 Covered: a Python client's request named by its Host header and joined to the Python handler that
 answered it on the mirrored connection; a Postgres query (reads) and a parse (writes); a PHP request's
 queries credited to the frame a company's router called (--php-dispatcher), and its MySQL statement
-cut at the packet's length; asyncio (the task's creator); the Node preload's marker; an n8n step
+cut at the packet's length; Go's net/http (a native frame named c:<file>#<symbol>, joined to its
+request's caller); asyncio (the task's creator); the Node preload's marker; an n8n step
 from its event log, with the edge kind of the static graph; a write with no frame of the program,
 credited to the stack at connect; a TLS record joined to its ciphertext's connection, and one that
 wrote nothing, dropped; a request with none of these, left unattributed.
@@ -82,6 +83,13 @@ write("py", 10, 170, b"GET /secure HTTP/1.1\r\nHost: bank\r\n\r\n", [2], tls=Tru
 events.append({"kind": "made_by.tls", "pid": 10, "ns": 170, "fd": 11, "local": [CLI, 5007], "remote": [SRV, 443], "failed": False})
 write("py", 10, 171, b"GET /retry HTTP/1.1\r\nHost: bank\r\n\r\n", [2], tls=True)
 events.append({"kind": "made_by.tls", "pid": 10, "ns": 171, "fd": 0, "local": [0, 0], "remote": [0, 0], "failed": True})
+# Go: net/http writes from its connection's goroutine (no frame of the program); the stack at
+# persistConn.roundTrip, keyed by the *Request that the write carries as its ctx.
+name("native", 70, 0x401000, "net/http.(*persistConn).writeLoop", "/usr/lib/go/src/net/http/transport.go")
+name("native", 70, 0x402000, "main.pushOrder", "/app/client.go")
+events.append({"kind": "made_by.stack", "at": "go_request", "lang": "native", "pid": 70, "tid": 71, "ns": 185, "key": 0xc000123,
+               "stack": [0x401000, 0x402000]})
+write("native", 70, 186, b"POST /orders HTTP/1.1\r\nHost: shop\r\n\r\n", [0x401000], (CLI, 5010), (SRV, 80), tid=72, ctx=0xc000123)
 # No Host header captured: the deployment names the server by its port.
 write("py", 10, 175, b"POST /entries HTTP/1.1\r\nContent-Type: application/json", [2], (CLI, 5009), (SRV, 7000))
 # None of the program's frames, anywhere.
@@ -122,6 +130,7 @@ with tempfile.TemporaryDirectory() as d:
             ("py:client.push_order", "http:late/late", "sends_to"): 1,
             ("py:client.push_order", "http:bank/secure", "sends_to"): 1,
             ("py:client.push_order", "http:ledger.internal:7000/entries", "sends_to"): 1,
+            ("c:client.go#main.pushOrder", "http:shop/orders", "sends_to"): 1,
         }
         for k, n in want.items():
             check(got.get(k) == n, f"missing or miscounted {k}: {got.get(k)}")
@@ -131,7 +140,7 @@ with tempfile.TemporaryDirectory() as d:
         check(s.get("tls_retries_dropped") == 1, f"the failed TLS write isn't dropped: {s}")
         check(s.get("php_by_the_routed_handler") == 1, f"PHP's handler rule: {s}")
         check(s.get("by_the_task_creating_stack") == 1 and s.get("by_the_preload") == 1 and s.get("n8n_by_the_running_step") == 1
-              and s.get("by_the_connecting_stack") == 1, f"maker sources: {s}")
+              and s.get("by_the_connecting_stack") == 1 and s.get("by_the_go_round_trip") == 1, f"maker sources: {s}")
         check(r["unattributed"] == [{"to": "http:x/nobody", "count": 1}], f"unattributed: {r['unattributed']}")
         g = json.load(open(ir))
         kinds = {n["id"]: n["kind"] for n in g["nodes"]}

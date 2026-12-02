@@ -569,6 +569,7 @@ uint64_t cgroup_id(const std::string& path) {
 void usage() {
   std::cerr << "usage: optum-observe [--comm NAME]... [--cgroup NAME=PATH]... [--libssl PATH]... [--seconds N]\n"
                "                     [--made-by | --made-by-only] [--python PATH]... [--node PATH]... [--php FILE]...\n"
+               "                     [--native PATH]...\n"
                "  Scope (default-deny): processes named NAME, and the cgroups (containers) at PATH.\n"
                "  --libssl: the OpenSSL libraries to probe (default /lib/x86_64-linux-gnu/libssl.so.3; a container's\n"
                "            own is /proc/<pid>/root/usr/lib/x86_64-linux-gnu/libssl.so.3).\n"
@@ -577,13 +578,15 @@ void usage() {
                "            /usr/bin/python3.12; a container's through /proc/<pid>/root/...). --node: a Node binary\n"
                "            (an official build: its symbols and V8 metadata), one per build in use. --php: a PHP build's\n"
                "            offsets (Core/observe/lang/php/php_offsets.py ROOT > FILE), one per build, in order.\n"
+               "            --native: a native program (Go, C, C++, Rust) whose frames are named from its symbols and\n"
+               "            debug information; a Go program's TLS is read at crypto/tls.(*Conn).Write.\n"
                "  Writes JSON lines to standard output only: plaintext. Pipe it to the converter.\n";
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::vector<std::string> comms, libssl, python, node;
+  std::vector<std::string> comms, libssl, python, node, native;
   std::vector<nlohmann::json> php;
   bool made_by = false, layer1 = true;
   std::vector<std::pair<std::string, std::string>> cgroups;
@@ -632,6 +635,7 @@ int main(int argc, char** argv) {
     else if (a == "--made-by-only") made_by = true, layer1 = false;
     else if (a == "--python") python.push_back(next());
     else if (a == "--node") node.push_back(next());
+    else if (a == "--native") native.push_back(next());
     else if (a == "--php") {
       std::ifstream f(next());
       nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
@@ -768,6 +772,7 @@ int main(int argc, char** argv) {
     mo.node = node;
     mo.php = php;
     mo.libssl = all_libssl;
+    mo.native = native;
     if (!optum_observe::made_by_start(mo, &rb)) return 1;
   }
   if (selftest_mode) {

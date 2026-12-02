@@ -9,11 +9,18 @@
 #include <unistd.h>
 
 #include <cctype>
+#include <fstream>
 #include <map>
+#include <set>
+#include <sstream>
+#include <sys/sysmacros.h>
 
 #include <cstring>
 #include <iostream>
 
+#include "optum/dwarf.hpp"
+#include "optum/elf.hpp"
+#include "optum/ir.hpp"
 #include "bpf/made_by_config.h"
 #include "made_by.skel.h"
 
@@ -71,6 +78,7 @@ const char* lang_name(uint32_t l) {
     case 1: return "py";
     case 2: return "js";
     case 3: return "php";
+    case 4: return "native";
     default: return "none";
   }
 }
@@ -137,12 +145,81 @@ nlohmann::json stack(const uint64_t* f, uint32_t n) {
   return s;
 }
 
+// Native programs (--native): their functions, by the file's device and inode (as /proc/<pid>/maps
+// names a mapping).
+struct NativeFn {
+  uint64_t start, size;
+  std::string name, file;
+};
+struct NativeBin {
+  bool pie = false;
+  std::vector<NativeFn> fns;  // by start
+};
+std::map<std::pair<uint64_t, uint64_t>, NativeBin> native_bins;  // (dev, ino) -> functions
+struct Mapping {
+  uint64_t start, end, offset, dev, ino;
+};
+std::map<uint32_t, std::vector<Mapping>> maps_of;
+std::set<std::pair<uint32_t, uint64_t>> native_named;
+
+std::vector<Mapping> read_maps(uint32_t pid) {
+  std::vector<Mapping> out;
+  std::ifstream f("/proc/" + std::to_string(pid) + "/maps");
+  std::string line;
+  while (std::getline(f, line)) {
+    std::istringstream ss(line);
+    std::string range, perms, off, dev;
+    uint64_t ino = 0;
+    ss >> range >> perms >> off >> dev >> ino;
+    if (ino == 0 || perms.find('x') == std::string::npos) continue;
+    const auto dash = range.find('-'), colon = dev.find(':');
+    if (dash == std::string::npos || colon == std::string::npos) continue;
+    out.push_back({std::stoull(range.substr(0, dash), nullptr, 16), std::stoull(range.substr(dash + 1), nullptr, 16),
+                   std::stoull(off, nullptr, 16),
+                   static_cast<uint64_t>(makedev(std::stoul(dev.substr(0, colon), nullptr, 16), std::stoul(dev.substr(colon + 1), nullptr, 16))), ino});
+  }
+  return out;
+}
+
+// Names each native frame of a process once: the function holding the return address (the byte
+// before it: a call at a function's very end returns past it), in a --native program.
+void name_native(uint32_t pid, const uint64_t* frames, uint32_t n) {
+  bool reread = false;
+  for (uint32_t i = 0; i < n && i < kFrames; ++i) {
+    const uint64_t a = frames[i];
+    if (!a || native_named.count({pid, a})) continue;
+    const Mapping* m = nullptr;
+    for (int pass = 0; pass < 2 && !m; ++pass) {
+      if (pass == 1) {
+        if (reread) break;
+        maps_of[pid] = read_maps(pid), reread = true;
+      }
+      for (const auto& x : maps_of[pid])
+        if (a >= x.start && a < x.end) m = &x;
+    }
+    if (!m) continue;
+    const auto b = native_bins.find({m->dev, m->ino});
+    if (b == native_bins.end()) continue;
+    const uint64_t v = (b->second.pie ? a - m->start + m->offset : a) - 1;
+    const auto& fns = b->second.fns;
+    auto it = std::upper_bound(fns.begin(), fns.end(), v, [](uint64_t x, const NativeFn& f) { return x < f.start; });
+    native_named.insert({pid, a});
+    if (it == fns.begin()) continue;
+    --it;
+    if (v >= it->start + std::max<uint64_t>(it->size, 1)) continue;
+    std::cout << nlohmann::json({{"kind", "made_by.name"}, {"lang", "native"}, {"pid", pid}, {"addr", a}, {"name", it->name}, {"file", it->file}})
+                     .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+              << "\n";
+  }
+}
+
 int on_event(void*, void* data, size_t size) {
   using nlohmann::json;
   const uint32_t kind = *static_cast<const uint32_t*>(data);
   if (kind == MB_WRITE && size >= sizeof(Write)) {
     const auto& e = *static_cast<const Write*>(data);
     ++writes;
+    if (e.lang == 4) name_native(e.pid, e.frames, e.nframes);
     std::cout << json({{"kind", "made_by.write"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
                        {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"build", e.build}, {"tls", e.tls == 1}, {"stack", stack(e.frames, e.nframes)},
                        {"bytes", b64(scrub(e.bytes, std::min<uint32_t>(e.nbytes, kBytes)))}})
@@ -151,6 +228,7 @@ int on_event(void*, void* data, size_t size) {
   } else if (kind == MB_CONNECT && size >= sizeof(Connect)) {
     const auto& e = *static_cast<const Connect*>(data);
     ++connects;
+    if (e.lang == 4) name_native(e.pid, e.frames, e.nframes);
     std::cout << json({{"kind", "made_by.connect"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
                        {"remote", {e.addr, e.port}}, {"stack", stack(e.frames, e.nframes)}, {"handle", e.handle}})
                      .dump()
@@ -158,8 +236,9 @@ int on_event(void*, void* data, size_t size) {
   } else if (kind == MB_STACK && size >= sizeof(Stack)) {
     const auto& e = *static_cast<const Stack*>(data);
     ++stacks;
-    static const char* at[] = {"", "handle", "url", "ref", "task"};
-    std::cout << json({{"kind", "made_by.stack"}, {"at", e.at < 5 ? at[e.at] : "?"}, {"lang", lang_name(e.lang)}, {"pid", e.pid},
+    if (e.lang == 4) name_native(e.pid, e.frames, e.nframes);
+    static const char* at[] = {"", "handle", "url", "ref", "task", "go_request"};
+    std::cout << json({{"kind", "made_by.stack"}, {"at", e.at < 6 ? at[e.at] : "?"}, {"lang", lang_name(e.lang)}, {"pid", e.pid},
                        {"tid", e.tid}, {"ns", e.ns}, {"key", e.key}, {"stack", stack(e.frames, e.nframes)}})
                      .dump()
               << "\n";
@@ -329,6 +408,49 @@ bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
       if (r) links.push_back(r);
     }
     if (here) std::cerr << "optum-observe: made-by: TLS plaintext from " << lib << "\n";
+  }
+  // Native programs: their functions (symbols with sizes; the declaring file from debug information),
+  // and Go's TLS where the program has it.
+  for (const auto& path : o.native) {
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) {
+      std::cerr << "optum-observe: made-by: no program at " << path << "\n";
+      continue;
+    }
+    NativeBin nb;
+    try {
+      const auto f = optum::elf::read(path);
+      nb.pie = f.type == 3;
+      std::map<uint64_t, std::string> file_of;
+      try {
+        for (const auto& d : optum::dwarf::functions(f))
+          if (d.has_code && d.is_main_range && !d.file.empty()) file_of.emplace(d.start, d.file);
+      } catch (const optum::IrError& e) {
+        std::cerr << "optum-observe: made-by: " << e.what() << " (named without source files)\n";
+      }
+      for (const auto& s : f.symtab)
+        if (s.is_function() && s.defined() && s.value)
+          nb.fns.push_back({s.value, s.size, s.name, file_of.count(s.value) ? file_of[s.value] : ""});
+      std::sort(nb.fns.begin(), nb.fns.end(), [](const NativeFn& a, const NativeFn& b) { return a.start < b.start; });
+      const auto& bin = native_bins[{static_cast<uint64_t>(st.st_dev), static_cast<uint64_t>(st.st_ino)}] = std::move(nb);
+      std::cerr << "optum-observe: made-by: native frames from " << path << "\n";
+      // Go: TLS plaintext, and net/http's client requests (each joined to its caller's stack).
+      const std::pair<bpf_program*, const char*> go_probes[] = {
+          {skel->progs.go_tls_write, "crypto/tls.(*Conn).Write"},
+          {skel->progs.go_round_trip, "net/http.(*persistConn).roundTrip"},
+          {skel->progs.go_request_write, "net/http.(*Request).write"},
+      };
+      for (const auto& [prog, fn] : go_probes) {
+        if (!std::any_of(bin.fns.begin(), bin.fns.end(), [&](const NativeFn& x) { return x.name == fn; }))
+          continue;
+        LIBBPF_OPTS(bpf_uprobe_opts, uo, .func_name = fn);
+        bpf_link* u = bpf_program__attach_uprobe_opts(prog, -1, path.c_str(), 0, &uo);
+        if (u) links.push_back(u), std::cerr << "optum-observe: made-by: Go: " << fn << " in " << path << "\n";
+        else std::cerr << "optum-observe: made-by: couldn't probe " << fn << " in " << path << "\n";
+      }
+    } catch (const optum::IrError& e) {
+      std::cerr << "optum-observe: made-by: " << path << ": " << e.what() << "\n";
+    }
   }
   // PHP: each build's offsets (php_builds[i]) and its request-startup probe, cookie i.
   uint32_t pb = 0;

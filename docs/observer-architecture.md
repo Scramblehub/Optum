@@ -89,6 +89,20 @@ one fix: a Postgres Parse message's query is its second field (the prototype too
 one, which a parameter list or a cut capture moves). `tests/tools/check_made_by.py` covers each
 rule without root (CI); the fixtures above, with `MADE_BY_OBSERVER=1`, convert with it.
 
+Native programs (Go, C, C++, Rust: `--native PATH`): any process that isn't Python, Node or PHP gets
+the frame-pointer walk's return addresses; for a `--native` program the observer names each with
+the function holding it and the file its debug information declares (the core's ELF and DWARF
+readers, compressed sections included), and the converter writes `c:<file>#<symbol>`, as the binary
+frontend names it, so the edges join the static graph. Go's TLS is read at
+`crypto/tls.(*Conn).Write` (its register ABI; no return probe: Go moves goroutine stacks). Go's
+`net/http` client writes each request from its connection's goroutine, with none of the caller's
+frames, so a thin Go layer joins them: the stack at `(*persistConn).roundTrip` (on the caller's
+goroutine), keyed by the `*Request`, and the next write after `(*Request).write` on that thread.
+Fixture `observe-made-by-go` (`tools/lab/check_made_by_go.sh`): 4 of 4, plain HTTP and HTTPS. Not
+covered: functions the compiler inlined (no frame of their own at run time; DWARF's inlined
+subroutines could name them), Go servers' handlers (net/http writes the response after the handler
+returns), Go before 1.17 (stack-based calling convention).
+
 What leaves the observer of each write is only what made-by needs: an HTTP request's method and
 path (no query string) and its Host header, a response's status line, SQL with each string literal
 blanked at the same length, the preload marker's caller. Authorization headers, cookies and query
@@ -110,6 +124,7 @@ pointer, because the runtime keeps frames in its own memory or generates code at
 | Python C extensions | Yes | stripped wheels have no symbols; names come from the module's `PyMethodDef` tables | `lang/c_ext/` (`boundary.bt`, `ext_methods.py`) | 4 of 4 boundary edges on the fixture; psycopg2 (stripped) named through its tables |
 | PHP (mod_php) | Yes | the interpreter runs every function; official images build without USDT probes | `lang/php/` (`made_by_php.bt`, `php_offsets.py`: each build's offsets from its own installed headers; `made_by_php.py`: the routed handler per framework, WordPress REST and EspoCRM so far; a company's own router by `--php-dispatcher Class::method`) | fixture `observe-made-by-php` 6 of 6 (`tools/lab/check_made_by_php.sh`: own router, a plain query and a prepared statement, an unrouted script); test company: WooCommerce endpoint to handler to tables; EspoCRM 402 of 402 contact lookups joined from the Python caller to `sql:contact` |
 | n8n flows (a tool, not a language) | Yes | every HTTP step runs the same JavaScript, so no stack names the step | `made_by/made_by_n8n.py`: n8n's own event log (step started/finished), only those lines copied | test company: the orders flow's 6 steps, every request credited, all on the static graph's step edges |
+| Go (made-by) | A thin one, for `net/http`'s client | requests are written from the connection's goroutine | `bpf/made_by.bpf.c` (`go_round_trip`, `go_request_write`, `go_tls_write`), `--native` | fixture `observe-made-by-go` 4 of 4 (plain and TLS) |
 | Node addons, .NET | Not built | N-API addons would reuse the Python-extension approach | | open |
 
 Each language dir holds a probe (`*.bt`, bpftrace today) and a converter (`*_to_trace.py`) to Optum's
