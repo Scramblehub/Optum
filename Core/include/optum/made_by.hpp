@@ -12,8 +12,9 @@
 // The maker of a request, first found of:
 //   the writing stack        the nearest frame that is the program's own (under the root, outside
 //                            node_modules, site-packages and vendor)
-//   PHP's routed handler     the frame a known router's dispatch frame called (WordPress REST, EspoCRM,
-//                            or a company's own: --php-dispatcher), for every write of that request
+//   PHP's routed handler     the first of the program's own frames below a known router's dispatch frame
+//                            (WordPress REST, EspoCRM, Laravel, Symfony, Slim, CodeIgniter, or a company's
+//                            own: --php-dispatcher), for every write of that request
 //   asyncio's task creator   Python: the stack that created the task running at the write
 //   the Node preload         its marker's caller, for the socket's local port
 //   n8n's running step       from n8n's own event log (--n8n PID=LOG, --clock)
@@ -52,8 +53,10 @@ struct MadeByResult {
 // events: JSON lines from optum-observe (other kinds are skipped). Throws IrError on unreadable input.
 MadeByResult made_by(std::istream& events, const MadeByOptions& o);
 
-// The PHP layer's routers: the frame a known router's dispatch frame called, in a stack (innermost
-// first, each frame's name, "" when unknown); "" when none.
-std::string php_handler(const std::vector<std::string>& names, const std::vector<std::string>& extra);
+// The PHP layer's routers: where a known router's dispatch frame is in a stack (innermost first, each
+// frame's Class::function, "" when unknown), or -1. The handler is the first of the program's own
+// frames below it. Known: WordPress REST, EspoCRM, Laravel, Symfony (and Drupal), Slim 4,
+// CodeIgniter 4; a company's own through extra (--php-dispatcher).
+int php_dispatcher_at(const std::vector<std::string>& names, const std::vector<std::string>& extra);
 
 }  // namespace optum

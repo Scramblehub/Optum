@@ -120,24 +120,30 @@ std::vector<N8nStep> n8n_steps(const std::string& path) {
   return out;
 }
 
+// PHP routers, by the frame that dispatches each request to the application (each checked against the
+// framework's own source): the request's handler is the first of the program's own frames below it.
 const std::map<std::string, std::string>& php_dispatchers() {
   static const std::map<std::string, std::string> d = {
       {"WP_REST_Server::respond_to_request", "WordPress REST API (WooCommerce's /wp-json/wc/v3)"},
       {"Espo\\Core\\Api\\ControllerActionProcessor::process", "EspoCRM API (/api/v1)"},
+      // Route::run -> runController -> ControllerDispatcher::dispatch -> Controller::callAction -> the
+      // action; closure routes through CallableDispatcher.
+      {"Illuminate\\Routing\\Route::run", "Laravel"},
+      // $response = $controller(...$arguments): Symfony, and Drupal on it.
+      {"Symfony\\Component\\HttpKernel\\HttpKernel::handleRaw", "Symfony (and Drupal)"},
+      {"Slim\\Handlers\\Strategies\\RequestResponse::__invoke", "Slim 4"},
+      {"CodeIgniter\\CodeIgniter::runController", "CodeIgniter 4 (controllers)"},
+      {"CodeIgniter\\CodeIgniter::startController", "CodeIgniter 4 (closure routes)"},
   };
   return d;
 }
 
 }  // namespace
 
-std::string php_handler(const std::vector<std::string>& names, const std::vector<std::string>& extra) {
-  for (std::size_t i = 1; i < names.size(); ++i) {
-    const auto& n = names[i];
-    if (!php_dispatchers().count(n) && std::find(extra.begin(), extra.end(), n) == extra.end()) continue;
-    for (std::size_t k = i; k-- > 0;)  // nearest the dispatcher first: the routed call
-      if (!names[k].empty()) return names[k];
-  }
-  return "";
+int php_dispatcher_at(const std::vector<std::string>& names, const std::vector<std::string>& extra) {
+  for (std::size_t i = 1; i < names.size(); ++i)
+    if (php_dispatchers().count(names[i]) || std::find(extra.begin(), extra.end(), names[i]) != extra.end()) return static_cast<int>(i);
+  return -1;
 }
 
 MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
@@ -409,14 +415,16 @@ MadeByResult made_by(std::istream& events, const MadeByOptions& o) {
     if (w.lang != "php") continue;
     std::vector<std::string> names;
     for (auto fr : w.stack) names.push_back(php_name(w.pid, fr));
-    const std::string h = php_handler(names, o.php_dispatchers);
-    if (h.empty()) continue;
-    for (auto fr : w.stack)
-      if (php_name(w.pid, fr) == h) {
-        const std::string node = php_node(w.pid, fr);
-        if (!node.empty()) php_handlers[{w.pid, w.ctx}] = node;
+    // The first of the program's own frames below the router's dispatch frame (nearest it first): a
+    // framework's own frames in between (Laravel's Controller::callAction) are passed over.
+    const int at = php_dispatcher_at(names, o.php_dispatchers);
+    for (int k = at - 1; k >= 0; --k) {
+      const std::string node = php_node(w.pid, w.stack[static_cast<std::size_t>(k)]);
+      if (!node.empty()) {
+        php_handlers[{w.pid, w.ctx}] = node;
         break;
       }
+    }
   }
 
   // The Node preload's markers: by process and thread, in time order, the socket's local port and
