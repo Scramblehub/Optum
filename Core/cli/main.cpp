@@ -33,6 +33,7 @@
 #include "optum/http.hpp"
 #include "optum/audit_report.hpp"
 #include "optum/check_service.hpp"
+#include "optum/request_check.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -805,6 +806,17 @@ int main(int argc, char** argv) {
   pv_cmd->add_option("-f,--format", pv_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   pv_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string rq_spec, rq_openapi, rq_format = "md";
+  auto* rq_cmd = app.add_subcommand("check-requests", "Request-side contract check: the requests the company sends, against a vendor's new API version");
+  rq_cmd->footer(
+      "Example: optum check-requests out/stripe.spec.json --openapi stripe-2026-11-18.json\n"
+      "Offline: the learned spec's body fields and query keys against the version's OpenAPI description. Reports operations gone,\n"
+      "fields the version doesn't take, and parameters it now requires. Exits 1 on any (docs/notes/saas-profiles/stripe.md).");
+  rq_cmd->add_option("spec", rq_spec, "optum infer's <tool>.spec.json")->required();
+  rq_cmd->add_option("--openapi", rq_openapi, "The vendor's OpenAPI 3 description (JSON) of the version to move to")->required();
+  rq_cmd->add_option("-f,--format", rq_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  rq_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string cs_dir, cs_format = "md";
   std::vector<std::string> cs_allow;
   auto* cs_cmd = app.add_subcommand("check-service", "The gate's security check on a service's source: secrets, dangerous calls, dependencies");
@@ -1431,6 +1443,18 @@ int main(int argc, char** argv) {
       const auto r = optum::provenance(pi);
       const int rc = write_text(pv_format == "json" ? r.dump(1) + "\n" : optum::provenance_markdown(r), out_path);
       return rc ? rc : (r["findings"].empty() ? 0 : 1);
+    }
+    if (*rq_cmd) {
+      std::ifstream sf(rq_spec), of(rq_openapi);
+      if (!sf) throw optum::IrError(rq_spec + ": cannot open");
+      if (!of) throw optum::IrError(rq_openapi + ": cannot open");
+      optum::RequestCheckInputs ri;
+      ri.spec = nlohmann::json::parse(sf);
+      ri.openapi = nlohmann::json::parse(of);
+      ri.tool = ri.spec.value("tool", std::filesystem::path(rq_spec).stem().stem().string());
+      const auto r = optum::check_requests(ri);
+      const int rc = write_text(rq_format == "json" ? r.dump(1) + "\n" : optum::check_requests_markdown(r), out_path);
+      return rc ? rc : (r["passed"].get<bool>() ? 0 : 1);
     }
     if (*cs_cmd) {
       optum::CheckServiceInputs ci;

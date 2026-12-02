@@ -214,7 +214,7 @@ Each stays on its own list:
 - staff screens and seasonal work (after a real run);
 - email capture;
 - Shopify's schema;
-- request-side contract checks (from the Stripe drills);
+- request-side contract checks (from the Stripe drills) (done, offline: `optum check-requests`);
 - terms per system, enforced (done: `optum terms`, withheld at load);
 - `optum provenance` (done);
 - `optum mcp` and the polish session;
