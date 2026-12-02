@@ -12,3 +12,12 @@ struct config {
 struct js_build {
   int fp_function, fp_context, shared, function_data, tag, pad;
 };
+
+// One PHP build's offsets (Core/observe/lang/php/php_offsets.py: compiled against its own headers):
+// php_builds[i], i the request-startup uprobe's cookie. Addresses relative to libphp's base.
+#define PHP_BUILDS 8
+struct php_build {
+  unsigned long long request_startup, executor_globals;
+  int eg_current_execute_data, ed_func, ed_prev, fn_type, user_function, fn_name, fn_scope, ce_name, str_val,
+      fn_filename;
+};

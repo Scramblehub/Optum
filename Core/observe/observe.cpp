@@ -568,14 +568,15 @@ uint64_t cgroup_id(const std::string& path) {
 
 void usage() {
   std::cerr << "usage: optum-observe [--comm NAME]... [--cgroup NAME=PATH]... [--libssl PATH]... [--seconds N]\n"
-               "                     [--made-by | --made-by-only] [--python PATH]... [--node PATH]...\n"
+               "                     [--made-by | --made-by-only] [--python PATH]... [--node PATH]... [--php FILE]...\n"
                "  Scope (default-deny): processes named NAME, and the cgroups (containers) at PATH.\n"
                "  --libssl: the OpenSSL libraries to probe (default /lib/x86_64-linux-gnu/libssl.so.3; a container's\n"
                "            own is /proc/<pid>/root/usr/lib/x86_64-linux-gnu/libssl.so.3).\n"
                "  --made-by: also who made each request, in the program's own language (made_by.hpp); --made-by-only:\n"
                "            that layer alone. --python: a file holding CPython 3.12's frame evaluation (default\n"
                "            /usr/bin/python3.12; a container's through /proc/<pid>/root/...). --node: a Node binary\n"
-               "            (an official build: its symbols and V8 metadata), one per build in use.\n"
+               "            (an official build: its symbols and V8 metadata), one per build in use. --php: a PHP build's\n"
+               "            offsets (Core/observe/lang/php/php_offsets.py ROOT > FILE), one per build, in order.\n"
                "  Writes JSON lines to standard output only: plaintext. Pipe it to the converter.\n";
 }
 
@@ -583,6 +584,7 @@ void usage() {
 
 int main(int argc, char** argv) {
   std::vector<std::string> comms, libssl, python, node;
+  std::vector<nlohmann::json> php;
   bool made_by = false, layer1 = true;
   std::vector<std::pair<std::string, std::string>> cgroups;
   double seconds = 0;
@@ -630,6 +632,15 @@ int main(int argc, char** argv) {
     else if (a == "--made-by-only") made_by = true, layer1 = false;
     else if (a == "--python") python.push_back(next());
     else if (a == "--node") node.push_back(next());
+    else if (a == "--php") {
+      std::ifstream f(next());
+      nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+      if (j.is_discarded()) {
+        std::cerr << "optum-observe: --php: not a JSON file of offsets\n";
+        return 2;
+      }
+      php.push_back(j);
+    }
     else if (a == "--v8-offsets") {  // a Node binary's V8 offsets, as the made-by layer reads them (no eBPF)
       std::cout << optum_observe::v8_offsets(next()).dump() << "\n";
       return 0;
@@ -754,6 +765,7 @@ int main(int argc, char** argv) {
     for (const auto& [id, name] : cgroup_names) mo.cgroups.push_back(id);
     mo.python = python.empty() ? std::vector<std::string>{"/usr/bin/python3.12"} : python;
     mo.node = node;
+    mo.php = php;
     if (!optum_observe::made_by_start(mo, &rb)) return 1;
   }
   if (selftest_mode) {

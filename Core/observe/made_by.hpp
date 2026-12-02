@@ -7,7 +7,9 @@
 //    "handle":..}  (Node: the libuv handle connected, or 0)
 //   {"kind":"made_by.stack","at":"handle|url|ref","lang":"js","pid":..,"tid":..,"ns":..,"key":..,"stack":[...]}
 //    (Node: the stack where a socket's handle was made, at a URL parse, at a keep-alive socket's reuse)
-//   {"kind":"made_by.name","lang":"py","pid":..,"addr":..,"name":"...","file":"..."}
+//   {"kind":"made_by.name","lang":"py|php","pid":..,"addr":..,"name":"...","scope":"<PHP class>","file":"..."}
+// A PHP frame is its zend_function's address with the request's number in the top 16 bits; a PHP
+// write's ctx is that number and build the PHP build's index (the order of --php).
 //
 // Addresses are IPv4 as the kernel keeps them (network order read as a little-endian number), ns the
 // monotonic clock (bpf_ktime_get_ns), stack innermost first.
@@ -28,6 +30,7 @@ struct MadeByOptions {
   std::vector<uint64_t> cgroups;
   std::vector<std::string> python;  // files holding CPython 3.12's _PyEval_EvalFrameDefault
   std::vector<std::string> node;    // Node binaries (official builds: symbols and V8's v8dbg_* metadata)
+  std::vector<nlohmann::json> php;  // PHP builds' offsets (Core/observe/lang/php/php_offsets.py), one each
 };
 
 // A Node binary's V8 offsets, from its own v8dbg_* metadata (what Core/observe/lang/js/v8_offsets.py
