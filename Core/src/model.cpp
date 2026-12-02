@@ -976,9 +976,16 @@ ojson build_model(const ModelInputs& in) {
   // The recordings, loaded once: the operations, infer's specs and the workflows all read them.
   std::map<std::string, std::vector<json>> by_tool;
   std::size_t harness_calls = 0;
+  std::vector<std::string> terms_withheld;  // systems whose terms don't allow observing them
   if (!in.recordings.empty()) {
     InferOptions load_opts;
     load_opts.recordings = in.recordings;
+    {
+      std::ifstream din(in.deployment);
+      load_opts.deployment = nlohmann::json::parse(din, nullptr, false);
+      if (load_opts.deployment.is_discarded()) load_opts.deployment = nullptr;
+    }
+    load_opts.withheld = &terms_withheld;
     by_tool = load_recordings(load_opts, &harness_calls);
   }
   if (!in.recordings.empty()) {
@@ -1616,6 +1623,20 @@ ojson build_model(const ModelInputs& in) {
   m["scheduled_reads"] = scheduled_reads;
   m["workflows"] = workflows;
   m["case_kinds"] = case_kinds;
+  {
+    // The terms (docs/plans/ip-clean-room.md): recordings withheld, and systems whose terms nobody recorded.
+    ojson t = ojson::object();
+    t["withheld"] = terms_withheld;
+    ojson unread = ojson::array();
+    std::ifstream din(in.deployment);
+    const json depj = json::parse(din, nullptr, false);
+    if (depj.is_object() && depj.contains("systems"))
+      for (const auto& [name, sys] : depj["systems"].items())
+        if (!sys.contains("retired") && terms_for(depj, name, "observe") == "not recorded") unread.push_back(name);
+    t["not_recorded"] = unread;
+    t["rule"] = "a system's terms are read before it is observed; observe, export and probe each allowed, forbidden or unclear (unclear counts as forbidden)";
+    m["terms"] = t;
+  }
   m["capabilities"] = capabilities;
   m["simplicity"] = build_simplicity(si);
   if (!usage.is_null()) m["usage"] = usage;

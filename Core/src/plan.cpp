@@ -443,6 +443,11 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
 
   InferOptions io;
   io.recordings = in.recordings;
+  {
+    std::ifstream din(in.deployment);
+    io.deployment = json::parse(din, nullptr, false);
+    if (io.deployment.is_discarded()) io.deployment = nullptr;
+  }
   const auto by_tool = load_recordings(io);
   std::vector<Rec> recorded;
   for (const auto& [tool, recs] : by_tool) {

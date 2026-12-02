@@ -1296,11 +1296,29 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
         if (repeated) r["response"]["items_repeated"] = repeated;
       }
       by_tool[tool].push_back(std::move(r));
-    }    note_skipped_lines(f, skipped, first_skipped);
-
+    }
+    note_skipped_lines(f, skipped, first_skipped);
   }
+  // The terms: a system that may not be observed is learned nothing from.
+  if (opts.deployment.is_object())
+    for (auto it = by_tool.begin(); it != by_tool.end();) {
+      if (terms_for(opts.deployment, it->first, "observe") == "forbidden") {
+        if (opts.withheld) opts.withheld->push_back(it->first);
+        it = by_tool.erase(it);
+      } else {
+        ++it;
+      }
+    }
   learn_id_parents(by_tool);
   return by_tool;
+}
+
+std::string terms_for(const json& deployment, const std::string& system, const std::string& use) {
+  const json& sys = member(member(deployment, "systems"), system.c_str());
+  const json& terms = member(sys, "terms");
+  if (!terms.is_object()) return "not recorded";
+  const std::string v = text_of(member(terms, use.c_str()));
+  return v == "allowed" ? "allowed" : "forbidden";  // unclear, missing or anything else: forbidden
 }
 
 void learn_id_parents(const std::map<std::string, std::vector<json>>& by_tool) {

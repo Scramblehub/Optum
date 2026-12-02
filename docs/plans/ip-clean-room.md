@@ -98,6 +98,17 @@ behaviour.
 | a guard on what crosses the wall | the plan and spec formats hold no free text copied from a vendor (UI strings, docs); flagged if seen |
 | counsel's review | of this plan and the checklist, before the first engagement; patent checks per algorithmic feature |
 
+Built (2026-12-02):
+- **Terms, enforced:** `terms` per system in the deployment; `optum terms` lists them (exit 1 while one
+  is missing); `optum infer --deployment`, `optum model` and `optum plan` withhold the recordings of a
+  system whose `observe` isn't `allowed`, and the model says which. Still open: the recorder and the
+  probe tools reading `probe` themselves.
+- **The checklist:** [docs/terms-checklist.md](../terms-checklist.md).
+- **`optum provenance SERVICE_DIR`:** each plan step with its evidence and its line in the code; the
+  store entries copied in, with origin and licence (copyleft, missing or not on the customer's list is
+  a finding); the approval; polish changes; and free text in the plan or answers that may be a
+  vendor's (markup, prose), flagged. Exits 1 on any finding.
+
 ## Decisions for you
 
 - **Engaging counsel:** an IP lawyer to review this before the first real customer (recommended), and
