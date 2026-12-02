@@ -1,0 +1,19 @@
+{
+  "metadata": {"version": 2},
+  "zaps": [
+    {"id": 9001, "title": "New invoice to Slack", "status": "on",
+     "nodes": {
+       "11": {"id": 11, "type_of": "read", "app": "QuickBooksCLIAPI@3.2.0", "action": "invoice", "params": {}, "parent_id": null},
+       "12": {"id": 12, "type_of": "filter", "app": "FilterCLIAPI@1.0.0", "action": "filter", "params": {}, "parent_id": 11},
+       "13": {"id": 13, "type_of": "search", "app": "HubSpotCLIAPI@2.1.0", "action": "find_contact", "params": {}, "parent_id": 12},
+       "14": {"id": 14, "type_of": "write", "app": "SlackCLIAPI@1.4.0", "action": "channel_message", "params": {"channel": "#sales"}, "parent_id": 13}
+     }},
+    {"id": 9002, "title": "Form to CRM", "status": "off",
+     "steps": [
+       {"id": 21, "type_of": "read", "app": "WebHooksCLIAPI@1.0.3", "action": "hook_v2", "params": {}},
+       {"id": 22, "type_of": "write", "app": "WebHooksCLIAPI@1.0.3", "action": "post", "params": {"url": "https://crm.example.com/api/notes", "method": "POST"}},
+       {"id": 23, "type_of": "write", "app": "PostgreSQLCLIAPI@1.0.0", "action": "new_row", "params": {"table": "dbo.leads"}},
+       {"id": 24, "type_of": "write", "app": "GoogleSheetsV2CLIAPI@2.0.0", "action": "add_row", "params": {}}
+     ]}
+  ]
+}

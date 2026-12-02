@@ -324,6 +324,12 @@ if(Python3_FOUND)
   add_test(NAME adapter_n8n_shared_ids
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_shared_ids.py
                    ${FIXTURES}/ids/url_cases.json ${CMAKE_SOURCE_DIR}/Core/adapters/n8n optum_n8n)
+  foreach(glue make zapier)
+    add_test(NAME adapter_${glue}_shared_ids
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_shared_ids.py
+                     ${FIXTURES}/ids/url_cases.json ${CMAKE_SOURCE_DIR}/Core/adapters/${glue} optum_${glue})
+  endforeach()
+  add_test(NAME glue_exports COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_glue_exports.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})
   foreach(dir n8n/order_to_crm mixed/crm_glue)
     string(REPLACE "/" "_" name ${dir})
     set(out ${CMAKE_CURRENT_BINARY_DIR}/produced_${name}.json)

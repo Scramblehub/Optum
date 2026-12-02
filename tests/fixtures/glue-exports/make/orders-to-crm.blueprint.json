@@ -1,0 +1,21 @@
+{
+  "name": "Orders to CRM",
+  "flow": [
+    {"id": 1, "module": "gateway:CustomWebHook", "version": 1, "parameters": {"hook": 4411, "maxResults": 1}, "mapper": {}},
+    {"id": 2, "module": "http:ActionSendData", "version": 3, "parameters": {"handleErrors": false},
+     "mapper": {"url": "https://shop.example.com/api/orders/{{1.order_id}}", "method": "get"}},
+    {"id": 3, "module": "builtin:BasicRouter", "version": 1, "mapper": null,
+     "routes": [
+       {"flow": [
+         {"id": 4, "module": "hubspotcrm:createContact", "version": 2, "mapper": {"email": "{{2.data.email}}"}},
+         {"id": 5, "module": "google-sheets:addRow", "version": 2, "mapper": {"spreadsheetId": "x", "values": {"0": "{{2.data.id}}"}}}
+       ]},
+       {"flow": [
+         {"id": 6, "module": "postgres:insertIntoTable", "version": 1, "mapper": {"table": "public.order_log"}},
+         {"id": 7, "module": "http:ActionSendData", "version": 3, "mapper": {"url": "https://crm.example.com/api/notes", "method": "post"}}
+       ]}
+     ]},
+    {"id": 8, "module": "gateway:WebhookRespond", "version": 1, "mapper": {"status": "200"}}
+  ],
+  "metadata": {"instant": true, "version": 1}
+}
