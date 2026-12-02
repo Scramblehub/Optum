@@ -3,10 +3,15 @@
 
 #include <fstream>
 #include <iostream>
+#include <chrono>
 #include <set>
+#include <sstream>
 
 #include "optum/answers.hpp"
 #include "optum/audit.hpp"
+#include "optum/check_service.hpp"
+#include "optum/process.hpp"
+#include "optum/provenance.hpp"
 #include "optum/infer.hpp"
 #include "optum/ir.hpp"
 #include "optum/version.hpp"
@@ -199,6 +204,202 @@ std::vector<McpTool> mcp_setup_tools(const McpSetupOptions& opt) {
                      bo.recordings = opt.recordings;
                      if (fs::exists(opt.answers)) bo.answers = read_answers(opt.answers);
                      return json::parse(find_bridges(bo).dump());
+                   }});
+  return tools;
+}
+
+namespace {
+
+ProcessResult git(const fs::path& repo, std::vector<std::string> args, const std::string& input = "") {
+  args.insert(args.begin(), {"git", "-C", repo.string()});
+  return run_process(args, input, std::chrono::seconds(60));
+}
+
+std::string git_ok(const fs::path& repo, const std::vector<std::string>& args) {
+  const auto r = git(repo, args);
+  if (r.exit_code != 0) throw IrError("git " + args[0] + ": " + r.err);
+  return r.out;
+}
+
+std::string trim(std::string s) {
+  while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+  return s;
+}
+
+std::string lower(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// A path relative to the stack, inside it ("" if it isn't).
+std::string inside(const std::string& rel) {
+  if (rel.empty() || fs::path(rel).is_absolute()) return "";
+  const fs::path norm = fs::path(rel).lexically_normal();
+  const std::string s = norm.generic_string();
+  if (s.empty() || s == "." || s.rfind("..", 0) == 0) return "";
+  return s;
+}
+
+// Never served or written: secrets, and recordings (values).
+std::string secret_or_values(const std::string& rel) {
+  const std::string l = lower(rel);
+  const std::string name = lower(fs::path(rel).filename().string());
+  if (l.rfind(".git/", 0) == 0 || l == ".git") return "git's own files";
+  if (name.rfind(".env", 0) == 0 || name.ends_with(".pem") || name.ends_with(".key") || name.ends_with(".p12") || name == "id_rsa" ||
+      l.find("secret") != std::string::npos || l.find("credential") != std::string::npos)
+    return "a secret: secrets come from the environment, and the session never sees them";
+  if (name.ends_with(".jsonl") && (l.find("recording") != std::string::npos || l.find("/rec/") != std::string::npos || l.rfind("rec/", 0) == 0))
+    return "recordings hold values: the session sees specs, never recorded values";
+  return "";
+}
+
+// Never written: the customer's security settings, and generation's inputs.
+std::string not_writable(const std::string& rel) {
+  if (const std::string s = secret_or_values(rel); !s.empty()) return s;
+  const std::string l = lower(rel);
+  const std::string name = lower(fs::path(rel).filename().string());
+  for (const char* k : {"access", "policy", "permission", "security", "rbac", "iam"})
+    if (l.find(k) != std::string::npos) return "the access policy and security settings are the customer's (docs/plans/access-and-permissions.md)";
+  if (name == "plan.json" || name == "answers.json") return "what generation read: polish doesn't go back to the generator (a finding for a second round)";
+  if (name == "polish.jsonl") return "the session's own log: written by the session, not edited";
+  return "";
+}
+
+// The service folder a file belongs to: the nearest folder above it with a plan.json ("" = the stack).
+fs::path service_of(const fs::path& stack, const std::string& rel) {
+  for (fs::path d = fs::path(rel).parent_path(); !d.empty(); d = d.parent_path())
+    if (fs::exists(stack / d / "plan.json")) return d;
+  return fs::exists(stack / "plan.json") ? fs::path(".") : fs::path();
+}
+
+}  // namespace
+
+std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
+  const fs::path stack = fs::absolute(opt.stack);
+  if (git(stack, {"rev-parse", "--git-dir"}).exit_code != 0) throw IrError(stack.string() + ": not a git repository");
+  if (!trim(git_ok(stack, {"status", "--porcelain", "--untracked-files=no"})).empty())
+    throw IrError(stack.string() + ": uncommitted changes: the session starts from a commit");
+  const std::string branch = opt.branch.empty() ? "polish/session" : opt.branch;
+  if (git(stack, {"check-ref-format", "--branch", branch}).exit_code != 0) throw IrError("\"" + branch + "\" isn't a branch name");
+  const std::string base = trim(git_ok(stack, {"rev-parse", "HEAD"}));
+  if (git(stack, {"rev-parse", "--verify", "--quiet", "refs/heads/" + branch}).exit_code == 0) git_ok(stack, {"checkout", "-q", branch});
+  else git_ok(stack, {"checkout", "-q", "-b", branch});
+  const std::string author = "optum mcp (" + (opt.actor.empty() ? std::string("polish session") : opt.actor) + ")";
+
+  auto on_branch = [stack, branch]() {
+    const std::string head = trim(git_ok(stack, {"rev-parse", "--abbrev-ref", "HEAD"}));
+    if (head != branch) throw IrError("the stack is on \"" + head + "\", not the session's branch \"" + branch + "\": nothing written");
+  };
+  auto tracked = [stack]() {
+    std::vector<std::string> out;
+    std::istringstream ss(git_ok(stack, {"ls-files"}));
+    for (std::string l; std::getline(ss, l);)
+      if (secret_or_values(l).empty()) out.push_back(l);
+    return out;
+  };
+
+  std::vector<McpTool> tools;
+  tools.push_back({"files", "The stack's tracked files (secrets and recordings left out).", {{"type", "object"}, {"properties", json::object()}},
+                   [tracked](const json&) { return json(tracked()); }});
+  tools.push_back({"read", "A file of the stack, by its path in the stack.",
+                   {{"type", "object"}, {"properties", {{"path", {{"type", "string"}}}}}, {"required", {"path"}}},
+                   [stack](const json& a) -> json {
+                     const std::string rel = inside(a.value("path", ""));
+                     if (rel.empty()) throw IrError("not a path inside the stack");
+                     if (const std::string why = secret_or_values(rel); !why.empty()) throw IrError(rel + ": not served: " + why);
+                     std::ifstream f(stack / rel, std::ios::binary);
+                     if (!f) throw IrError(rel + ": no such file");
+                     std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                     if (text.size() > 256 * 1024) throw IrError(rel + ": over 256 KB");
+                     return text;
+                   }});
+  tools.push_back({"gate", "The gate's checks on the stack as it is: the security check, and provenance for each generated service.",
+                   {{"type", "object"}, {"properties", json::object()}},
+                   [stack, stores = opt.stores](const json&) -> json {
+                       CheckServiceInputs ci;
+                       ci.dir = stack;
+                       const auto sec = check_service(ci);
+                       json prov = json::array();
+                       bool passed = sec["passed"].get<bool>();
+                       for (const auto& e : fs::recursive_directory_iterator(stack)) {
+                         if (e.path().filename() != "plan.json" || e.path().string().find("/.git/") != std::string::npos) continue;
+                         const fs::path dir = e.path().parent_path();
+                         if (!fs::exists(dir / "service.py") && !fs::exists(dir / "service.js")) continue;
+                         ProvenanceInputs pi;
+                         pi.service = dir;
+                         pi.stores = stores;
+                         const auto r = provenance(pi);
+                         passed = passed && r["findings"].empty();
+                         prov.push_back({{"service", fs::relative(dir, stack).generic_string()}, {"findings", json::parse(r["findings"].dump())}});
+                       }
+                       json secj = json::parse(sec.dump());
+                       secj.erase("dir");
+                       return {{"passed", passed}, {"security", secj}, {"provenance", prov},
+                               {"not_checked", "the structure check (graph before and after) isn't built yet: a rename must still be checked by the tests"}};
+                   }});
+  tools.push_back({"test", "The stack's own tests, run in the stack.", {{"type", "object"}, {"properties", json::object()}},
+                   [stack, cmd = opt.test_command](const json&) -> json {
+                     if (cmd.empty()) throw IrError("no test command was given when the session opened (--test)");
+                     std::vector<std::string> argv = {"env", "-C", stack.string()};
+                     for (auto& x : split_command(cmd)) argv.push_back(x);
+                     const auto r = run_process(argv, "", std::chrono::minutes(10));
+                     auto tail = [](const std::string& s) { return s.size() > 6000 ? "..." + s.substr(s.size() - 6000) : s; };
+                     return {{"passed", r.exit_code == 0}, {"exit_code", r.exit_code}, {"timed_out", r.timed_out}, {"out", tail(r.out)}, {"err", tail(r.err)}};
+                   }});
+  tools.push_back({"write",
+                   "Write a file on the session's working branch, committed with the reason. Refused: secrets, the access policy and "
+                   "security settings, plan.json and answers.json.",
+                   {{"type", "object"},
+                    {"properties", {{"path", {{"type", "string"}}}, {"content", {{"type", "string"}}},
+                                    {"why", {{"type", "string"}, {"description", "the reason, for the commit and the session summary"}}}}},
+                    {"required", {"path", "content", "why"}}},
+                   [stack, on_branch, author](const json& a) -> json {
+                     const std::string rel = inside(a.value("path", ""));
+                     const std::string why = a.value("why", "");
+                     if (rel.empty()) throw IrError("not a path inside the stack");
+                     if (why.empty()) throw IrError("a change needs its reason (\"why\")");
+                     if (const std::string no = not_writable(rel); !no.empty()) throw IrError(rel + ": not written: " + no);
+                     on_branch();
+                     const fs::path target = stack / rel;
+                     // No following a link out of the stack.
+                     for (fs::path d = target.parent_path(); d != stack && d.string().size() > stack.string().size(); d = d.parent_path())
+                       if (fs::is_symlink(d)) throw IrError(rel + ": a folder on its path is a link: not written");
+                     if (fs::is_symlink(target)) throw IrError(rel + ": a link: not written");
+                     fs::create_directories(target.parent_path());
+                     {
+                       std::ofstream f(target, std::ios::binary);
+                       if (!f) throw IrError(rel + ": cannot write");
+                       f << a.value("content", "");
+                     }
+                     std::vector<std::string> paths = {rel};
+                     const fs::path svc = service_of(stack, rel);
+                     if (!svc.empty()) {
+                       const fs::path log = stack / svc / "polish.jsonl";
+                       std::ofstream lf(log, std::ios::app);
+                       lf << json({{"file", rel}, {"why", why}, {"by", author}}).dump() << "\n";
+                       paths.push_back((svc / "polish.jsonl").lexically_normal().generic_string());
+                     }
+                     std::vector<std::string> add = {"add", "--"};
+                     add.insert(add.end(), paths.begin(), paths.end());
+                     git_ok(stack, add);
+                     if (git(stack, {"diff", "--cached", "--quiet"}).exit_code == 0) return {{"changed", false}, {"path", rel}};
+                     git_ok(stack, {"-c", "user.name=" + author, "-c", "user.email=mcp@optum.invalid", "commit", "-q", "-m", "polish: " + why});
+                     return {{"changed", true}, {"path", rel}, {"commit", trim(git_ok(stack, {"rev-parse", "HEAD"}))},
+                             {"next", "a person reviews and approves it; run test and gate"}};
+                   }});
+  tools.push_back({"changes", "The session so far: the working branch's commits and the files changed since it opened.",
+                   {{"type", "object"}, {"properties", json::object()}},
+                   [stack, base, branch](const json&) -> json {
+                     json commits = json::array();
+                     std::istringstream ss(git_ok(stack, {"log", "--format=%H%x09%s", base + ".." + branch}));
+                     for (std::string l; std::getline(ss, l);) {
+                       const auto tab = l.find('\t');
+                       commits.push_back({{"commit", l.substr(0, tab)}, {"message", tab == std::string::npos ? "" : l.substr(tab + 1)}});
+                     }
+                     json files = json::array();
+                     std::istringstream fs2(git_ok(stack, {"diff", "--stat", base, branch}));
+                     for (std::string l; std::getline(fs2, l);) files.push_back(trim(l));
+                     return {{"branch", branch}, {"from", base}, {"commits", commits}, {"diff_stat", files}};
                    }});
   return tools;
 }

@@ -12,6 +12,20 @@
 //                                 its evidence and status
 // An edit the answers check refuses (no source, an unknown one, missing fields) isn't written: the
 // call fails with the problems.
+//
+// optum mcp polish: the polish session, after the gate (docs/plans/polish-layer.md), on one stack (a
+// git repository) and one working branch, made from the current commit when the session opens.
+//   files, read      the stack's tracked files; secrets (.env, keys, secrets folders) and recordings
+//                    (*.jsonl with values) are never served
+//   gate             the security check (optum check-service) on the stack, and provenance for each
+//                    generated service in it
+//   test             the stack's own tests (the command given when the session opens)
+//   write            a file on the working branch, committed with the reason, and logged in the
+//                    service's polish.jsonl (provenance reads it). Refused: anything outside the
+//                    stack, .git, secrets, the access policy and security settings (the customer's),
+//                    and what generation reads (plan.json, answers.json): polish doesn't go back
+//   changes          the session so far: the working branch's commits and files changed
+// No tool approves, merges or pushes: a person does.
 
 #include <filesystem>
 #include <functional>
@@ -47,5 +61,16 @@ struct McpSetupOptions {
   std::filesystem::path recordings;  // the recordings folder
 };
 std::vector<McpTool> mcp_setup_tools(const McpSetupOptions& opt);
+
+struct McpPolishOptions {
+  std::filesystem::path stack;   // the stack: a git repository, clean
+  std::string branch;            // the working branch (made from HEAD if missing; checked out)
+  std::string test_command;      // the stack's tests, run in the stack (split on spaces, no shell); empty: none
+  std::string actor;             // in the commits' author name
+  std::vector<std::filesystem::path> stores;  // function stores, for provenance's origins and licences
+};
+// Opens the session (the working branch checked out) and returns its tools. Throws IrError if the
+// stack isn't a clean git repository.
+std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt);
 
 }  // namespace optum

@@ -817,6 +817,19 @@ int main(int argc, char** argv) {
   mcp_setup_cmd->add_option("--recordings", mcp_recordings, "The recordings folder")->required();
   mcp_setup_cmd->add_option("--audit", mcp_audit, "The audit chain every tool call is appended to")->required();
   mcp_setup_cmd->add_option("--as", mcp_actor, "Who the session is for, by role (in the audit entries)")->required();
+  std::string mcp_stack, mcp_branch = "polish/session", mcp_test;
+  std::vector<std::string> mcp_stores;
+  auto* mcp_polish_cmd = mcp_cmd->add_subcommand("polish", "Polish session on a stack: files, read, gate, test, write (to a working branch), changes");
+  mcp_polish_cmd->footer(
+      "Example: optum mcp polish --stack stack/ --branch polish/2026-12-02 --test \"python3 -m pytest -q\" --audit audit.jsonl --as \"Optum engineer\"\n"
+      "Writes only to the working branch, each change committed with its reason; never secrets, the access policy, plan.json or\n"
+      "answers.json. Approving, merging and pushing are a person's (docs/plans/polish-layer.md).");
+  mcp_polish_cmd->add_option("--stack", mcp_stack, "The stack: a git repository with no uncommitted changes")->required();
+  mcp_polish_cmd->add_option("--branch", mcp_branch, "The working branch (made from HEAD if missing)")->capture_default_str();
+  mcp_polish_cmd->add_option("--test", mcp_test, "The stack's test command, run in the stack (no shell)");
+  mcp_polish_cmd->add_option("--store", mcp_stores, "A function store, for provenance's origins and licences (repeatable)");
+  mcp_polish_cmd->add_option("--audit", mcp_audit, "The audit chain every tool call is appended to")->required();
+  mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
   std::string rq_spec, rq_openapi, rq_format = "md";
@@ -1456,6 +1469,17 @@ int main(int argc, char** argv) {
       const auto r = optum::provenance(pi);
       const int rc = write_text(pv_format == "json" ? r.dump(1) + "\n" : optum::provenance_markdown(r), out_path);
       return rc ? rc : (r["findings"].empty() ? 0 : 1);
+    }
+    if (*mcp_polish_cmd) {
+      require_exists(mcp_stack, "folder");
+      optum::McpServer server;
+      server.name = "optum-polish";
+      server.tools = optum::mcp_polish_tools({mcp_stack, mcp_branch, mcp_test, mcp_actor, {mcp_stores.begin(), mcp_stores.end()}});
+      server.audit_log = mcp_audit;
+      server.actor = mcp_actor;
+      server.subject = mcp_stack + " @ " + mcp_branch;
+      optum::mcp_serve(server, std::cin, std::cout);
+      return 0;
     }
     if (*mcp_setup_cmd) {
       require_exists(mcp_recordings, "folder");
