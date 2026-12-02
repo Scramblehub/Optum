@@ -90,6 +90,18 @@ def from_observer(d, maps, printfs):
             del cs[key]  # a new connection on this descriptor: the old one's stack is gone
         for i, f in enumerate(d["stack"]):
             cs[f"{pid},{d['tid']},{fd},{i}"] = f
+        if d.get("handle"):
+            maps.setdefault("@fdhandle", {})[f"{pid},{fd}"] = d["handle"]
+    elif k == "made_by.stack":
+        pid, tid, ns, key = d["pid"], d["tid"], d["ns"], d["key"]
+        name = {"handle": "@hstack", "url": "@ustack", "ref": "@rstack"}.get(d["at"])
+        if not name:
+            return
+        if d["at"] == "ref":
+            maps.setdefault("@refh", {})[f"{pid},{ns}"] = key
+        k2 = key if d["at"] == "handle" else ns
+        for i, f in enumerate(d["stack"]):
+            maps.setdefault(name, {})[f"{pid},{tid},{k2},{i}"] = f
     elif k == "made_by.name" and d["lang"] == "py":
         maps.setdefault("@pyq", {})[str(d["addr"])] = d["name"]
         maps.setdefault("@pyf", {})[str(d["addr"])] = d["file"]
