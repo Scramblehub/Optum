@@ -51,6 +51,7 @@ add_library(optum_core
   src/request_check.cpp
   src/mcp.cpp
   src/gate.cpp
+  src/structure.cpp
   src/provenance.cpp
   src/suite.cpp
   src/serve.cpp

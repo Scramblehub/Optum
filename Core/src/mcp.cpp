@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <chrono>
+#include <unistd.h>
 #include <set>
 #include <sstream>
 
@@ -13,6 +14,7 @@
 #include "optum/gate.hpp"
 #include "optum/process.hpp"
 #include "optum/provenance.hpp"
+#include "optum/structure.hpp"
 #include "optum/infer.hpp"
 #include "optum/ir.hpp"
 #include "optum/version.hpp"
@@ -338,7 +340,7 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      json secj = json::parse(sec.dump());
                      secj.erase("dir");
                      return {{"passed", passed}, {"stack_security", secj}, {"services", services},
-                             {"not_checked", "the structure check (graph before and after) isn't built yet: a rename must still be checked by the tests"}};
+                             {"see_also", "structure: the graph at the session's start against now"}};
                    }});
   tools.push_back({"test", "The stack's own tests, run in the stack.", {{"type", "object"}, {"properties", json::object()}},
                    [stack, cmd = opt.test_command](const json&) -> json {
@@ -390,6 +392,28 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      return {{"changed", true}, {"path", rel}, {"commit", trim(git_ok(stack, {"rev-parse", "HEAD"}))},
                              {"next", "a person reviews and approves it; run test and gate"}};
                    }});
+  if (opt.build_graph)
+    tools.push_back({"structure",
+                     "The structure check: the stack's graph when the session opened against the working branch now. Names and places only, "
+                     "or a behaviour change (then the replay must agree before it's approved).",
+                     {{"type", "object"}, {"properties", json::object()}},
+                     [stack, base, build = opt.build_graph](const json&) -> json {
+                       // The session's start, checked out apart (a detached worktree), never touching the stack's.
+                       const fs::path tmp = fs::temp_directory_path() / ("optum-structure-" + base.substr(0, 12) + "-" + std::to_string(::getpid()));
+                       fs::remove_all(tmp);
+                       git_ok(stack, {"worktree", "add", "-q", "--detach", tmp.string(), base});
+                       json r;
+                       try {
+                         const Graph before = build(tmp);
+                         const Graph after = build(stack);
+                         r = json::parse(structure_diff(before, after).dump());
+                       } catch (...) {
+                         git(stack, {"worktree", "remove", "--force", tmp.string()});
+                         throw;
+                       }
+                       git(stack, {"worktree", "remove", "--force", tmp.string()});
+                       return r;
+                     }});
   tools.push_back({"changes", "The session so far: the working branch's commits and the files changed since it opened.",
                    {{"type", "object"}, {"properties", json::object()}},
                    [stack, base, branch](const json&) -> json {

@@ -217,7 +217,7 @@ Each stays on its own list:
 - request-side contract checks (from the Stripe drills) (done, offline: `optum check-requests`);
 - terms per system, enforced (done: `optum terms`, withheld at load);
 - `optum provenance` (done);
-- `optum mcp` and the polish session (done as a POC: `optum mcp setup`, `optum mcp polish`; the structure check is next);
+- `optum mcp` and the polish session (done as a POC: `optum mcp setup`, `optum mcp polish`, with `optum gate` and `optum structure`);
 - Optum Suite's Compare, Develop and live checks.
 
 ## Order

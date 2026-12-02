@@ -24,6 +24,8 @@
 //                    service's polish.jsonl (provenance reads it). Refused: anything outside the
 //                    stack, .git, secrets, the access policy and security settings (the customer's),
 //                    and what generation reads (plan.json, answers.json): polish doesn't go back
+//   structure        the structure check: the stack's graph at the session's start against now;
+//                    names and places only, or a behaviour change the replay must agree with
 //   changes          the session so far: the working branch's commits and files changed
 // No tool approves, merges or pushes: a person does.
 
@@ -33,6 +35,8 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
+
+#include "optum/ir.hpp"
 
 namespace optum {
 
@@ -68,6 +72,8 @@ struct McpPolishOptions {
   std::string test_command;      // the stack's tests, run in the stack (split on spaces, no shell); empty: none
   std::string actor;             // in the commits' author name
   std::vector<std::filesystem::path> stores;  // function stores, for provenance's origins and licences
+  // Builds the system graph of a folder (the CLI's frontends): for the structure tool. Unset: no tool.
+  std::function<Graph(const std::filesystem::path&)> build_graph;
 };
 // Opens the session (the working branch checked out) and returns its tools. Throws IrError if the
 // stack isn't a clean git repository.
