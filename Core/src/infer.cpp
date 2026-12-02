@@ -1,6 +1,7 @@
 #include "optum/infer.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <cstring>
 #include <array>
 #include <cctype>
@@ -576,6 +577,10 @@ void gid_statuses(const json& v, std::vector<std::tuple<std::string, std::string
 ojson learn_spec(const std::vector<json>& records) {
   std::vector<const json*> recs;
   for (const auto& r : records) recs.push_back(&r);
+  return learn_spec_of(std::move(recs));
+}
+
+ojson learn_spec_of(std::vector<const json*> recs) {
   std::stable_sort(recs.begin(), recs.end(), [](const json* a, const json* b) { return started_of(*a) < started_of(*b); });
 
   std::vector<std::pair<std::string, Op>> ops;  // first-seen order
@@ -902,6 +907,7 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
   std::sort(files.begin(), files.end());
 
   std::map<std::string, std::vector<json>> by_tool;
+  std::map<std::string, std::unordered_set<std::size_t>> seen_items;  // per tool and endpoint: list items already kept (by content)
   for (const auto& f : files) {
     std::ifstream in(f);
     if (!in) throw IrError(f.string() + ": cannot open");
@@ -923,6 +929,28 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
       const std::string tool = r["tool"].get<std::string>();
       if (!opts.tools.empty() && !opts.tools.count(tool)) continue;
       if (!opts.clients.empty() && !opts.clients.count(text_of(member(r, "client")))) continue;
+      // A list answered again and again (a poll of every order) repeats the same items: an item
+      // exactly like one this tool already answered with is dropped, and counted on the record
+      // (items_repeated). What's learned from lists (fields, statuses per record, amounts per case)
+      // is the same with one copy; memory isn't (the audit's #7: 11.6 GB on the test company).
+      if (r.contains("response") && r["response"].is_object() && r["response"].contains("body") && r["response"]["body"].is_array()) {
+        json& items = r["response"]["body"];
+        // Per endpoint: what a list teaches (its fields) is learned per operation.
+        auto& seen = seen_items[tool + " " + text_of(member(r, "method")) + " " + template_path(text_of(member(r, "path")))];
+        json kept = json::array();
+        std::size_t repeated = 0;
+        for (auto& x : items) {
+          if (!x.is_object()) {
+            kept.push_back(std::move(x));
+            continue;
+          }
+          const std::string text = x.dump();
+          if (seen.insert(std::hash<std::string>{}(text) ^ (text.size() * 0x9e3779b97f4a7c15ULL)).second) kept.push_back(std::move(x));
+          else ++repeated;
+        }
+        items = std::move(kept);  // the items were moved into kept, repeated or not
+        if (repeated) r["response"]["items_repeated"] = repeated;
+      }
       by_tool[tool].push_back(std::move(r));
     }    note_skipped_lines(f, skipped, first_skipped);
 
@@ -979,8 +1007,14 @@ static std::set<std::string> harness_requests(const std::filesystem::path& recor
 }
 
 InferResult infer(const InferOptions& opts) {
+  std::size_t harness = 0;
+  const auto by_tool = load_recordings(opts, &harness);
+  return infer(opts, by_tool, harness);
+}
+
+InferResult infer(const InferOptions& opts, const std::map<std::string, std::vector<json>>& by_tool, std::size_t harness) {
   InferResult result;
-  const auto by_tool = load_recordings(opts, &result.harness);
+  result.harness = harness;
 
   std::vector<std::string> times;
   for (const auto& [tool, recs] : by_tool) {

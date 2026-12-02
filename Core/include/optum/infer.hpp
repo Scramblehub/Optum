@@ -32,6 +32,8 @@ std::string resource_name(const std::string& templated_path);
 // status changes per resource. Key order is kept (operations by calls, most first), so the output
 // reads the same every run.
 nlohmann::ordered_json learn_spec(const std::vector<nlohmann::json>& records);
+// The same, on records held elsewhere (no copies: a caller grouping a large recording by client).
+nlohmann::ordered_json learn_spec_of(std::vector<const nlohmann::json*> records);
 
 struct InferOptions {
   std::filesystem::path recordings;   // folder of <tool>.jsonl
@@ -66,5 +68,7 @@ std::map<std::string, std::vector<nlohmann::json>> load_recordings(const InferOp
 // Reads every recording, leaves out Optum's own harness calls, and learns a spec per tool.
 // Throws IrError on unreadable files or malformed lines (with the file and line number).
 InferResult infer(const InferOptions& opts);
+// The same, on records already loaded (load_recordings), so a caller that needs them too loads once.
+InferResult infer(const InferOptions& opts, const std::map<std::string, std::vector<nlohmann::json>>& by_tool, std::size_t harness);
 
 }  // namespace optum
