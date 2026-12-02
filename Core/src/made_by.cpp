@@ -1,5 +1,4 @@
-// optum made-by: the observer's made-by events into edges (made_by.hpp). The port of
-// Core/observe/made_by/made_by_to_trace.py, with the n8n and PHP layers (made_by_n8n.py, made_by_php.py).
+// optum made-by: the observer's made-by events into edges (made_by.hpp), with the n8n and PHP layers.
 #include "optum/made_by.hpp"
 
 #include <arpa/inet.h>

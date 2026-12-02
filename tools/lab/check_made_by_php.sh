@@ -28,28 +28,19 @@ for _ in $(seq 1 60); do
 done
 docker exec optum-php-fixture-web curl -sf localhost/customers | grep -q '^\['  # up, and its database
 P=$(docker inspect -f '{{.State.Pid}}' optum-php-fixture-web)
-# MADE_BY_OBSERVER=1: the C++ observer's made-by layer (optum-observe --made-by-only) instead of bpftrace.
-if [ -n "${MADE_BY_OBSERVER:-}" ]; then
-  sudo python3 Core/observe/lang/php/php_offsets.py "/proc/$P/root" > "$W/php0.json"
-  sudo build/release/Core/observe/optum-observe --made-by-only --comm apache2 --comm curl --php "$W/php0.json" \
-    > "$W/out.json" 2> "$W/bt.err" &
-  BT=$!
-  sleep 3
-else
-  PHPROOTS="/proc/$P/root" sudo -E tools/lab/made_by_probe.sh ~/node20/bin/node apache2 curl > "$W/made_by.bt"
-  sudo BPFTRACE_MAX_STRLEN=160 bpftrace -f json -o "$W/out.json" "$W/made_by.bt" 2> "$W/bt.err" &
-  BT=$!
-  sleep 12
-fi
-# The converter: the C++ core's (optum made-by) with the C++ observer; the Python prototype's with bpftrace.
-CONVERT="python3 Core/observe/made_by/made_by_to_trace.py"
-[ -z "${MADE_BY_OBSERVER:-}" ] || CONVERT="${OPTUM:-build/release/Core/optum} made-by"
+# The made-by layer of the C++ observer (optum-observe --made-by-only).
+sudo python3 Core/observe/lang/php/php_offsets.py "/proc/$P/root" > "$W/php0.json"
+sudo build/release/Core/observe/optum-observe --made-by-only --comm apache2 --comm curl --php "$W/php0.json" \
+  > "$W/out.json" 2> "$W/observe.err" &
+OB=$!
+sleep 3
+CONVERT="${OPTUM:-build/release/Core/optum} made-by"  # the converter, in the C++ core
 r() { docker exec optum-php-fixture-web curl -sf "$@" > /dev/null; }
 r localhost/customers; r -X POST localhost/invoices; r localhost/customers; r -X POST localhost/invoices
 r localhost/report.php
 sleep 1
-sudo pkill -INT -P $BT bpftrace || sudo pkill -INT -P $BT optum-observe || true
-wait $BT 2>/dev/null || true
+sudo pkill -INT -P $OB optum-observe || true
+wait $OB 2>/dev/null || true
 sudo chown -R "$(id -u)" "$W"
 $CONVERT "$W/out.json" --root /var/www/html --php-build 0 \
   --php-dispatcher Router::dispatch -o "$W/edges.json"

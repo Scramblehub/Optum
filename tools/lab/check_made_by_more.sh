@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# In the lab VM: the made-by probe's three harder cases, each a fixture in tests/fixtures/ with
+# In the lab VM: the made-by layer's harder cases, each a fixture in tests/fixtures/ with
 # its expected edges (see docs/notes/2026-11-28-made-by-tls-keepalive-asyncio.md):
 #   keepalive   Node requests on one pooled socket (observe-made-by-keepalive)
 #   tls         HTTPS and Postgres over TLS, from Python and Node, read at SSL_write (observe-made-by-tls)
@@ -16,23 +16,12 @@ F="$PWD/tests/fixtures/observe-made-by-$CASE"
 NODE=~/node20/bin/${NODE_NAME:-agentnode}
 PY=${PY_NAME:-agentpy3}
 W=$(mktemp -d)
-[ "$CASE" != tls ] || export MADE_BY_TLS=1
-[ "$CASE" != asyncio ] || export MADE_BY_ASYNCIO=1
-# MADE_BY_OBSERVER=1: the C++ observer's made-by layer (optum-observe --made-by-only) instead of bpftrace.
-if [ -n "${MADE_BY_OBSERVER:-}" ]; then
-  sudo build/release/Core/observe/optum-observe --made-by-only --comm "$PY" --comm "${NODE_NAME:-agentnode}" \
-    --node ~/node20/bin/node > "$W/out.json" 2> "$W/bt.err" &
-  BT=$!
-  sleep 3
-else
-  tools/lab/made_by_probe.sh ~/node20/bin/node "$PY" "${NODE_NAME:-agentnode}" > "$W/made_by.bt"
-  sudo BPFTRACE_STRLEN=128 bpftrace -f json -o "$W/out.json" "$W/made_by.bt" 2> "$W/bt.err" &
-  BT=$!
-  sleep 12
-fi
-# The converter: the C++ core's (optum made-by) with the C++ observer; the Python prototype's with bpftrace.
-CONVERT="python3 Core/observe/made_by/made_by_to_trace.py"
-[ -z "${MADE_BY_OBSERVER:-}" ] || CONVERT="${OPTUM:-build/release/Core/optum} made-by"
+# The made-by layer of the C++ observer (optum-observe --made-by-only).
+sudo build/release/Core/observe/optum-observe --made-by-only --comm "$PY" --comm "${NODE_NAME:-agentnode}" \
+  --node ~/node20/bin/node > "$W/out.json" 2> "$W/observe.err" &
+OB=$!
+sleep 3
+CONVERT="${OPTUM:-build/release/Core/optum} made-by"  # the converter, in the C++ core
 cd "$W"
 PIDS=""
 case $CASE in
@@ -57,8 +46,8 @@ case $CASE in
 esac
 sleep 1
 [ -z "$PIDS" ] || kill $PIDS
-sudo pkill -INT -P $BT bpftrace || sudo pkill -INT -P $BT optum-observe || true
-wait $BT 2>/dev/null || true
+sudo pkill -INT -P $OB optum-observe || true
+wait $OB 2>/dev/null || true
 cd - > /dev/null
 OPTUM=${OPTUM:-$HOME/optum/build/release/Core/optum}
 "$OPTUM" graph "$F" -q -o "$W/graph.json"

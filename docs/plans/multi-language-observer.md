@@ -69,10 +69,10 @@ carry `via: "native boundary"`, so they can be judged separately.
 
 | Step | State | Check |
 |---|---|---|
-| 1. HTTP and SQL credited to the function that made them (Python, Node) | **done**: `made_by.bt`. Node's asynchronous writes are followed back to the stack that created the socket (`node::HandleWrap`'s constructor) | `tools/lab/check_made_by.sh` |
+| 1. HTTP and SQL credited to the function that made them (Python, Node) | **done**: `made_by.bt`, since moved into `optum-observe --made-by`. Node's asynchronous writes are followed back to the stack that created the socket (`node::HandleWrap`'s constructor) | `tools/lab/check_made_by.sh` |
 | 2. Requests joined to their handlers across processes | **done**: responses carry the handler's stack; both ends' socket addresses join request and response | the same check: 5 of 5 edges, `py → http → js` and `js → http → py` |
 | 3. Native boundaries in a process (Python and a C extension) | **done**: `boundary.bt`, Python → C, C → C, C → Python | `tools/lab/check_boundary.sh`: 4 of 4 |
-| 4. Into Optum's graph | **done**: `made_by_to_trace.py --ir` writes an observed graph; `optum merge` joins it with the static one | on the fixture, the observer adds both requests and both handlers the static frontends can't see |
+| 4. Into Optum's graph | **done**: `optum made-by --ir` (first `made_by_to_trace.py`) writes an observed graph; `optum merge` joins it with the static one | on the fixture, the observer adds both requests and both handlers the static frontends can't see |
 
 Limits being worked on (a separate investigation): TLS (plaintext from `SSL_write` instead of the
 socket), Node keep-alive (a pooled connection's later requests credited to the socket's creator), and
