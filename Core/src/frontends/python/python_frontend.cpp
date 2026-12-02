@@ -14,6 +14,7 @@
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -110,6 +111,9 @@ struct ImportRef {
 struct CallSite {
   int scope = 0;  // attributed to this function (or the module)
   Expr callee;
+  // Dynamic dispatch the frontend can't follow (handlers[kind](...), getattr(obj, name)(...)): its
+  // source text, recorded as an unresolved call on the caller (the audit's #13), never guessed.
+  std::string dynamic;
   std::optional<Expr> first_arg;
   std::optional<Expr> url_kw;
   // Arguments that name something (a name, attribute or call), for following what each call
@@ -139,6 +143,15 @@ struct ModuleInfo {
   std::vector<CallSite> calls;
   frontends::NameUses names;  // name uses outside definitions
   bool test_file = false;
+  // Web routes declared by decorators (@app.route("/orders", methods=["POST"]), @app.get(...),
+  // @router.post(...)): the handler, its endpoint (hostless: the app's own), the methods.
+  struct Route {
+    int def;
+    std::string endpoint;
+    std::vector<std::string> methods;
+    std::uint32_t line;
+  };
+  std::vector<Route> routes;
 };
 
 // Builtins that call a dunder method of their first argument. Iteration (`for`, list(x), ...)
@@ -434,8 +447,51 @@ class Summarizer {
     walk(definition, ds, as);
     const TSNode dname = ts::field(definition, "name");
     if (!ts_node_is_null(dname)) {
-      if (auto it = def(ds).children.find(text(dname)); it != def(ds).children.end()) def(it->second).decorated = true;
+      if (auto it = def(ds).children.find(text(dname)); it != def(ds).children.end()) {
+        def(it->second).decorated = true;
+        record_routes(n, it->second);
+      }
     }
+  }
+
+  // Flask (@app.route, @bp.route with methods=[...]; Flask 2's @app.get...) and FastAPI (@app.get,
+  // @router.post...): a decorator call on an attribute named for the route, its first argument a
+  // literal path.
+  void record_routes(TSNode decorated, int handler) {
+    ts::for_named(decorated, [&](TSNode c) {
+      if (!ts::is(c, "decorator")) return;
+      const TSNode e = ts_node_named_child(c, 0);
+      if (!ts::is(e, "call")) return;
+      const TSNode f = ts::field(e, "function");
+      if (!ts::is(f, "attribute")) return;
+      const std::string verb = text(ts::field(f, "attribute"));
+      static const std::set<std::string> verbs = {"route", "api_route", "get", "post", "put", "patch", "delete"};
+      if (!verbs.count(verb)) return;
+      const TSNode args = ts::field(e, "arguments");
+      if (!ts::is(args, "argument_list") || ts_node_named_child_count(args) == 0) return;
+      const TSNode first = ts_node_named_child(args, 0);
+      if (!ts::is(first, "string")) return;
+      std::string path = text(first);
+      while (!path.empty() && (path.front() == 'r' || path.front() == 'f' || path.front() == 'b')) path.erase(0, 1);
+      if (path.size() < 2) return;
+      path = path.substr(1, path.size() - 2);
+      if (path.empty() || path[0] != '/') return;
+      std::vector<std::string> methods;
+      if (verb == "route" || verb == "api_route") {
+        ts::for_named(args, [&](TSNode a) {
+          if (!ts::is(a, "keyword_argument") || text(ts::field(a, "name")) != "methods") return;
+          ts::for_named(ts::field(a, "value"), [&](TSNode m) {
+            if (!ts::is(m, "string")) return;
+            std::string v = text(m);
+            if (v.size() >= 2) methods.push_back(to_upper(v.substr(1, v.size() - 2)));
+          });
+        });
+        if (methods.empty()) methods.push_back("GET");
+      } else {
+        methods.push_back(to_upper(verb));
+      }
+      m_.routes.push_back({handler, frontends::route_endpoint(path), methods, ts::line(c)});
+    });
   }
 
   // A call that runs a dunder of `arg`'s class, resolved in pass 2 like `arg.<dunder>()`.
@@ -468,6 +524,11 @@ class Summarizer {
     cs.scope = as;
     cs.callee = to_expr(ts::field(n, "function"));
     cs.line = ts::line(n);
+    if (const TSNode f = ts::field(n, "function"); ts::is(f, "subscript") ||
+        (ts::is(f, "call") && ts::is(ts::field(f, "function"), "identifier") && text(ts::field(f, "function")) == "getattr")) {
+      cs.dynamic = text(f);
+      if (cs.dynamic.size() > 80) cs.dynamic = cs.dynamic.substr(0, 77) + "...";
+    }
     const TSNode args = ts::field(n, "arguments");
     if (ts::is(args, "argument_list")) {
       bool positional = true;
@@ -1251,6 +1312,12 @@ class Linker {
     for (int d = 1; d < static_cast<int>(mod_.defs.size()); ++d) {
       if (mod_.defs[std::size_t(d)].kind == DefKind::Class) class_creation(d);
     }
+    // A route triggers its handler: the endpoint (hostless, the app's own) -> the function.
+    for (const auto& r : mod_.routes) {
+      Node n = http_external_node(r.endpoint, "python");
+      n.attrs["route"] = true;
+      emit(r.endpoint, id(r.def), EdgeKind::Triggers, Confidence::Exact, r.line, {{"methods", r.methods}, {"via", "route decorator"}}, std::move(n));
+    }
     return std::move(out_);
   }
 
@@ -1533,6 +1600,13 @@ class Linker {
 
   void on_call(const CallSite& cs) {
     if (!cs.protocol.empty()) return on_protocol_call(cs);
+    if (!cs.dynamic.empty()) {  // a call through a table or getattr: evidence on the caller, no edge
+      nlohmann::json entry = frontends::unresolved_entry(cs.dynamic, cs.line, {});
+      entry["dynamic"] = true;
+      emit(id(cs.scope), "?unresolved:" + cs.dynamic + ":" + std::to_string(cs.line), EdgeKind::Calls, Confidence::Inferred, cs.line,
+           {{"__unresolved", std::move(entry)}});
+      return;
+    }
     guess_ = Value::None;
     alts_.clear();
     const Expr& callee = cs.callee;
@@ -1686,7 +1760,8 @@ class Linker {
     if (!url) return;
     const auto s = p_.eval_str(m_, cs.scope, *url, 0);
     if (!s) return;
-    const std::string node_id = http_node_id(*s);
+    std::string node_id = http_node_id(*s);
+    if (node_id.empty()) node_id = frontends::relative_endpoint(*s);
     if (node_id.empty()) return;
     Node n = http_external_node(node_id, "python");
     const Confidence c = n.confidence;

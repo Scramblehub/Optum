@@ -77,7 +77,7 @@ share is resolved to the set of candidates and narrowed by what is known (argume
 or TypeScript signatures, receiver form, a receiver named after its class). One to three candidates
 left: an inferred `calls` edge to each with `attrs.via: "overload_set"`; `attrs.narrowed_by` is an
 array of the narrowing kinds that removed at least one candidate (absent when none did) and
-`attrs.candidates` is the number left (2 or 3; absent for one). Only when at least one kind applied. More than three: nothing. A set of 2-3 candidates that nothing narrowed adds no edge (such guesses were right about 44% of the time in JS, 77% in Python); the caller node gets `attrs.unresolved_calls`, an array (at most 20) of `{name, line, candidates: [ids]}`, so the evidence stays visible without counting as a call. It is the
+`attrs.candidates` is the number left (2 or 3; absent for one). Only when at least one kind applied. More than three: nothing. A set of 2-3 candidates that nothing narrowed adds no edge (such guesses were right about 44% of the time in JS, 77% in Python); the caller node gets `attrs.unresolved_calls`, an array (at most 20) of `{name, line, candidates: [ids]}`, so the evidence stays visible without counting as a call. A call through a dispatch table or `getattr` (`handlers[kind](x)`, `getattr(obj, name)()`) is listed the same way, with `dynamic: true` and no candidates. It is the
 weakest rule: when an exact edge or another rule reaches the same target, `overload_set` is listed in
 `also_via` and the set's `narrowed_by` and `candidates` are dropped.
 
@@ -138,3 +138,11 @@ major version is 0, a minor bump means a breaking change.
   writing it back takes about 21 s (release build, 2026-11-18). The cause is building a full JSON
   tree in memory. A streaming reader and writer is planned (`perf/ir-json` in the roadmap).
 - **No human-readable form yet.** Planned later, per decision 0003.
+
+## Routes and the app's own endpoints
+
+A route decorator (Flask, FastAPI) declares an endpoint with no host, `http:/api/orders/{}` (path
+parameters as `{}`, `attrs.route: true`), and a `triggers` edge from it to its handler, with
+`attrs.methods`. A relative URL a client calls (`fetch("/api/orders")`) has the same id, so the two
+meet. A call to a named host with a route's path (`http:localhost:5000/api/orders`) gets an inferred
+`triggers` edge to the route's handlers (`frontend: "join"`), added by `optum graph` and `optum merge`.
