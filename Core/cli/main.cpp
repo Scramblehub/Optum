@@ -34,6 +34,7 @@
 #include "optum/audit_report.hpp"
 #include "optum/check_service.hpp"
 #include "optum/request_check.hpp"
+#include "optum/mcp.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -806,6 +807,18 @@ int main(int argc, char** argv) {
   pv_cmd->add_option("-f,--format", pv_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   pv_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string mcp_answers, mcp_recordings, mcp_audit, mcp_actor;
+  auto* mcp_cmd = app.add_subcommand("mcp", "The Workshop's MCP servers (stdio): the set-up session's workflow-edit tools");
+  auto* mcp_setup_cmd = mcp_cmd->add_subcommand("setup", "Set-up session: bridge, join, divide, merge (proposed edits to the answers file) and preview");
+  mcp_setup_cmd->footer(
+      "Example (an MCP client's server command): optum mcp setup --answers company-answers.json --recordings recordings/ --audit audit.jsonl --as \"Optum engineer\"\n"
+      "Edits are written as proposed; a person confirms them in the file. Every call goes in the audit chain (docs/answers.md).");
+  mcp_setup_cmd->add_option("--answers", mcp_answers, "The company answers file (created if missing)")->required();
+  mcp_setup_cmd->add_option("--recordings", mcp_recordings, "The recordings folder")->required();
+  mcp_setup_cmd->add_option("--audit", mcp_audit, "The audit chain every tool call is appended to")->required();
+  mcp_setup_cmd->add_option("--as", mcp_actor, "Who the session is for, by role (in the audit entries)")->required();
+  mcp_cmd->require_subcommand(1);
+
   std::string rq_spec, rq_openapi, rq_format = "md";
   auto* rq_cmd = app.add_subcommand("check-requests", "Request-side contract check: the requests the company sends, against a vendor's new API version");
   rq_cmd->footer(
@@ -1443,6 +1456,17 @@ int main(int argc, char** argv) {
       const auto r = optum::provenance(pi);
       const int rc = write_text(pv_format == "json" ? r.dump(1) + "\n" : optum::provenance_markdown(r), out_path);
       return rc ? rc : (r["findings"].empty() ? 0 : 1);
+    }
+    if (*mcp_setup_cmd) {
+      require_exists(mcp_recordings, "folder");
+      optum::McpServer server;
+      server.name = "optum-setup";
+      server.tools = optum::mcp_setup_tools({mcp_answers, mcp_recordings});
+      server.audit_log = mcp_audit;
+      server.actor = mcp_actor;
+      server.subject = mcp_answers;
+      optum::mcp_serve(server, std::cin, std::cout);
+      return 0;
     }
     if (*rq_cmd) {
       std::ifstream sf(rq_spec), of(rq_openapi);

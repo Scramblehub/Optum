@@ -157,7 +157,7 @@ anything like it, it's a feature service. The classing is shown to the customer 
 |---|---|
 | the gate as one command (`optum gate`) | strings the existing checks together; adds the missing ones above |
 | the structure check | graph before and after, equal apart from names and places; built on `optum graph` and `optum score` |
-| `optum mcp` | the read, test and write tools above, scoped to one stack and one working branch, every call audited; in the C++ core like the rest of the analysis |
+| `optum mcp` | the read, test and write tools above, scoped to one stack and one working branch, every call audited; in the C++ core like the rest of the analysis. The server and the set-up session's tools are built (`optum mcp setup`); the polish session's (`optum mcp polish`) is next |
 | a polish session summary | what changed, why, and its tests, kept with the stack |
 | the feature-service template | the platform standards and hooks, for services built by people |
 | classing a request | existing step, or no evidence: searched across the workflows |

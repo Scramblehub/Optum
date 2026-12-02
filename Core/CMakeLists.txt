@@ -49,6 +49,7 @@ add_library(optum_core
   src/audit_report.cpp
   src/check_service.cpp
   src/request_check.cpp
+  src/mcp.cpp
   src/provenance.cpp
   src/suite.cpp
   src/serve.cpp
