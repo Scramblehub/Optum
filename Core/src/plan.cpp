@@ -75,6 +75,13 @@ Rec parse(const std::string& tool, const json& r) {
     e.resp = at(at(at(r, "response"), "body"), "result");
     e.op = "rpc " + e.model + "." + e.rmethod;
     e.label = e.op;
+  } else if (const auto env = enveloped_call(r); env && env->soap) {
+    // SOAP: the operation inside the envelope, its fields as values (as infer reads it), so a step
+    // has fields to copy; the generator calls it by operation ("POST /OrderService (SOAP CreateOrder)").
+    e.values = env->request;
+    e.resp = env->response;
+    e.op = e.method + " " + e.path_t + " (SOAP " + env->operation + ")";
+    e.label = e.op;
   } else {
     e.values = body;
     e.resp = at(at(r, "response"), "body");

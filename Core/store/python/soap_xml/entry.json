@@ -1,0 +1,17 @@
+{
+ "name": "soap_xml",
+ "language": "python",
+ "signature": "def soap_xml(url, operation, fields, namespace=\"\", action=None, auth=None, headers=None):",
+ "origin": "in-house:optum",
+ "licence": "Optum's own code",
+ "sources": [],
+ "used_by": [
+  "generated services whose systems are of kind soap (tests/tools/check_generate_kinds.py)"
+ ],
+ "evidence": [
+  "builds the envelope infer and plan read back as the same operation and fields, proved by check_generate_kinds.py",
+  "no cases: it talks to another system, so it is proved by the drills and gates of the services that use it"
+ ],
+ "cases": 0,
+ "pure": false
+}

@@ -314,7 +314,14 @@ ojson generate_service(const GenerateInputs& in) {
   // Clients, copied from the store.
   for (const auto& [sys, cfg] : systems.items()) {
     const std::string kind = cfg["kind"].get<std::string>();
-    const std::string entry = kind == "odoo-jsonrpc" ? "odoo_rpc" : kind == "rest" ? "rest_json" : "";
+    const std::string entry = kind == "odoo-jsonrpc" ? "odoo_rpc"
+                              : kind == "rest"       ? "rest_json"
+                              : kind == "graphql"    ? "graphql_json"
+                              : kind == "soap"       ? "soap_xml"
+                                                     : "";
+    if (kind == "grpc")
+      throw IrError("generate: gRPC systems can't be generated for yet: a message is read without its schema, and writing one "
+                    "back needs the .proto (numbers' wire types); give the service's .proto, or keep the system's calls by hand");
     if (entry.empty()) throw IrError("generate: no client in the store for systems of kind " + kind);
     if (used_entries.insert(entry).second) {
       const std::string code = store_code(entry);
@@ -329,8 +336,10 @@ ojson generate_service(const GenerateInputs& in) {
     const std::string U = upper(sys);
     py << U << "_URL = os.environ.get(" << json(cfg["url_env"].get<std::string>()).dump() << ", "
        << json(cfg.value("url_default", "")).dump() << ")\n";
-    if (cfg["kind"] == "rest") {
-      py << "\n\ndef call_" << sys << "(method, path, body=None, params=None, headers=None):\n";
+    const std::string ckind = cfg["kind"].get<std::string>();
+    if (ckind == "rest" || ckind == "graphql" || ckind == "soap") {
+      if (ckind == "soap") py << "\n\ndef call_" << sys << "(operation, path, fields, headers=None):\n";
+      else py << "\n\ndef call_" << sys << "(method, path, body=None, params=None, headers=None):\n";
       std::string auth = "None";
       if (cfg.contains("auth_env")) {
         py << "    auth = (os.environ[" << json(cfg["auth_env"][0].get<std::string>()).dump() << "], os.environ["
@@ -347,7 +356,13 @@ ojson generate_service(const GenerateInputs& in) {
              << json(env).dump() << "]\n";
         }
       }
-      py << "    return rest_json(method, " << U << "_URL + path, auth=" << auth << ", body=body, params=params, headers=headers)\n\n\n";
+      if (ckind == "graphql")  // a refusal inside an HTTP 200 raises (GraphQLRefused)
+        py << "    return graphql_json(" << U << "_URL + path, body, auth=" << auth << ", headers=headers)\n\n\n";
+      else if (ckind == "soap")
+        py << "    return soap_xml(" << U << "_URL + path, operation, fields, namespace=" << json(cfg.value("namespace", "")).dump()
+           << ", auth=" << auth << ", headers=headers)\n\n\n";
+      else
+        py << "    return rest_json(method, " << U << "_URL + path, auth=" << auth << ", body=body, params=params, headers=headers)\n\n\n";
     } else {
       py << "\n\ndef call_" << sys << "(model, method, args, kwargs=None):\n"
          << "    return odoo_rpc(" << U << "_URL, os.environ[" << json(cfg["db_env"].get<std::string>()).dump() << "], int(os.environ["
@@ -646,6 +661,15 @@ ojson generate_service(const GenerateInputs& in) {
       }
       call = "call_" + sys + "(" + json(model).dump() + ", " + json(method).dump() + ", p" + std::to_string(n) + ", " + kwargs + ")";
       py << ind << "p" << n << " = " << args << "\n";
+    } else if (const auto soap_at = op.find(" (SOAP "); soap_at != std::string::npos) {
+      // SOAP: the operation and its fields (the plan's values are the operation's element, read as JSON).
+      const std::string path = op.substr(op.find(' ') + 1, soap_at - op.find(' ') - 1);
+      const std::string operation = op.substr(soap_at + 7, op.size() - soap_at - 8);
+      std::string body = "{}";
+      for (auto& [k, c] : root.keys)
+        if (k == "body") body = emit(*c);
+      call = "call_" + sys + "(" + json(operation).dump() + ", " + json(path).dump() + ", p" + std::to_string(n) + ")";
+      py << ind << "p" << n << " = " << body << "\n";
     } else {
       const std::string method = op.substr(0, op.find(' '));
       const std::string path = op.substr(op.find(' ') + 1);
