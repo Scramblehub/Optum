@@ -47,8 +47,14 @@ which redacts and pseudonymises before anything is written.
 
 Status: built and verified (2026-11-23 to 25). TLS 36 of 36 calls and statuses against the proxy's
 recording; plain sockets 23 of 23; Postgres whole transactions; selftest passes as root in the lab VM.
-Pending: Go's `crypto/tls`, connections already open when it starts, smaller ring-buffer events,
-whole-body scoring ([game plan](plans/game-plan-2026-11-24.md)).
+Connections already open when it starts (a pool's, a keep-alive client's, a server's accepted ones)
+are adopted at their first write or read: a descriptor not seen connected is checked against the
+kernel's socket, and a connected TCP socket is taken on with its peer; an adopted Postgres
+connection is read from its typed messages (no startup message to see), an adopted HTTP stream from
+its next request. Checked: `--selftest` (a connection opened before the probes load) and a
+psycopg2 connection opened before the observer, its queries read. Go's TLS is read by the made-by
+layer (below). Pending: smaller ring-buffer events, whole-body scoring
+([game plan](plans/game-plan-2026-11-24.md)).
 
 ### Layer 2: made-by (high-level observer)
 
