@@ -428,6 +428,49 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      for (std::string l; std::getline(fs2, l);) files.push_back(trim(l));
                      return {{"branch", branch}, {"from", base}, {"commits", commits}, {"diff_stat", files}};
                    }});
+  // The session's end: what changed and why, with its checks, kept with the stack.
+  {
+    std::function<json(const json&)> changes, gate_call, structure_call;
+    for (const auto& t : tools) {
+      if (t.name == "changes") changes = t.call;
+      if (t.name == "gate") gate_call = t.call;
+      if (t.name == "structure") structure_call = t.call;
+    }
+    tools.push_back({"summary",
+                     "End the session: write POLISH-SUMMARY.md (each change and why, the gate, the structure check, the tests) to the working "
+                     "branch and commit it. People review it with the branch.",
+                     {{"type", "object"}, {"properties", {{"note", {{"type", "string"}, {"description", "anything the reviewers should know"}}}}}},
+                     [stack, on_branch, author, branch, changes, gate_call, structure_call, cmd = opt.test_command](const json& a) -> json {
+                       on_branch();
+                       const json ch = changes(json::object());
+                       const json g = gate_call(json::object());
+                       const json st = structure_call ? structure_call(json::object()) : json();
+                       std::ostringstream md;
+                       md << "# Polish session: " << branch << "\n\nBy " << author << ", from " << ch["from"].get<std::string>().substr(0, 12) << ".\n\n";
+                       if (a.contains("note") && a["note"].is_string() && !a["note"].get<std::string>().empty()) md << a["note"].get<std::string>() << "\n\n";
+                       md << "## Changes (" << ch["commits"].size() << ")\n\n";
+                       for (auto it = ch["commits"].rbegin(); it != ch["commits"].rend(); ++it)
+                         md << "- " << (*it)["message"].get<std::string>() << " (`" << (*it)["commit"].get<std::string>().substr(0, 12) << "`)\n";
+                       md << "\n## Checks\n\n- gate: " << (g.value("passed", false) ? "passed" : "**failed**") << "\n";
+                       if (st.is_object())
+                         md << "- structure: " << st.value("verdict", "") << " (" << st.value("renamed", json::array()).size() << " renamed, "
+                            << st.value("moved", json::array()).size() << " moved)\n";
+                       else
+                         md << "- structure: not run\n";
+                       md << "- tests: " << (cmd.empty() ? std::string("no test command given") : "run with `test` (" + cmd + ")") << "\n";
+                       md << "\n## Files\n\n```\n";
+                       for (const auto& l : ch["diff_stat"]) md << l.get<std::string>() << "\n";
+                       md << "```\n\nNothing here is approved yet: a person reviews the branch and approves each change.\n";
+                       {
+                         std::ofstream f(stack / "POLISH-SUMMARY.md");
+                         f << md.str();
+                       }
+                       git_ok(stack, {"add", "--", "POLISH-SUMMARY.md"});
+                       git_ok(stack, {"-c", "user.name=" + author, "-c", "user.email=mcp@optum.invalid", "commit", "-q", "-m", "polish: session summary"});
+                       return {{"written", "POLISH-SUMMARY.md"}, {"commit", trim(git_ok(stack, {"rev-parse", "HEAD"}))}, {"gate_passed", g.value("passed", false)},
+                               {"structure_same", st.is_object() ? json(st.value("same", false)) : json(nullptr)}, {"changes", ch["commits"].size()}};
+                     }});
+  }
   return tools;
 }
 

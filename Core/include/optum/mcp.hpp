@@ -27,6 +27,8 @@
 //   structure        the structure check: the stack's graph at the session's start against now;
 //                    names and places only, or a behaviour change the replay must agree with
 //   changes          the session so far: the working branch's commits and files changed
+//   summary          the session's end: POLISH-SUMMARY.md (each change and why, the gate, the
+//                    structure check), committed to the working branch for the reviewers
 // No tool approves, merges or pushes: a person does.
 
 #include <filesystem>
