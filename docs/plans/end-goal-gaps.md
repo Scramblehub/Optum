@@ -105,6 +105,13 @@ exists, but runs on illustrative prices. Missing:
 
 ### 4. Optum Audit as a product of its own
 
+*Built (2026-12-02): `optum audit-report` (one document from `optum discover`, `optum model` and,
+when there is one, `optum ledger`: the tools, those nobody declared, the renewals coming, work done
+more than once, usage of what is paid for, and proposed stages cheapest to act on first (right-size
+seats, cancel what isn't used, consolidate tools doing the same job, retire the glue that could go),
+each with its saving and basis, no tool counted twice and no cost guessed). Left: the quick read-only
+setup (admin APIs and sign-in providers read directly), and pricing the Audit itself.*
+
 Audit is the way in: cheap to buy (under about $50k avoids the deepest reviews), quick, and it
 produces the baseline. Today it's a list of commands. Missing:
 

@@ -31,6 +31,7 @@
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/http.hpp"
+#include "optum/audit_report.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
 #include "optum/link.hpp"
@@ -778,6 +779,21 @@ int main(int argc, char** argv) {
   link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string ar_discovery, ar_model, ar_ledger, ar_company, ar_format = "md";
+  int ar_days = 90;
+  auto* ar_cmd = app.add_subcommand("audit-report", "Optum Audit as one document: tools, seats, usage, overlap, renewals, stages and their savings");
+  ar_cmd->footer(
+      "Example: optum discover ... -f json -o discovery.json && optum audit-report --discovery discovery.json --model model.json -f md\n"
+      "Stages, cheapest to act on first: right-size seats, cancel what isn't used, consolidate tools doing the same job, retire the glue\n"
+      "that could go. Every figure names its basis (docs/plans/end-goal-gaps.md, gap 4).");
+  ar_cmd->add_option("--discovery", ar_discovery, "optum discover -f json")->required();
+  ar_cmd->add_option("--model", ar_model, "optum model -f json (usage, overlap, glue)");
+  ar_cmd->add_option("--ledger", ar_ledger, "optum ledger -f json (baselines from invoices)");
+  ar_cmd->add_option("--company", ar_company, "The company's name, for the title");
+  ar_cmd->add_option("--renewals-days", ar_days, "Renewals within this many days (default 90)");
+  ar_cmd->add_option("-f,--format", ar_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  ar_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::vector<std::string> disc_sign_ins, disc_expenses, disc_hosts;
   std::string disc_catalog = "Core/catalog/vendors.json", disc_seats, disc_people, disc_dep, disc_as_of, disc_format = "md";
   int disc_days = 30;
@@ -1337,6 +1353,21 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*ar_cmd) {
+      auto read = [](const std::string& f) {
+        std::ifstream in(f);
+        if (!in) throw optum::IrError(f + ": cannot open");
+        return nlohmann::json::parse(in);
+      };
+      optum::AuditReportInputs ai;
+      ai.discovery = read(ar_discovery);
+      if (!ar_model.empty()) ai.model = read(ar_model);
+      if (!ar_ledger.empty()) ai.ledger = read(ar_ledger);
+      ai.company = ar_company, ai.renewals_days = ar_days;
+      const auto r = optum::audit_report(ai);
+      if (ar_format == "json") return write_text(r.dump(1) + "\n", out_path);
+      return write_text(optum::audit_report_markdown(r), out_path);
     }
     if (*disc_cmd) {
       auto read = [](const std::string& f) {
