@@ -270,6 +270,7 @@ if(Python3_FOUND)
   add_test(NAME graphql_as_sent COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_graphql_more.py $<TARGET_FILE:optum>)
   add_test(NAME soap_and_grpc COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_soap_grpc.py $<TARGET_FILE:optum>)
   add_test(NAME graph_joins COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_graph_joins.py $<TARGET_FILE:optum>)
+  add_test(NAME generate_kinds COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_generate_kinds.py $<TARGET_FILE:optum>)
   add_test(NAME cost_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_cost.py $<TARGET_FILE:optum>)
   # optum link on fresh test company data, scored against its ground truth (docs/link.md).
   add_test(NAME testco_link COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_link.py $<TARGET_FILE:optum> ${Python3_EXECUTABLE})

@@ -1,0 +1,17 @@
+{
+ "name": "graphql_json",
+ "language": "python",
+ "signature": "def graphql_json(url, body, auth=None, headers=None):",
+ "origin": "in-house:optum",
+ "licence": "Optum's own code",
+ "sources": [],
+ "used_by": [
+  "generated services whose systems are of kind graphql (tests/tools/check_generate_kinds.py)"
+ ],
+ "evidence": [
+  "a refusal inside an HTTP 200 raises (the case infer reads as GraphQL's errors), proved by check_generate_kinds.py",
+  "no cases: it talks to another system, so it is proved by the drills and gates of the services that use it"
+ ],
+ "cases": 0,
+ "pure": false
+}

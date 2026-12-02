@@ -486,6 +486,14 @@ std::string started_of(const json& r) {
 
 std::string resource_name(const std::string& templated_path) { return resource_of(templated_path); }
 
+std::optional<EnvelopedCall> enveloped_call(const json& record) {
+  const auto e = enveloped(record);
+  if (!e) return std::nullopt;
+  const bool soap = e->op.rfind("soap ", 0) == 0;
+  const std::string operation = soap ? e->op.substr(5) : e->op.substr(e->op.rfind('/') + 1);
+  return EnvelopedCall{e->op, e->endpoint, e->resource, operation, soap, e->request, e->response};
+}
+
 // Business-style ids (SO00012, INV-2026-0001) have no shape of their own: they're told by
 // cardinality, learned from the recordings (learn_id_parents): a place in a path, under one parent,
 // where many distinct values with a digit appear. The parents found, as template_path writes them

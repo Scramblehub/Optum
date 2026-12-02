@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
@@ -19,6 +20,16 @@ namespace optum {
 // Stripe-style ids (ch_Rk0oMioJB0GZRVq) fold to {}.
 // Also business-style ids (SO00012, INV-2026-0001) where learn_id_parents found them by cardinality.
 std::string template_path(std::string_view path);
+// A SOAP or gRPC call read into an operation (its operation inside the body): "soap CreateOrder" or
+// "grpc pkg.Service/Method", the endpoint as infer shows it, the resource (the operation's noun), and
+// the request's and the answer's values as JSON. nullopt for anything else.
+struct EnvelopedCall {
+  std::string op, endpoint, resource, operation;  // operation: CreateOrder (SOAP), Method (gRPC)
+  bool soap = false;
+  nlohmann::json request, response;
+};
+std::optional<EnvelopedCall> enveloped_call(const nlohmann::json& record);
+
 // Learns, from all the recordings, the places in paths that hold business-style ids: under one parent,
 // five or more distinct values with a digit. load_recordings calls it; template_path uses what it found.
 void learn_id_parents(const std::map<std::string, std::vector<nlohmann::json>>& by_tool);
