@@ -95,5 +95,6 @@ and weren't drilled; criterion 5 has one gap (below).**
   **Built offline (2026-12-02):** `optum check-requests <tool>.spec.json --openapi <new version>.json`
   checks the body fields and query keys the company was recorded sending against the version's OpenAPI
   description: operations gone, fields not taken (`payment_method_types` here), parameters newly
-  required. Exits 1 on any. Replay in test mode, for values and behaviour, is still not built.
+  required. Exits 1 on any. A field missing from a schema that lists properties but says nothing of
+  others (open by OpenAPI's default) is reported as "not listed", without failing. Replay in test mode, for values and behaviour, is still not built.
 - Pinning protects: an old pin keeps the old shapes; an unknown version is refused (400).
