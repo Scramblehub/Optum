@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace optum {
@@ -28,5 +29,22 @@ std::string plan_hash(const nlohmann::ordered_json& plan);
 // Writes the service; returns what it wrote and from what. Throws IrError when it refuses (no
 // approval, an unanswered question, a source it can't express), saying what's missing.
 nlohmann::ordered_json generate_service(const GenerateInputs& in);
+
+// The hooks every service carries (health, readiness, metrics, logs, security events), as code: each
+// expects SERVICE, ACTOR, PLATFORM (platform() in JavaScript) and DEPENDENCIES defined before it.
+std::string hooks_python();
+std::string hooks_js();
+
+// optum feature-service: the template for a service no recorded workflow has (docs/plans/
+// polish-layer.md §4), built by people on the same platform standards and hooks, checked by the same
+// gate. Writes service.py or service.js, migrations (up and down), feature.json and a README.
+struct FeatureServiceInputs {
+  std::string name;                                            // the service's name
+  std::string language = "python";                             // python or js
+  std::string why;                                             // what it's for: the request, classed
+  std::vector<std::pair<std::string, std::string>> systems;    // kept systems it calls: name, address setting
+  std::filesystem::path out;
+};
+nlohmann::ordered_json feature_service(const FeatureServiceInputs& in);
 
 }  // namespace optum

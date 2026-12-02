@@ -837,6 +837,18 @@ int main(int argc, char** argv) {
   mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
+  std::string fsv_name, fsv_lang = "python", fsv_why, fsv_out;
+  std::vector<std::string> fsv_systems;
+  auto* fsv_cmd = app.add_subcommand("feature-service", "The template for a service no recorded workflow has: platform standards and hooks, checked by optum gate");
+  fsv_cmd->footer(
+      "Example: optum feature-service monthly-report --why \"a monthly sales report for the owner\" --system shop=SHOP_URL -o services/monthly-report\n"
+      "Built by people and priced as an attached service (docs/plans/polish-layer.md §4).");
+  fsv_cmd->add_option("name", fsv_name, "The service's name (lower-case, digits, - and _)")->required();
+  fsv_cmd->add_option("--language", fsv_lang, "python or js")->check(CLI::IsMember({"python", "js"}))->capture_default_str();
+  fsv_cmd->add_option("--why", fsv_why, "What it's for: the request, as optum class-request classed it");
+  fsv_cmd->add_option("--system", fsv_systems, "A kept system it calls: NAME=ADDRESS_SETTING (repeatable)");
+  fsv_cmd->add_option("-o,--out", fsv_out, "A new folder for it")->required();
+
   std::string cr_request, cr_model, cr_format = "md";
   std::vector<std::string> cr_services;
   auto* cr_cmd = app.add_subcommand("class-request", "Class a change the customer asks for: a change to an existing step, or a feature service, with the evidence");
@@ -1557,6 +1569,20 @@ int main(int argc, char** argv) {
       server.actor = mcp_actor;
       server.subject = mcp_answers;
       optum::mcp_serve(server, std::cin, std::cout);
+      return 0;
+    }
+    if (*fsv_cmd) {
+      optum::FeatureServiceInputs fi;
+      fi.name = fsv_name;
+      fi.language = fsv_lang;
+      fi.why = fsv_why;
+      fi.out = fsv_out;
+      for (const auto& x : fsv_systems) {
+        const auto eq = x.find('=');
+        if (eq == std::string::npos) throw optum::IrError("--system: NAME=ADDRESS_SETTING, not \"" + x + "\"");
+        fi.systems.emplace_back(x.substr(0, eq), x.substr(eq + 1));
+      }
+      std::cout << optum::feature_service(fi).dump(1) << "\n";
       return 0;
     }
     if (*cr_cmd) {
