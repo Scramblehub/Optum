@@ -75,6 +75,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # Python, with stand-ins.
     platform = types.ModuleType("optum_platform")
+    platform.ClaimLost = type("ClaimLost", (Exception,), {})
     platform.Platform = type("Platform", (), {"__init__": lambda self, *a, **k: None, "migrate": lambda self: 1})
     sys.modules["optum_platform"] = platform
     sys.modules.setdefault("requests", types.ModuleType("requests"))
@@ -106,11 +107,12 @@ with tempfile.TemporaryDirectory() as d:
     const done = this.claims[key] === "done";
     this.claims[key] = this.claims[key] || "started";
     const self = this;
-    return { done, busy: false, async finish(r) { self.claims[key] = "done"; self.log.push(["finish", key, r]); }, async release(w) { self.log.push(["release", key, w]); delete self.claims[key]; } };
+    return { done, busy: false, async finish(r, also) { if (also) await also({ audit: async (...a) => self.log.push(["audit", a[0], a[1]]) }); self.claims[key] = "done"; self.log.push(["finish", key, r]); }, async release(w) { self.log.push(["release", key, w]); delete self.claims[key]; } };
   }
   async transaction(actor, work) { return work({ audit: async (...a) => this.log.push(["audit", a[0], a[1]]) }); }
 }
-module.exports = { Platform };
+class ClaimLost extends Error {}
+module.exports = { ClaimLost, Platform };
 ''')
     runner = os.path.join(d, "runner.js")
     open(runner, "w").write('''const svc = require(process.argv[2]);

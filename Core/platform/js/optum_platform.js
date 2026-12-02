@@ -20,6 +20,9 @@ create table if not exists platform_people (
 create table if not exists platform_idempotency (
   key text primary key, state text not null check (state in ('started', 'done')),
   started_at timestamptz not null default now(), finished_at timestamptz, result jsonb);
+-- The claim's generation (a fencing token): a takeover raises it, and only the holder of the current
+-- generation can finish, release or renew the claim.
+alter table platform_idempotency add column if not exists generation bigint not null default 1;
 `;
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 const LEASE_SECONDS = 120; // a claim left 'started' this long (its holder died) may be taken over
@@ -89,24 +92,47 @@ class Tx {
   }
 }
 
+// The claim was taken over (its lease ran out): another worker holds the key now, and this one's
+// finish is refused, so its result doesn't overwrite the holder's.
+class ClaimLost extends Error {}
+
 class Claim {
-  constructor(platform, key, actor, state, result = null) {
-    Object.assign(this, { platform, key, actor, result, mine: state === "mine", busy: state === "busy", done: state === "done" });
+  // generation: the fencing token; only this generation's holder may finish, release or renew.
+  constructor(platform, key, actor, state, result = null, generation = null) {
+    Object.assign(this, { platform, key, actor, result, generation, mine: state === "mine", busy: state === "busy", done: state === "done" });
   }
 
-  // The work is done: later duplicates get this result instead of doing it again.
-  finish(result) {
+  // The work is done: later duplicates get this result instead of doing it again. also(tx), if given,
+  // runs in the same transaction (the service's own record of the case): if the claim was taken over,
+  // neither lands and ClaimLost is thrown.
+  finish(result, also = null) {
     return this.platform.transaction(this.actor, async (tx) => {
-      await tx.execute("update platform_idempotency set state = 'done', finished_at = now(), result = $1 where key = $2", [JSON.stringify(result), this.key]);
-      await tx.audit("idempotent_done", this.key, "started", "done", { result });
+      const got = await tx.execute(
+        "update platform_idempotency set state = 'done', finished_at = now(), result = $1 where key = $2 and state = 'started' and generation = $3 returning key",
+        [JSON.stringify(result), this.key, this.generation]);
+      if (!got.rows.length) throw new ClaimLost(`${this.key}: taken over (generation ${this.generation} is no longer the holder): not finished`);
+      if (also) await also(tx);
+      await tx.audit("idempotent_done", this.key, "started", "done", { result, generation: this.generation });
     });
   }
 
-  // The work failed: free the key so the sender's retry can do it.
+  // The work failed: free the key so the sender's retry can do it. Only the current holder's release
+  // frees it: a worker whose claim was taken over frees nothing.
   release(reason) {
     return this.platform.transaction(this.actor, async (tx) => {
-      await tx.execute("delete from platform_idempotency where key = $1 and state = 'started'", [this.key]);
-      await tx.audit("idempotent_release", this.key, "started", null, { reason });
+      const got = await tx.execute("delete from platform_idempotency where key = $1 and state = 'started' and generation = $2 returning key",
+                                   [this.key, this.generation]);
+      if (got.rows.length) await tx.audit("idempotent_release", this.key, "started", null, { reason, generation: this.generation });
+      else await tx.audit("idempotent_release_lost", this.key, null, null, { reason, generation: this.generation });
+    });
+  }
+
+  // Still working: restart the lease, so the claim isn't taken over as stale. ClaimLost if it was.
+  renew() {
+    return this.platform.transaction(this.actor, async (tx) => {
+      const got = await tx.execute("update platform_idempotency set started_at = now() where key = $1 and state = 'started' and generation = $2 returning key",
+                                   [this.key, this.generation]);
+      if (!got.rows.length) throw new ClaimLost(`${this.key}: taken over (generation ${this.generation} is no longer the holder)`);
     });
   }
 }
@@ -139,18 +165,21 @@ class Platform {
   // Claim `key` for doing its work once: mine (do it, then finish()), busy (another worker has it), done.
   claim(key, actor) {
     return this.transaction(actor, async (tx) => {
-      const got = await tx.execute("insert into platform_idempotency (key, state) values ($1, 'started') on conflict (key) do nothing returning key", [key]);
+      const got = await tx.execute("insert into platform_idempotency (key, state) values ($1, 'started') on conflict (key) do nothing returning generation", [key]);
       if (got.rows.length) {
-        await tx.audit("idempotent_claim", key, null, "started");
-        return new Claim(this, key, actor, "mine");
+        const generation = Number(got.rows[0].generation);
+        await tx.audit("idempotent_claim", key, null, "started", { generation });
+        return new Claim(this, key, actor, "mine", null, generation);
       }
       const { rows } = await tx.execute(
         "select state, result, started_at < now() - make_interval(secs => $1) as stale from platform_idempotency where key = $2 for update", [LEASE_SECONDS, key]);
       if (rows[0].state === "done") return new Claim(this, key, actor, "done", rows[0].result);
       if (rows[0].stale) {
-        await tx.execute("update platform_idempotency set started_at = now() where key = $1", [key]);
-        await tx.audit("idempotent_takeover", key, "started (stale)", "started");
-        return new Claim(this, key, actor, "mine");
+        // The new generation fences the old holder out, should it still be alive.
+        const up = await tx.execute("update platform_idempotency set started_at = now(), generation = generation + 1 where key = $1 returning generation", [key]);
+        const generation = Number(up.rows[0].generation);
+        await tx.audit("idempotent_takeover", key, "started (stale)", "started", { generation });
+        return new Claim(this, key, actor, "mine", null, generation);
       }
       return new Claim(this, key, actor, "busy");
     });
@@ -185,4 +214,4 @@ class Platform {
   }
 }
 
-module.exports = { Platform, Claim, Tx, entryHash, canonical, PLATFORM_SCHEMA, LEASE_SECONDS };
+module.exports = { Platform, Claim, ClaimLost, Tx, entryHash, canonical, PLATFORM_SCHEMA, LEASE_SECONDS };
