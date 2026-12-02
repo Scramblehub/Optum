@@ -852,12 +852,19 @@ ojson build_model(const ModelInputs& in) {
   ojson usage = nullptr;
   ojson scheduled_reads = ojson::array();
   std::set<std::string> never_ran_flows;
+  // The recordings, loaded once: the operations, infer's specs and the workflows all read them.
+  std::map<std::string, std::vector<json>> by_tool;
+  std::size_t harness_calls = 0;
+  if (!in.recordings.empty()) {
+    InferOptions load_opts;
+    load_opts.recordings = in.recordings;
+    by_tool = load_recordings(load_opts, &harness_calls);
+  }
   if (!in.recordings.empty()) {
     InferOptions io;
     io.recordings = in.recordings;
     io.n8n = in.n8n;
-    const auto by_tool = load_recordings(io);
-    const InferResult inferred = infer(io);
+    const InferResult inferred = infer(io, by_tool, harness_calls);
     window = inferred.observed["window"];
     if (!in.contracts.empty()) {
       UsageInputs ui;
@@ -869,10 +876,10 @@ ojson build_model(const ModelInputs& in) {
     }
     for (const auto& f : inferred.observed["findings"]) never_ran_flows.insert(f["flow"].get<std::string>());
     for (const auto& [tool, recs] : by_tool) {
-      std::map<std::string, std::vector<json>> by_client;
+      std::map<std::string, std::vector<const json*>> by_client;  // the records grouped, not copied
       for (const auto& r : recs) {
         const json& cl = r.contains("client") ? r["client"] : json();
-        by_client[cl.is_string() ? cl.get<std::string>() : "unknown"].push_back(r);
+        by_client[cl.is_string() ? cl.get<std::string>() : "unknown"].push_back(&r);
       }
       const std::string rec_file = (in.recordings / (tool + ".jsonl")).string();
       for (const auto& [client, crecs] : by_client) {
@@ -887,7 +894,7 @@ ojson build_model(const ModelInputs& in) {
             }
           }
         }
-        const ojson spec = learn_spec(crecs);
+        const ojson spec = learn_spec_of(crecs);
         for (const auto& [opname, o] : spec["operations"].items()) {
           const std::string endpoint = o["endpoint"].get<std::string>();
           const std::string method = endpoint.substr(0, endpoint.find(' '));
@@ -950,9 +957,7 @@ ojson build_model(const ModelInputs& in) {
     }
   }
   if (!in.recordings.empty()) {
-    InferOptions io;
-    io.recordings = in.recordings;
-    const auto recs = load_recordings(io);
+    const auto& recs = by_tool;
     case_kinds = derive_workflows(recs, actor_of);
     if (!case_kinds.empty()) workflows = case_kinds[0];
     else workflows = {{"case", nullptr}, {"note", "no record with a lifecycle (a status set by writes) in the recordings"}};
