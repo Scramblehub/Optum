@@ -815,7 +815,9 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
     // Reads in the workflow (the audit's #12). A read of a case's record, or of a record linked to
     // one, followed by a write for the same case by the same actor within 10 minutes: read then
     // write. And value flow: a value a write sends that the same actor read in the 10 minutes before,
-    // from which resource and field into which.
+    // from a record of the same case (its own, or one linked to it), from which resource and field into
+    // which. A read of another case's record never counts; a read tied to no case (a lookup) is only a
+    // weak correlation, reported apart.
     std::map<std::string, std::vector<const Read*>> reads_of_case;
     for (const auto& rd : reads) {
       const std::string key = rd.system + "|" + rd.resource;
@@ -827,6 +829,9 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
         for (const auto& id : rd.ids)
           if (case_ids.count(id)) reads_of_case[id].push_back(&rd);
     }
+    std::map<const Read*, std::set<std::string>> cases_of_read;
+    for (const auto& [c, rs] : reads_of_case)
+      for (const Read* rd : rs) cases_of_read[rd].insert(c);
     // By the client that made the calls: a read and the write it feeds come from one client, though
     // its actor (the components whose code reaches each endpoint) can differ between them.
     std::map<std::string, std::vector<const Read*>> reads_by_actor;
@@ -835,6 +840,7 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       std::stable_sort(v.begin(), v.end(), [](const Read* x, const Read* y) { return x->at < y->at; });
     std::map<std::tuple<std::string, std::string, std::string>, std::set<std::string>> read_then_write;  // (actor, read, write) -> cases
     std::map<std::pair<std::string, std::string>, std::set<std::string>> flows;                          // (from, to) -> cases
+    std::map<std::pair<std::string, std::string>, std::set<std::string>> correlations;                   // the same, from no case's record
     constexpr double kWindow = 600;
     for (const auto& [i, c] : case_of) {
       const Event& e = events[i];
@@ -847,15 +853,26 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
       for (const auto& [field, v] : values[i]) {
         const std::string key = flow_key(v);
         if (key.empty()) continue;
+        std::string weak;  // the latest read tied to no case that holds the value
+        bool found = false;
         for (auto it = rit->second.rbegin(); it != rit->second.rend(); ++it) {  // the latest read first
           const Read* rd = *it;
           if (rd->at > e.at) continue;
           if (e.at - rd->at > kWindow) break;
           const auto f = rd->values.find(key);
           if (f == rd->values.end()) continue;
-          flows[{rd->system + " " + rd->resource + "." + f->second, to_res + "." + field}].insert(c);
+          const std::string from = rd->system + " " + rd->resource + "." + f->second;
+          const auto cr = cases_of_read.find(rd);
+          if (cr == cases_of_read.end()) {
+            if (weak.empty()) weak = from;
+            continue;
+          }
+          if (!cr->second.count(c)) continue;  // another case's record: not where this case's value came from
+          flows[{from, to_res + "." + field}].insert(c);
+          found = true;
           break;
         }
+        if (!found && !weak.empty()) correlations[{weak, to_res + "." + field}].insert(c);
       }
     }
     ojson rtw = ojson::array();
@@ -867,6 +884,12 @@ ojson derive_workflows(const std::map<std::string, std::vector<json>>& by_tool,
     for (const auto& [k, cs] : flows) vf.push_back({{"from", k.first}, {"to", k.second}, {"cases", static_cast<long long>(cs.size())}});
     std::stable_sort(vf.begin(), vf.end(), [](const ojson& a, const ojson& b) { return a["cases"].get<long long>() > b["cases"].get<long long>(); });
     out["value_flows"] = vf;
+    ojson vc = ojson::array();
+    for (const auto& [k, cs] : correlations)
+      vc.push_back({{"from", k.first}, {"to", k.second}, {"cases", static_cast<long long>(cs.size())},
+                    {"strength", "weak: the same client read the value just before, from a record tied to no case"}});
+    std::stable_sort(vc.begin(), vc.end(), [](const ojson& a, const ojson& b) { return a["cases"].get<long long>() > b["cases"].get<long long>(); });
+    out["value_correlations"] = vc;
     out["case_total_field"] = total_field.empty() ? ojson(nullptr) : ojson(total_field);
     return out;
   };

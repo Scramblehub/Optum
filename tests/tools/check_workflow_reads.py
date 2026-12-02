@@ -2,7 +2,9 @@
 """Workflows keep their reads (the Workshop limits audit, #12): a read of the case's record (one record,
 or a list holding it) followed by a write for the same case by the same client is read-then-write, and
 a value a write sends that the same client read just before is a value flow, from which resource and
-field into which. A value read by another client, or read long before, carries nothing.
+field into which. A value read by another client, or read long before, carries nothing. Nor does a
+value read from another case's record (a client reads order 1, then invoices order 2 with order 1's
+total); and a value from a read tied to no case (a lookup) is only a weak correlation, reported apart.
 
     check_workflow_reads.py OPTUM_BINARY"""
 import json
@@ -41,6 +43,12 @@ with tempfile.TemporaryDirectory() as d:
                                     {"order_id": i, "amount": 120.0 + i * 7.25, "customer_email": f"c{i}@example.com"}, {"id": 100 + i}, "glue"))
         rs["shop"].append(rec("shop", t + 3, "PUT", f"/orders/{i}", {"status": "completed"}, {"id": i, "status": "completed"}, "glue"))
         t += 5
+    # Another client reads order 1, looks up a tax code, then invoices order 2 with order 1's total.
+    rs["shop"].append(rec("shop", t, "GET", "/orders/1", None, orders[0], "mixer"))
+    rs["shop"].append(rec("shop", t + 1, "GET", "/tax-codes/std", None, {"id": "std", "code": "VAT-STD-2026"}, "mixer"))
+    rs["accounting"].append(rec("accounting", t + 2, "POST", "/invoices",
+                                {"order_id": 2, "deposit": 127.25, "tax_code": "VAT-STD-2026"}, {"id": 200}, "mixer"))
+    t += 5
     # A reporter reads the same orders but writes a note an hour later: neither read-then-write nor a flow.
     rs["shop"].append(rec("shop", t, "GET", "/orders", None, orders, "reporter"))
     rs["accounting"].append(rec("accounting", t + 3700, "POST", "/notes", {"order_id": 1, "text": "c1@example.com"}, {"id": 900}, "reporter"))
@@ -67,6 +75,11 @@ with tempfile.TemporaryDirectory() as d:
     check(flows.get(("shop orders.total", "accounting invoices.amount")) == 4, f"the order's total becomes the invoice's amount ('127.25' is 127.25): {flows}")
     check(flows.get(("shop orders.email", "accounting invoices.customer_email")) == 4, f"the email too: {flows}")
     check(not any(t.startswith("accounting notes") for _, t in flows), f"nothing flows into the reporter's note: {flows}")
+    check(not any(t == "accounting invoices.deposit" for _, t in flows), f"order 1's total, written for order 2: not a flow: {flows}")
+    corr = {(x["from"], x["to"]): x for x in w.get("value_correlations", [])}
+    tc = next((x for (f, t_), x in corr.items() if t_ == "accounting invoices.tax_code" and f.endswith(".code")), {})
+    check(tc.get("cases") == 1 and tc.get("strength", "").startswith("weak") and not any(t == "accounting invoices.tax_code" for _, t in flows),
+          f"a lookup tied to no case: a weak correlation, not a flow: {corr}")
     text = open(md).read()
     check("Read, then written" in text and "Values carried from a read into a write" in text, "the report shows reads and flows")
 
