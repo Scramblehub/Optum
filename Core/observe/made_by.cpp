@@ -20,7 +20,7 @@ namespace optum_observe {
 namespace {
 
 constexpr int kFrames = 24, kBytes = 160, kNameLen = 128, kFileLen = 256;
-enum : uint32_t { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4 };
+enum : uint32_t { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4, MB_TLS = 5 };
 
 struct Write {  // as made_by.bpf.c lays it out
   uint32_t kind, lang, pid, tid;
@@ -28,7 +28,7 @@ struct Write {  // as made_by.bpf.c lays it out
   uint32_t la, ra;
   uint16_t lp, rp;
   uint32_t nframes, nbytes;
-  uint32_t build, pad;
+  uint32_t build, tls;
   uint64_t frames[kFrames];
   uint8_t bytes[kBytes];
 };
@@ -39,6 +39,13 @@ struct Connect {
   uint16_t port, pad;
   uint32_t nframes, pad2;
   uint64_t frames[kFrames];
+};
+struct Tls {
+  uint32_t kind, pid;
+  uint64_t ns, fd;
+  uint32_t la, ra;
+  uint16_t lp, rp;
+  uint32_t failed;
 };
 struct Stack {
   uint32_t kind, lang, pid, tid;
@@ -90,7 +97,7 @@ int on_event(void*, void* data, size_t size) {
     const auto& e = *static_cast<const Write*>(data);
     ++writes;
     std::cout << json({{"kind", "made_by.write"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
-                       {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"build", e.build}, {"stack", stack(e.frames, e.nframes)},
+                       {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"build", e.build}, {"tls", e.tls == 1}, {"stack", stack(e.frames, e.nframes)},
                        {"bytes", b64(e.bytes, std::min<uint32_t>(e.nbytes, kBytes))}})
                      .dump()
               << "\n";
@@ -104,9 +111,15 @@ int on_event(void*, void* data, size_t size) {
   } else if (kind == MB_STACK && size >= sizeof(Stack)) {
     const auto& e = *static_cast<const Stack*>(data);
     ++stacks;
-    static const char* at[] = {"", "handle", "url", "ref"};
-    std::cout << json({{"kind", "made_by.stack"}, {"at", e.at < 4 ? at[e.at] : "?"}, {"lang", lang_name(e.lang)}, {"pid", e.pid},
+    static const char* at[] = {"", "handle", "url", "ref", "task"};
+    std::cout << json({{"kind", "made_by.stack"}, {"at", e.at < 5 ? at[e.at] : "?"}, {"lang", lang_name(e.lang)}, {"pid", e.pid},
                        {"tid", e.tid}, {"ns", e.ns}, {"key", e.key}, {"stack", stack(e.frames, e.nframes)}})
+                     .dump()
+              << "\n";
+  } else if (kind == MB_TLS && size >= sizeof(Tls)) {
+    const auto& e = *static_cast<const Tls*>(data);
+    std::cout << json({{"kind", "made_by.tls"}, {"pid", e.pid}, {"ns", e.ns}, {"fd", e.fd}, {"local", {e.la, e.lp}},
+                       {"remote", {e.ra, e.rp}}, {"failed", e.failed == 1}})
                      .dump()
               << "\n";
   } else if (kind == MB_NAME && size >= sizeof(Name)) {
@@ -185,6 +198,7 @@ bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
   auto& c = skel->rodata->cfg;
   c.py_tstate_cframe = 56, c.py_cframe_current = 0, c.py_frame_code = 0, c.py_frame_prev = 8, c.py_frame_owner = 70;
   c.py_code_qualname = 128, c.py_code_filename = 112, c.py_unicode_data = 40, c.py_tstate_context = 208;
+  c.py_call_soon_context = 72 + 16;  // localsplus[2]: call_soon(self, callback, *args, context=None)
   if (made_by_bpf__load(skel) != 0) {
     std::cerr << "optum-observe: couldn't load the made-by programs (" << strerror(errno) << ")\n";
     return false;
@@ -250,6 +264,24 @@ bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
     }
     std::cerr << "optum-observe: made-by: Node frames from " << node << " (build " << build << ", " << here << " probes)\n";
     ++build;
+  }
+  // TLS: SSL_write and SSL_write_ex in each OpenSSL (the system's, a container's) and each Node binary
+  // (OpenSSL built in).
+  std::vector<std::string> ssl_files = o.libssl;
+  ssl_files.insert(ssl_files.end(), o.node.begin(), o.node.end());
+  for (const auto& lib : ssl_files) {
+    struct stat st {};
+    if (::stat(lib.c_str(), &st) != 0) continue;
+    int here = 0;
+    for (const char* fn : {"SSL_write", "SSL_write_ex"}) {
+      LIBBPF_OPTS(bpf_uprobe_opts, uo, .func_name = fn);
+      LIBBPF_OPTS(bpf_uprobe_opts, ur, .retprobe = true, .func_name = fn);
+      bpf_link* a = bpf_program__attach_uprobe_opts(skel->progs.ssl_write, -1, lib.c_str(), 0, &uo);
+      bpf_link* r = a ? bpf_program__attach_uprobe_opts(skel->progs.ssl_write_ret, -1, lib.c_str(), 0, &ur) : nullptr;
+      if (a) links.push_back(a), ++here;
+      if (r) links.push_back(r);
+    }
+    if (here) std::cerr << "optum-observe: made-by: TLS plaintext from " << lib << "\n";
   }
   // PHP: each build's offsets (php_builds[i]) and its request-startup probe, cookie i.
   uint32_t pb = 0;
