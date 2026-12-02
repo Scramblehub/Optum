@@ -27,9 +27,19 @@ add_custom_command(OUTPUT ${GEN}/observe.skel.h
   COMMAND ${OPTUM_BPFTOOL} gen skeleton ${GEN}/observe.bpf.o > ${GEN}/observe.skel.h
   DEPENDS ${GEN}/observe.bpf.o
   COMMENT "the loader's skeleton")
-add_custom_target(optum_observe_bpf DEPENDS ${GEN}/observe.skel.h)
+# The made-by layer (bpf/made_by.bpf.c): loaded only with --made-by.
+add_custom_command(OUTPUT ${GEN}/made_by.bpf.o
+  COMMAND ${OPTUM_CLANG} -g -O2 -target bpf -D__TARGET_ARCH_x86 -I${GEN} -I${OPTUM_LIBBPF_INCLUDE}
+          -I${CMAKE_CURRENT_SOURCE_DIR}/bpf -c ${CMAKE_CURRENT_SOURCE_DIR}/bpf/made_by.bpf.c -o ${GEN}/made_by.bpf.o
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bpf/made_by.bpf.c ${CMAKE_CURRENT_SOURCE_DIR}/bpf/made_by_config.h ${GEN}/vmlinux.h
+  COMMENT "the made-by eBPF programs")
+add_custom_command(OUTPUT ${GEN}/made_by.skel.h
+  COMMAND ${OPTUM_BPFTOOL} gen skeleton ${GEN}/made_by.bpf.o name made_by_bpf > ${GEN}/made_by.skel.h
+  DEPENDS ${GEN}/made_by.bpf.o
+  COMMENT "the made-by loader's skeleton")
+add_custom_target(optum_observe_bpf DEPENDS ${GEN}/observe.skel.h ${GEN}/made_by.skel.h)
 
-add_executable(optum-observe observe.cpp)
+add_executable(optum-observe observe.cpp made_by.cpp)
 add_dependencies(optum-observe optum_observe_bpf)
 target_include_directories(optum-observe PRIVATE ${GEN} ${OPTUM_LIBBPF_INCLUDE})
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)

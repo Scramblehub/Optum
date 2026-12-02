@@ -1,0 +1,168 @@
+// optum-observe's made-by layer: the loader for bpf/made_by.bpf.c (made_by.hpp).
+#include "made_by.hpp"
+
+#include <bpf/bpf.h>
+#include <sys/stat.h>
+
+#include <cstring>
+#include <iostream>
+
+#include "bpf/made_by_config.h"
+#include "made_by.skel.h"
+
+namespace optum_observe {
+namespace {
+
+constexpr int kFrames = 24, kBytes = 160, kNameLen = 128, kFileLen = 256;
+enum : uint32_t { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3 };
+
+struct Write {  // as made_by.bpf.c lays it out
+  uint32_t kind, lang, pid, tid;
+  uint64_t ns, fd, ctx;
+  uint32_t la, ra;
+  uint16_t lp, rp;
+  uint32_t nframes, nbytes;
+  uint64_t frames[kFrames];
+  uint8_t bytes[kBytes];
+};
+struct Connect {
+  uint32_t kind, lang, pid, tid;
+  uint64_t ns, fd;
+  uint32_t addr;
+  uint16_t port, pad;
+  uint32_t nframes, pad2;
+  uint64_t frames[kFrames];
+};
+struct Name {
+  uint32_t kind, lang, pid, pad;
+  uint64_t addr;
+  char name[kNameLen];
+  char file[kFileLen];
+};
+
+made_by_bpf* skel = nullptr;
+std::vector<bpf_link*> links;
+uint64_t writes = 0, connects = 0, names = 0;
+
+const char* lang_name(uint32_t l) {
+  switch (l) {
+    case 1: return "py";
+    case 2: return "js";
+    case 3: return "php";
+    default: return "none";
+  }
+}
+
+std::string b64(const uint8_t* p, size_t n) {
+  static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string o;
+  for (size_t i = 0; i < n; i += 3) {
+    uint32_t v = p[i] << 16 | (i + 1 < n ? p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+    o += t[v >> 18 & 63], o += t[v >> 12 & 63], o += i + 1 < n ? t[v >> 6 & 63] : '=', o += i + 2 < n ? t[v & 63] : '=';
+  }
+  return o;
+}
+
+nlohmann::json stack(const uint64_t* f, uint32_t n) {
+  auto s = nlohmann::json::array();
+  for (uint32_t i = 0; i < n && i < kFrames; ++i) s.push_back(f[i]);
+  return s;
+}
+
+int on_event(void*, void* data, size_t size) {
+  using nlohmann::json;
+  const uint32_t kind = *static_cast<const uint32_t*>(data);
+  if (kind == MB_WRITE && size >= sizeof(Write)) {
+    const auto& e = *static_cast<const Write*>(data);
+    ++writes;
+    std::cout << json({{"kind", "made_by.write"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
+                       {"local", {e.la, e.lp}}, {"remote", {e.ra, e.rp}}, {"ctx", e.ctx}, {"stack", stack(e.frames, e.nframes)},
+                       {"bytes", b64(e.bytes, std::min<uint32_t>(e.nbytes, kBytes))}})
+                     .dump()
+              << "\n";
+  } else if (kind == MB_CONNECT && size >= sizeof(Connect)) {
+    const auto& e = *static_cast<const Connect*>(data);
+    ++connects;
+    std::cout << json({{"kind", "made_by.connect"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"tid", e.tid}, {"ns", e.ns}, {"fd", e.fd},
+                       {"remote", {e.addr, e.port}}, {"stack", stack(e.frames, e.nframes)}})
+                     .dump()
+              << "\n";
+  } else if (kind == MB_NAME && size >= sizeof(Name)) {
+    const auto& e = *static_cast<const Name*>(data);
+    ++names;
+    // Names are read from the program's memory: not necessarily UTF-8, so invalid bytes are replaced.
+    std::cout << json({{"kind", "made_by.name"}, {"lang", lang_name(e.lang)}, {"pid", e.pid}, {"addr", e.addr},
+                       {"name", std::string(e.name, strnlen(e.name, kNameLen))}, {"file", std::string(e.file, strnlen(e.file, kFileLen))}})
+                     .dump(-1, ' ', false, json::error_handler_t::replace)
+              << "\n";
+  }
+  return 0;
+}
+
+}  // namespace
+
+bool made_by_start(const MadeByOptions& o, ring_buffer** rb) {
+  skel = made_by_bpf__open();
+  if (!skel) {
+    std::cerr << "optum-observe: couldn't open the made-by programs\n";
+    return false;
+  }
+  // CPython 3.12 (x86-64): PyThreadState.cframe, _PyCFrame.current_frame, _PyInterpreterFrame's
+  // f_code, previous and owner, PyCodeObject's co_qualname and co_filename, a compact ASCII string's
+  // data, PyThreadState.context.
+  auto& c = skel->rodata->cfg;
+  c.py_tstate_cframe = 56, c.py_cframe_current = 0, c.py_frame_code = 0, c.py_frame_prev = 8, c.py_frame_owner = 70;
+  c.py_code_qualname = 128, c.py_code_filename = 112, c.py_unicode_data = 40, c.py_tstate_context = 208;
+  if (made_by_bpf__load(skel) != 0) {
+    std::cerr << "optum-observe: couldn't load the made-by programs (" << strerror(errno) << ")\n";
+    return false;
+  }
+  const uint8_t one = 1;
+  for (const auto& name : o.comms) {
+    char key[16] = {};
+    strncpy(key, name.c_str(), sizeof key - 1);
+    bpf_map__update_elem(skel->maps.mb_scope_comm, key, sizeof key, &one, sizeof one, BPF_ANY);
+  }
+  for (uint64_t id : o.cgroups) bpf_map__update_elem(skel->maps.mb_scope_cgroup, &id, sizeof id, &one, sizeof one, BPF_ANY);
+
+  bpf_link* l = bpf_program__attach(skel->progs.mb_sys_enter);
+  if (!l) {
+    std::cerr << "optum-observe: couldn't attach the made-by syscall probe\n";
+    return false;
+  }
+  links.push_back(l);
+  for (const auto& py : o.python) {
+    struct stat st {};
+    if (::stat(py.c_str(), &st) != 0) {
+      std::cerr << "optum-observe: made-by: no Python at " << py << "\n";
+      continue;
+    }
+    LIBBPF_OPTS(bpf_uprobe_opts, uo, .func_name = "_PyEval_EvalFrameDefault");
+    bpf_link* u = bpf_program__attach_uprobe_opts(skel->progs.py_eval, -1, py.c_str(), 0, &uo);
+    if (!u) std::cerr << "optum-observe: made-by: couldn't probe Python's frame evaluation in " << py << "\n";
+    else links.push_back(u), std::cerr << "optum-observe: made-by: Python frames from " << py << "\n";
+  }
+  const int fd = bpf_map__fd(skel->maps.mb_events);
+  if (*rb) {
+    if (ring_buffer__add(*rb, fd, on_event, nullptr) != 0) return false;
+  } else if (!(*rb = ring_buffer__new(fd, on_event, nullptr, nullptr))) {
+    return false;
+  }
+  return true;
+}
+
+nlohmann::json made_by_stats() {
+  uint64_t v[4] = {};
+  if (skel)
+    for (uint32_t k = 0; k < 4; ++k) bpf_map__lookup_elem(skel->maps.mb_stats, &k, sizeof k, &v[k], sizeof v[k], 0);
+  return {{"writes", writes}, {"connects", connects}, {"names", names}, {"dropped_ring_full", v[0]}, {"stacks_walked", v[2]}};
+}
+
+void made_by_stop() {
+  for (auto* l : links) bpf_link__destroy(l);
+  links.clear();
+  if (skel) made_by_bpf__destroy(skel);
+  skel = nullptr;
+}
+
+}  // namespace optum_observe

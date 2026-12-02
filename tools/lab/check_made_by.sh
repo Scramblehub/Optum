@@ -9,10 +9,17 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 F="$PWD/tests/fixtures/observe-made-by"
 W=$(mktemp -d)
-tools/lab/made_by_probe.sh ~/node20/bin/node python3 node > "$W/made_by.bt"
-sudo bpftrace -f json -o "$W/out.json" "$W/made_by.bt" 2> "$W/bt.err" &
-BT=$!
-sleep 12
+# MADE_BY_OBSERVER=1: the C++ observer's made-by layer (optum-observe --made-by-only) instead of bpftrace.
+if [ -n "${MADE_BY_OBSERVER:-}" ]; then
+  sudo build/release/Core/observe/optum-observe --made-by-only --comm python3 --comm node > "$W/out.json" 2> "$W/bt.err" &
+  BT=$!
+  sleep 3
+else
+  tools/lab/made_by_probe.sh ~/node20/bin/node python3 node > "$W/made_by.bt"
+  sudo bpftrace -f json -o "$W/out.json" "$W/made_by.bt" 2> "$W/bt.err" &
+  BT=$!
+  sleep 12
+fi
 cd "$W"
 PYTHONPERFSUPPORT=1 python3 "$F/ledger.py" & L=$!
 ~/node20/bin/node --log-code "--logfile=$W/v8-%p.log" --no-logfile-per-isolate "$F/service.js" & S=$!
@@ -20,7 +27,7 @@ sleep 1.5
 PYTHONPERFSUPPORT=1 python3 "$F/client.py"
 sleep 1
 kill $S $L
-sudo pkill -INT -P $BT bpftrace || true
+sudo pkill -INT -P $BT bpftrace || sudo pkill -INT -P $BT optum-observe || true
 wait $BT 2>/dev/null || true
 cd - > /dev/null
 build/release/Core/optum graph "$F" -q -o "$W/graph.json"

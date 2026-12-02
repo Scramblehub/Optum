@@ -1,0 +1,35 @@
+// optum-observe's made-by layer (bpf/made_by.bpf.c): who made each request, in the program's own
+// language. Loaded only with --made-by; its events go out as JSON lines beside layer 1's:
+//
+//   {"kind":"made_by.write","lang":"py","pid":..,"tid":..,"ns":..,"fd":..,"local":[addr,port],
+//    "remote":[addr,port],"ctx":..,"stack":[addr,...],"bytes":"<base64>"}
+//   {"kind":"made_by.connect","lang":"py","pid":..,"tid":..,"ns":..,"fd":..,"remote":[addr,port],"stack":[...]}
+//   {"kind":"made_by.name","lang":"py","pid":..,"addr":..,"name":"...","file":"..."}
+//
+// Addresses are IPv4 as the kernel keeps them (network order read as a little-endian number), ns the
+// monotonic clock (bpf_ktime_get_ns), stack innermost first.
+#pragma once
+
+#include <bpf/libbpf.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace optum_observe {
+
+struct MadeByOptions {
+  std::vector<std::string> comms;
+  std::vector<uint64_t> cgroups;
+  std::vector<std::string> python;  // files holding CPython 3.12's _PyEval_EvalFrameDefault
+};
+
+// Loads and attaches the made-by programs and adds their ring buffer to rb (or makes rb when it is
+// null). False, with the reason on standard error, when they can't be loaded.
+bool made_by_start(const MadeByOptions& o, ring_buffer** rb);
+nlohmann::json made_by_stats();
+void made_by_stop();
+
+}  // namespace optum_observe
