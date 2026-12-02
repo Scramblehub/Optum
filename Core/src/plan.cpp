@@ -446,7 +446,10 @@ ojson plan_service_impl(const PlanInputs& in, ojson* cases_out) {
   {
     std::ifstream din(in.deployment);
     io.deployment = json::parse(din, nullptr, false);
-    if (io.deployment.is_discarded()) io.deployment = nullptr;
+    if (io.deployment.is_discarded()) {  // named but unreadable would withhold nothing: refused
+      if (!in.deployment.empty()) throw IrError(in.deployment.string() + ": the deployment isn't readable JSON (its terms decide what is observed)");
+      io.deployment = nullptr;
+    }
   }
   const auto by_tool = load_recordings(io);
   std::vector<Rec> recorded;

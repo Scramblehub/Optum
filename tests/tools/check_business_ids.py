@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as d:
     # model: the orders are the case, and each invoice belongs to its order by the id in its text.
     os.makedirs(os.path.join(d, "code"))
     open(os.path.join(d, "code", "glue.py"), "w").write("def run():\n    pass\n")
-    json.dump({"systems": {"shop": {"hosts": ["shop:80"]}, "accounting": {"hosts": ["accounting:80"]}}}, open(os.path.join(d, "dep.json"), "w"))
+    json.dump({"systems": {"shop": {"hosts": ["shop:80"], "terms": {"observe": "allowed"}}, "accounting": {"hosts": ["accounting:80"], "terms": {"observe": "allowed"}}}}, open(os.path.join(d, "dep.json"), "w"))
     out = os.path.join(d, "model.json")
     r = subprocess.run([OPTUM, "model", os.path.join(d, "code"), "--recordings", os.path.join(d, "rec"), "--deployment", os.path.join(d, "dep.json"),
                         "-f", "json", "-o", out], capture_output=True, text=True)

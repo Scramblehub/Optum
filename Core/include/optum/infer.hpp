@@ -56,7 +56,8 @@ struct InferOptions {
   // itself (renewals, retries, automations), which never show in the company's traffic
   std::filesystem::path events;
   // optional: the deployment (parsed). A system whose terms (docs/plans/ip-clean-room.md) don't allow
-  // observing it ("observe": "forbidden" or "unclear") has its recordings withheld, named in `withheld`.
+  // observing it (only "observe": "allowed" lets it be: forbidden, unclear, no terms recorded, or not
+  // in the deployment at all) has its recordings withheld, named in `withheld`.
   nlohmann::json deployment;
   std::vector<std::string>* withheld = nullptr;
 };

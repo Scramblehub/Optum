@@ -1308,10 +1308,11 @@ std::map<std::string, std::vector<json>> load_recordings(const InferOptions& opt
     }
     note_skipped_lines(f, skipped, first_skipped);
   }
-  // The terms: a system that may not be observed is learned nothing from.
+  // The terms: a system that may not be observed is learned nothing from. Only "allowed" lets it be:
+  // forbidden, unclear, or no terms recorded (nobody has read them yet) withhold it.
   if (opts.deployment.is_object())
     for (auto it = by_tool.begin(); it != by_tool.end();) {
-      if (terms_for(opts.deployment, it->first, "observe") == "forbidden") {
+      if (terms_for(opts.deployment, it->first, "observe") != "allowed") {
         if (opts.withheld) opts.withheld->push_back(it->first);
         it = by_tool.erase(it);
       } else {

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """optum access-plan (docs/plans/access-and-permissions.md, item 2): the access Optum asks for, per phase,
 from the deployment and the stage's generated services. On the test company's orders service: seven
-phases, one identity each; observing leaves out a system whose terms forbid it and names those with
-none recorded; retired systems get nothing; the switch is on what runs the target, with two
+phases, one identity each; observing leaves out a system whose terms forbid it, and one with none
+recorded (fail closed), saying which; retired systems get nothing; the switch is on what runs the target, with two
 approvals because it writes a regulated record; each run account has exactly the operations its plan
 and answers use (the tax lookup a read, the partner create a write), nothing else on the system; and
 the plan says it is a proposal. A service whose target nothing in the deployment runs is named.
@@ -23,6 +23,7 @@ check = lambda cond, what: cond or fails.append(what)  # noqa: E731
 dep = json.load(open(os.path.join(ROOT, "testco", "deployment.json")))
 dep["systems"]["marketing"]["terms"] = {"observe": "forbidden", "export": "allowed", "probe": "forbidden"}
 dep["systems"]["shop"]["terms"] = {"observe": "allowed", "export": "allowed", "probe": "forbidden"}
+del dep["systems"]["crm"]["terms"]  # nobody has read its terms: it isn't observed either (fail closed)
 
 with tempfile.TemporaryDirectory() as d:
     depf = os.path.join(d, "deployment.json")
@@ -37,9 +38,10 @@ with tempfile.TemporaryDirectory() as d:
     check(p.get("status", "").startswith("proposed") and "creates no identity" in p["status"], "a proposal: Optum creates nothing")
 
     observed = {g["system"] for g in ph["observe"]["grants"]}
-    check("marketing" not in observed and p.get("withheld") == ["marketing"], f"terms forbid observing marketing: left out: {observed}")
+    check("marketing" not in observed and "crm" not in observed and sorted(p.get("withheld", [])) == ["crm", "marketing"],
+          f"terms forbid observing marketing, and crm's aren't recorded: both left out: {observed} {p.get('withheld')}")
     check("shop" in observed and not any("for shop" in n for n in ph["observe"]["notes"]), "shop's terms allow it")
-    check(any("no terms recorded for crm" in n for n in ph["observe"]["notes"]), "systems with no terms are named")
+    check(any(n.startswith("left out: crm (no terms recorded") for n in ph["observe"]["notes"]), "a system with no terms recorded is left out, and why")
     check(not observed & {"automation", "hooks", "sheets", "forms"}, f"retired systems get nothing: {observed}")
     check(ph["analyse"]["grants"] == [] and "no network" in ph["analyse"]["notes"][0], "analysis: no network")
     check({g["system"] for g in ph["rehearse"]["grants"]} == {"accounting", "shop"}, f"rehearse: what the stage touches: {ph['rehearse']['grants']}")
