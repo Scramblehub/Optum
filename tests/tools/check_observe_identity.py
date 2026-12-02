@@ -19,15 +19,21 @@ fails = []
 check = lambda c, w: c or fails.append(w)  # noqa: E731
 with tempfile.TemporaryDirectory() as d:
     script = os.path.join(d, "crm_like.py")
-    open(script, "w").write("import time\ntime.sleep(10)\n")
+    open(script, "w").write("import time\ntime.sleep(120)\n")  # killed when done; long enough for a slow (sanitizer) build under load
     shell = subprocess.Popen(["sh", "-c", f"{sys.executable} {script} --token SECRET-VALUE; true"], stderr=subprocess.DEVNULL)
     try:
         pid = None
-        for _ in range(50):
+        # The shell's child once it is the script (under load, pgrep can find it forked but not yet
+        # exec'd: still a copy of the shell, its identity not the script's).
+        for _ in range(100):
             out = subprocess.run(["pgrep", "-P", str(shell.pid)], capture_output=True, text=True).stdout.split()
             if out:
-                pid = out[0]
-                break
+                try:
+                    if script.encode() in open(f"/proc/{out[0]}/cmdline", "rb").read():
+                        pid = out[0]
+                        break
+                except OSError:
+                    pass
             time.sleep(0.1)
         check(pid, "the script started")
         r = subprocess.run([OBS, "--identify", pid or "0"], capture_output=True, text=True)
@@ -42,7 +48,7 @@ with tempfile.TemporaryDirectory() as d:
     check(len(ident.get("exe_build_id", "")) >= 16, f"the interpreter's build-id: {ident.get('exe_build_id')}")
     if os.path.isdir("/var/lib/dpkg/info") and subprocess.run(["dpkg", "-S", exe], capture_output=True).returncode == 0:
         check(ident.get("package", "").startswith("python3"), f"the interpreter's package: {ident.get('package')}")
-    check(ident.get("started_by", [None])[0] in ("sh", "dash", "bash"), f"started by the shell: {ident.get('started_by')}")
+    check((ident.get("started_by") or [None])[0] in ("sh", "dash", "bash"), f"started by the shell: {ident.get('started_by')}")
     check("SECRET-VALUE" not in r.stdout, "the command line's secret isn't recorded")
 # The files the TLS probes would go on: Node's own binary (it exports OpenSSL), a Python's libssl once
 # it imports ssl, nothing for a Python that doesn't.
