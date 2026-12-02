@@ -71,14 +71,17 @@ bool path_matches(const std::string& code, const std::string& plan) {
 ojson gate(const GateInputs& in) {
   const bool js = fs::exists(in.service / "service.js");
   const fs::path code_file = in.service / (js ? "service.js" : "service.py");
-  if (!fs::exists(code_file) || !fs::exists(in.service / "plan.json")) throw IrError(in.service.string() + ": not a generated service (no service file or plan.json)");
+  const bool feature = !fs::exists(in.service / "plan.json") && fs::exists(in.service / "feature.json");
+  if (!fs::exists(code_file) || (!feature && !fs::exists(in.service / "plan.json")))
+    throw IrError(in.service.string() + ": not a generated service or a feature service (no service file, plan.json or feature.json)");
   const std::string code = read_all(code_file);
-  const json plan = json::parse(read_all(in.service / "plan.json"));
+  const json plan = feature ? json{{"steps", json::array()}} : json::parse(read_all(in.service / "plan.json"));
   ojson checks = ojson::array();
+  const std::string no_plan = "a feature service has no plan: built by people (feature.json)";
 
   // plan and provenance: from the provenance report.
   ProvenanceInputs pi{in.service, in.stores, in.allowed_licences};
-  const ojson prov = provenance(pi);
+  const ojson prov = feature ? ojson{{"findings", ojson::array()}, {"plan", "none (a feature service)"}} : provenance(pi);
   ojson plan_f = ojson::array(), prov_f = ojson::array();
   for (const auto& f : prov["findings"]) {
     const std::string k = f["finding"].get<std::string>();
@@ -91,7 +94,7 @@ ojson gate(const GateInputs& in) {
   for (auto it = std::sregex_iterator(code.begin(), code.end(), step_in_code); it != std::sregex_iterator(); ++it) in_code.insert(std::stol((*it)[1]));
   for (const long n : in_code)
     if (!steps.count(n)) plan_f.push_back({{"finding", "code for no plan step"}, {"step", n}});
-  checks.push_back(check("plan", "every plan step in the code, and nothing the plan doesn't have", plan_f));
+  checks.push_back(check("plan", "every plan step in the code, and nothing the plan doesn't have", plan_f, feature ? no_plan : ""));
 
   // contracts: every write to a system is a plan step's operation.
   std::vector<std::pair<std::string, std::string>> plan_ops;  // method, path
@@ -115,7 +118,7 @@ ojson gate(const GateInputs& in) {
                               {"why", "a write no plan step has: the old glue never made it"}});
     }
   }
-  checks.push_back(check("contracts", "every write the code makes is one the plan has", contract_f));
+  checks.push_back(check("contracts", "every write the code makes is one the plan has", contract_f, feature ? no_plan : ""));
 
   // standards: the platform's idempotency, audit, transactions; migrations reversible.
   ojson std_f = ojson::array();
@@ -139,7 +142,7 @@ ojson gate(const GateInputs& in) {
   for (const auto& e : fs::recursive_directory_iterator(in.service)) {
     if (!e.is_regular_file()) continue;
     const std::string name = e.path().filename().string();
-    if (name == "plan.json" || name == "answers.json" || name == "polish.jsonl") continue;  // the plan names fields, not people
+    if (name == "plan.json" || name == "answers.json" || name == "polish.jsonl" || name == "feature.json") continue;  // the plan names fields, not people
     const std::string ext = e.path().extension().string();
     if (ext != ".py" && ext != ".js" && ext != ".json" && ext != ".jsonl" && ext != ".sql" && ext != ".csv") continue;
     std::ifstream f(e.path());
@@ -183,7 +186,7 @@ ojson gate(const GateInputs& in) {
     checks.push_back(check("syntax", "the language's compiler reads every file", syn, syn.empty() ? not_run : ""));
   }
 
-  checks.push_back(check("provenance", "every store entry's origin and licence known; no vendor text across the wall", prov_f));
+  checks.push_back(check("provenance", "every store entry's origin and licence known; no vendor text across the wall", prov_f, feature ? no_plan : ""));
 
   // replay: the report, when given.
   if (in.replay_report.empty()) {
