@@ -30,6 +30,9 @@ else
   BT=$!
   sleep 12
 fi
+# The converter: the C++ core's (optum made-by) with the C++ observer; the Python prototype's with bpftrace.
+CONVERT="python3 Core/observe/made_by/made_by_to_trace.py"
+[ -z "${MADE_BY_OBSERVER:-}" ] || CONVERT="${OPTUM:-build/release/Core/optum} made-by"
 cd "$W"
 PIDS=""
 case $CASE in
@@ -59,7 +62,7 @@ wait $BT 2>/dev/null || true
 cd - > /dev/null
 OPTUM=${OPTUM:-$HOME/optum/build/release/Core/optum}
 "$OPTUM" graph "$F" -q -o "$W/graph.json"
-python3 Core/observe/made_by/made_by_to_trace.py "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json"
+$CONVERT "$W/out.json" --root "$F" --v8-logs "$W" --graph "$W/graph.json" -o "$W/edges.json"
 cp "$W/edges.json" "${EDGES_OUT:-/dev/null}" 2>/dev/null || true
 python3 - "$W/edges.json" "$F/expected.json" "$CASE" <<'PY'
 import json, sys
