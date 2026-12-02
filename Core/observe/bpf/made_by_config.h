@@ -4,7 +4,8 @@
 
 struct config {
   unsigned int py_tstate_cframe, py_cframe_current, py_frame_code, py_frame_prev, py_frame_owner,
-               py_code_qualname, py_code_filename, py_unicode_data, py_tstate_context;
+               py_code_qualname, py_code_filename, py_unicode_data, py_tstate_context,
+               py_call_soon_context;  // asyncio: call_soon's `context` argument in its frame
 };
 
 // One Node build's V8 offsets (its own v8dbg_* metadata): js_builds[i], i the uprobes' cookie.

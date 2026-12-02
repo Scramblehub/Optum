@@ -95,13 +95,22 @@ def from_observer(d, maps, printfs):
             cs[f"{pid},{d['tid']},{fd},{i}"] = f
         if d.get("handle"):
             maps.setdefault("@fdhandle", {})[f"{pid},{fd}"] = d["handle"]
+    elif k == "made_by.tls":
+        pid, ns = d["pid"], d["ns"]
+        if d["failed"]:
+            maps.setdefault("@sslfail", {})[f"{pid},{ns}"] = 1
+        else:
+            maps.setdefault("@sslfd", {})[f"{pid},{ns}"] = d["fd"]
+            maps.setdefault("@ssltup", {})[f"{pid},{ns}"] = [*d["local"], *d["remote"]]
     elif k == "made_by.stack":
         pid, tid, ns, key = d["pid"], d["tid"], d["ns"], d["key"]
-        name = {"handle": "@hstack", "url": "@ustack", "ref": "@rstack"}.get(d["at"])
+        name = {"handle": "@hstack", "url": "@ustack", "ref": "@rstack", "task": "@tstack"}.get(d["at"])
         if not name:
             return
         if d["at"] == "ref":
             maps.setdefault("@refh", {})[f"{pid},{ns}"] = key
+        if d["at"] == "task":
+            maps.setdefault("@tctx", {})[f"{pid},{ns}"] = key
         k2 = key if d["at"] == "handle" else ns
         for i, f in enumerate(d["stack"]):
             maps.setdefault(name, {})[f"{pid},{tid},{k2},{i}"] = f

@@ -730,6 +730,7 @@ int main(int argc, char** argv) {
     if (here == 0 && !quiet) std::cerr << "optum-observe: couldn't probe OpenSSL in " << lib << "\n";
     if (here > 0) std::cerr << "optum-observe: TLS probes on " << lib << "\n";
   };
+  const std::vector<std::string> all_libssl = libssl;
   if (!layer1) libssl.clear();
   for (const auto& lib : libssl) attach_tls(lib, false);
   probe_tls_of = [&](pid_t pid) {
@@ -766,6 +767,7 @@ int main(int argc, char** argv) {
     mo.python = python.empty() ? std::vector<std::string>{"/usr/bin/python3.12"} : python;
     mo.node = node;
     mo.php = php;
+    mo.libssl = all_libssl;
     if (!optum_observe::made_by_start(mo, &rb)) return 1;
   }
   if (selftest_mode) {

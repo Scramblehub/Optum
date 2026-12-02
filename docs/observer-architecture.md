@@ -71,12 +71,15 @@ live JavaScript-to-C++ entry; V8's offsets read from the binary's own ELF symbol
 uprobe cookie, so different Node builds can run side by side), with the stacks at socket-handle
 creation, URL parse (fetch) and keep-alive reuse (uv_ref); PHP's executor frames (`--php FILE`,
 each build's offsets from `php_offsets.py`, its request-startup probe carrying the build as cookie),
-with class, function and file names and each write's request number. Fixtures with the C++
-observer: `check_made_by.sh` 5 of 5; `check_made_by_more.sh` keepalive 3 of 3, fetch 3 of 3, preload
-3 of 3; `check_made_by_php.sh` 6 of 6.
+with class, function and file names and each write's request number; TLS (`SSL_write` and
+`SSL_write_ex` in each `--libssl` and each Node binary, the ciphertext's write naming the
+descriptor; a write that failed before the handshake reported as such); Python asyncio (the stack
+at each `call_soon` made by `create_task`, keyed by the task's context). Every bpftrace part is now
+in the C++ observer. Fixtures with it: `check_made_by.sh` 5 of 5; `check_made_by_more.sh` keepalive
+3 of 3, tls 5 of 5, asyncio 6 of 6, fetch 3 of 3, preload 3 of 3; `check_made_by_php.sh` 6 of 6.
 Stack walks run as `bpf_loop` callbacks into a per-CPU scratch space (verified once, whatever their
-length), with each runtime's offsets passed in by the loader, never compiled in. Next: TLS and
-asyncio.
+length), with each runtime's offsets passed in by the loader, never compiled in. Next: the test
+company with the C++ observer, then the converter in C++.
 Not covered: TLS libraries other than OpenSSL, statically linked or bundled OpenSSL, HTTP/2 inside TLS,
 Node requests queued behind `maxSockets`.
 

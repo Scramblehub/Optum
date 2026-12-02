@@ -11,6 +11,11 @@
 //           php_request_startup): the call frames, user functions only; without opcache a request's
 //           functions are freed at its end, so each frame carries the request's number in its top 16
 //           bits, and names are kept per process, request and function
+//   TLS     OpenSSL's SSL_write and SSL_write_ex (the system's libssl, Node's own): the plaintext, with
+//           the stack as for a socket write; the next write of ciphertext on that thread, to a
+//           connected IPv4 socket, gives the record's descriptor and connection (made_by.tls)
+//   asyncio each BaseEventLoop.call_soon made by create_task: the creator's stack, keyed by the new
+//           task's contextvars Context, which is the thread's context whenever the task runs
 //   Node    the frame-pointer walk, frames whose function has bytecode (SharedFunctionInfos, named by
 //           the converter from V8's code log), from the innermost JavaScript-to-C++ entry still live
 //           (else rbp): V8's own frames always chain, the C++ below may not (Alpine's musl build)
@@ -33,8 +38,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define NAME_LEN 128
 #define FILE_LEN 256
 
-enum mb_kind { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4 };
-enum mb_at { AT_HANDLE = 1, AT_URL = 2, AT_REF = 3 };
+enum mb_kind { MB_WRITE = 1, MB_CONNECT = 2, MB_NAME = 3, MB_STACK = 4, MB_TLS = 5 };
+enum mb_at { AT_HANDLE = 1, AT_URL = 2, AT_REF = 3, AT_TASK = 4 };
 enum mb_lang { L_NONE = 0, L_PY = 1, L_JS = 2, L_PHP = 3 };
 
 struct mb_write {
@@ -43,7 +48,7 @@ struct mb_write {
   __u32 la, ra;                // local and remote IPv4 address, as the kernel keeps them
   __u16 lp, rp;                // local and remote port
   __u32 nframes, nbytes;
-  __u32 build, pad;            // the runtime build's index (PHP, Node), its probes' cookie
+  __u32 build, tls;            // the runtime build's index (PHP, Node), its probes' cookie; 1: SSL_write's plaintext
   __u64 frames[FRAMES];
   __u8 bytes[BYTES];
 };
@@ -55,6 +60,16 @@ struct mb_connect {
   __u16 port, pad;
   __u32 nframes, pad2;
   __u64 frames[FRAMES];
+};
+
+// A TLS record's connection (its ciphertext's write), or its failure (SSL_write wrote nothing: Node
+// calls it before the handshake is done, and again after).
+struct mb_tls {
+  __u32 kind, pid;
+  __u64 ns, fd;                // ns: the record's
+  __u32 la, ra;
+  __u16 lp, rp;
+  __u32 failed;
 };
 
 // A stack recorded away from a write (enum mb_at), keyed by what joins it to one later.
@@ -155,6 +170,34 @@ struct {
   __type(value, __u8);
 } named SEC(".maps");
 
+// TLS: the record waiting for its ciphertext's write, and the one whose SSL_write hasn't returned.
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);
+  __type(value, __u64);
+} ssl_pend SEC(".maps");
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);
+  __type(value, __u64);
+} ssl_cur SEC(".maps");
+
+// asyncio: per code object, 1 when it is the one looked for, 2 when not.
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 262144);
+  __type(key, __u64);
+  __type(value, __u8);
+} py_is_call_soon SEC(".maps");
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 262144);
+  __type(key, __u64);
+  __type(value, __u8);
+} py_is_create_task SEC(".maps");
+
 struct {
   __uint(type, BPF_MAP_TYPE_ARRAY);
   __uint(max_entries, PHP_BUILDS);
@@ -204,12 +247,40 @@ static __always_inline __u64 rd(__u64 addr) {
 
 // ---------------------------------------------------------------------------------------- Python
 
+// Whether a code object's qualified name is want (len bytes, its terminating zero included); cached.
+static __always_inline int py_named(void* cache, __u64 code, const char* want, int len) {
+  __u8* c = bpf_map_lookup_elem(cache, &code);
+  if (c) return *c == 1;
+  char got[32] = {};
+  bpf_probe_read_user_str(got, sizeof(got), (const void*)(rd(code + cfg.py_code_qualname) + cfg.py_unicode_data));
+  __u8 v = 1;
+  for (int i = 0; i < 32; i++) {
+    if (i >= len) break;
+    if (got[i] != want[i]) {
+      v = 2;
+      break;
+    }
+  }
+  bpf_map_update_elem(cache, &code, &v, BPF_ANY);
+  return v == 1;
+}
+
+static __always_inline void record_stack(struct pt_regs* ctx, __u32 at, __u64 key);
+
 SEC("uprobe")
-int BPF_UPROBE(py_eval, void* tstate) {
+int BPF_UPROBE(py_eval, void* tstate, void* frame) {
   if (!in_scope()) return 0;
   __u64 id = bpf_get_current_pid_tgid();
   __u64 ts = (__u64)tstate;
   bpf_map_update_elem(&py_tstate, &id, &ts, BPF_ANY);
+  // asyncio: every task starts with loop.call_soon(its first step, context=its context), called (from
+  // C) by create_task while the frame that asked for the task is still the thread's current one.
+  __u64 code = rd((__u64)frame + cfg.py_frame_code);
+  if (!code || !py_named(&py_is_call_soon, code, "BaseEventLoop.call_soon", 24)) return 0;
+  __u64 caller = rd(rd(ts + cfg.py_tstate_cframe) + cfg.py_cframe_current);
+  __u64 ccode = caller ? rd(caller + cfg.py_frame_code) : 0;
+  if (!ccode || !py_named(&py_is_create_task, ccode, "BaseEventLoop.create_task", 26)) return 0;
+  record_stack(ctx, AT_TASK, rd((__u64)frame + cfg.py_call_soon_context));
   return 0;
 }
 
@@ -436,8 +507,47 @@ static __always_inline struct sock* sock_of(__u64 fd) {
   return s ? BPF_CORE_READ(s, sk) : 0;
 }
 
+// The ciphertext of the SSL_write just before on this thread: its descriptor and connection.
+static __always_inline void tls_link(__u64 fd) {
+  __u64 id = bpf_get_current_pid_tgid();
+  __u64* ns = bpf_map_lookup_elem(&ssl_pend, &id);
+  if (!ns) return;
+  struct sock* sk = sock_of(fd);
+  if (!sk || BPF_CORE_READ(sk, __sk_common.skc_family) != 2 || !BPF_CORE_READ(sk, __sk_common.skc_daddr)) return;
+  struct mb_tls* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
+  if (!e) {
+    count(0);
+    return;
+  }
+  e->kind = MB_TLS;
+  e->pid = id >> 32;
+  e->ns = *ns;
+  e->fd = fd;
+  e->la = BPF_CORE_READ(sk, __sk_common.skc_rcv_saddr);
+  e->lp = BPF_CORE_READ(sk, __sk_common.skc_num);
+  e->ra = BPF_CORE_READ(sk, __sk_common.skc_daddr);
+  e->rp = __builtin_bswap16(BPF_CORE_READ(sk, __sk_common.skc_dport));
+  e->failed = 0;
+  bpf_ringbuf_submit(e, 0);
+  bpf_map_delete_elem(&ssl_pend, &id);
+}
+
+// Which kind of message a buffer starts: 1 HTTP request, 2 Postgres, 3 HTTP response, 4 MySQL command
+// (on port 3306 only, checked by the caller), 5 the Node preload's marker; 0 none.
+static __always_inline int message_kind(const __u8* b) {
+  if ((b[0] == 'G' && b[1] == 'E') || (b[0] == 'P' && (b[1] == 'O' || b[1] == 'U' || b[1] == 'A')) ||
+      (b[0] == 'D' && b[1] == 'E') || (b[0] == 'H' && b[1] == 'E') || (b[0] == 'O' && b[1] == 'P' && b[3] != 'U'))
+    return 1;
+  if ((b[0] == 'Q' || b[0] == 'P') && b[1] == 0) return 2;
+  if (b[0] == 'H' && b[1] == 'T') return 3;
+  if (b[0] == 'O' && b[1] == 'P' && b[3] == 'U' && b[5] == '-') return 5;
+  if (b[3] == 0 && (b[4] == 3 || b[4] == 22)) return 4;
+  return 0;
+}
+
 static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len, __u64 fp, __u64 sp) {
   if (!buf || len == 0) return;
+  tls_link(fd);
   __u8 b[6] = {};
   bpf_probe_read_user(b, sizeof(b), (const void*)buf);
   // An HTTP request (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS), a Postgres query ('Q') or parse
@@ -485,7 +595,7 @@ static __always_inline void on_write(__u64 fd, __u64 buf, __u64 len, __u64 fp, _
   e->lang = wh.lang;
   e->ctx = wh.ctx;
   e->build = wh.build;
-  e->pad = 0;
+  e->tls = 0;
   e->nframes = nframes;
   copy_frames(e->frames, nframes);
   bpf_ringbuf_submit(e, 0);
@@ -693,5 +803,72 @@ int php_request(struct pt_regs* ctx) {
   pp->eg = base + o->executor_globals + o->eg_current_execute_data;
   pp->build = b;
   pp->req = pp->req + 1;
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------- TLS
+
+// SSL_write(ssl, buf, num) and SSL_write_ex(ssl, buf, num, &written): the plaintext.
+SEC("uprobe")
+int ssl_write(struct pt_regs* ctx) {
+  if (!in_scope()) return 0;
+  __u64 buf = PT_REGS_PARM2(ctx), len = PT_REGS_PARM3(ctx);
+  if (!buf || !len) return 0;
+  __u8 b[6] = {};
+  bpf_probe_read_user(b, sizeof(b), (const void*)buf);
+  int k = message_kind(b);
+  if (k != 1 && k != 2 && k != 3) return 0;
+  __u64 id = bpf_get_current_pid_tgid();
+  struct who wh = {};
+  __u32 nframes = stack_of(id >> 32, PT_REGS_FP(ctx), PT_REGS_SP(ctx), &wh);
+  struct mb_write* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
+  if (!e) {
+    count(0);
+    return 0;
+  }
+  e->kind = MB_WRITE;
+  e->pid = id >> 32;
+  e->tid = (__u32)id;
+  e->ns = bpf_ktime_get_ns();
+  e->fd = 0;  // the ciphertext's write gives it (MB_TLS)
+  e->la = e->ra = 0;
+  e->lp = e->rp = 0;
+  __u32 n = len < BYTES ? (__u32)len : BYTES;
+  if (n > BYTES) n = BYTES;
+  e->nbytes = bpf_probe_read_user(e->bytes, n, (const void*)buf) == 0 ? n : 0;
+  e->lang = wh.lang;
+  e->ctx = wh.ctx;
+  e->build = wh.build;
+  e->tls = 1;
+  e->nframes = nframes;
+  copy_frames(e->frames, nframes);
+  __u64 ns = e->ns;
+  bpf_ringbuf_submit(e, 0);
+  bpf_map_update_elem(&ssl_pend, &id, &ns, BPF_ANY);
+  bpf_map_update_elem(&ssl_cur, &id, &ns, BPF_ANY);
+  count(1);
+  return 0;
+}
+
+SEC("uretprobe")
+int ssl_write_ret(struct pt_regs* ctx) {
+  __u64 id = bpf_get_current_pid_tgid();
+  __u64* ns = bpf_map_lookup_elem(&ssl_cur, &id);
+  if (!ns) return 0;
+  if ((int)PT_REGS_RC(ctx) <= 0) {
+    struct mb_tls* e = bpf_ringbuf_reserve(&mb_events, sizeof(*e), 0);
+    if (e) {
+      e->kind = MB_TLS;
+      e->pid = id >> 32;
+      e->ns = *ns;
+      e->fd = 0;
+      e->la = e->ra = 0;
+      e->lp = e->rp = 0;
+      e->failed = 1;
+      bpf_ringbuf_submit(e, 0);
+    }
+    bpf_map_delete_elem(&ssl_pend, &id);
+  }
+  bpf_map_delete_elem(&ssl_cur, &id);
   return 0;
 }
