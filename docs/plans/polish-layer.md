@@ -160,7 +160,7 @@ anything like it, it's a feature service. The classing is shown to the customer 
 | `optum mcp` | the read, test and write tools above, scoped to one stack and one working branch, every call audited; in the C++ core like the rest of the analysis. Built: `optum mcp setup` and `optum mcp polish` (files, read, gate, test, write to the working branch with its reason and the service's polish.jsonl, changes). Not yet: the replay and drills as tools, the regulated-logic rule (two approvals) |
 | a polish session summary | what changed, why, and its tests, kept with the stack. **Built (2026-12-02):** `optum mcp polish`'s `summary` writes POLISH-SUMMARY.md (each change and why, the gate, the structure check) and commits it to the working branch |
 | the feature-service template | the platform standards and hooks, for services built by people |
-| classing a request | existing step, or no evidence: searched across the workflows |
+| classing a request | existing step, or no evidence: searched across the workflows. **Built (2026-12-02):** `optum class-request TEXT --model M --service S...`: two words or more in common with a step, a change to it; one, unclear (a person decides); none, a feature service; the closest steps and every workflow searched shown |
 
 ## Decisions for you
 

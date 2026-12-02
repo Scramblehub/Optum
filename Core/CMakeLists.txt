@@ -54,6 +54,7 @@ add_library(optum_core
   src/structure.cpp
   src/access_plan.cpp
   src/monitors.cpp
+  src/class_request.cpp
   src/provenance.cpp
   src/suite.cpp
   src/serve.cpp

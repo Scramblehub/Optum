@@ -39,6 +39,7 @@
 #include "optum/structure.hpp"
 #include "optum/access_plan.hpp"
 #include "optum/monitors.hpp"
+#include "optum/class_request.hpp"
 #include "optum/provenance.hpp"
 #include "optum/discover.hpp"
 #include "optum/ledger.hpp"
@@ -836,6 +837,18 @@ int main(int argc, char** argv) {
   mcp_polish_cmd->add_option("--as", mcp_actor, "Who the session is for, by role")->required();
   mcp_cmd->require_subcommand(1);
 
+  std::string cr_request, cr_model, cr_format = "md";
+  std::vector<std::string> cr_services;
+  auto* cr_cmd = app.add_subcommand("class-request", "Class a change the customer asks for: a change to an existing step, or a feature service, with the evidence");
+  cr_cmd->footer(
+      "Example: optum class-request \"add the customer's phone number to the invoice\" --model model.json --service generated/orders\n"
+      "Shown to the customer with the workflows searched, never decided silently (docs/plans/polish-layer.md §4).");
+  cr_cmd->add_option("request", cr_request, "The change asked for, in the customer's words")->required();
+  cr_cmd->add_option("--model", cr_model, "optum model -f json: its workflows");
+  cr_cmd->add_option("--service", cr_services, "A generated service: its plan's steps and fields (repeatable)");
+  cr_cmd->add_option("-f,--format", cr_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  cr_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string mon_specs, mon_format = "md";
   std::vector<std::string> mon_services;
   auto* mon_cmd = app.add_subcommand("monitors", "Proposed monitors for generated services, each threshold with its evidence");
@@ -1545,6 +1558,23 @@ int main(int argc, char** argv) {
       server.subject = mcp_answers;
       optum::mcp_serve(server, std::cin, std::cout);
       return 0;
+    }
+    if (*cr_cmd) {
+      optum::ClassRequestInputs ci;
+      ci.request = cr_request;
+      if (!cr_model.empty()) {
+        std::ifstream mf(cr_model);
+        if (!mf) throw optum::IrError(cr_model + ": cannot open");
+        ci.model = nlohmann::json::parse(mf);
+      } else {
+        ci.model = nlohmann::json::object();
+      }
+      for (const auto& sv : cr_services) {
+        require_exists(sv, "folder");
+        ci.services.push_back(sv);
+      }
+      const auto r = optum::class_request(ci);
+      return write_text(cr_format == "json" ? r.dump(1) + "\n" : optum::class_request_markdown(r), out_path);
     }
     if (*mon_cmd) {
       optum::MonitorsInputs mi;
