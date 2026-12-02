@@ -91,8 +91,9 @@ there's one place to check and test them:
     justifies it, and `marked_by` with their role;
   - `optum answers` checks the file, and `optum bridges --answers` shows each edit's effect on the
     recordings before anyone confirms it.
-- **The Workshop's MCP tools** (to build, with `optum mcp`): `bridge`, `join`, `divide`, `merge`,
-  and `preview`. Each tool:
+- **The Workshop's MCP tools** (`optum mcp setup --answers F --recordings R --audit A --as ROLE`, an
+  MCP server on stdio): `bridge`, `join`, `divide`, `merge`, and `preview`. Each call goes in the
+  audit chain. Each tool:
   - writes a *proposed* edit, citing the answer it comes from;
   - returns the same evidence and warnings;
   - leaves confirming to a person.
