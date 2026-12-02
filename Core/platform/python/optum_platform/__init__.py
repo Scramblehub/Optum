@@ -16,7 +16,8 @@ service, and each standard is proved by a drill (testco/platform_drills.py).
         ...
     else:
         ...do the work (each external effect checks first)...
-        claim.finish({"invoice": 7})
+        claim.finish({"invoice": 7})    # refused (ClaimLost) if another worker took the claim over
+                                        # meanwhile; claim.renew() keeps a long job's lease
     p.revert(seq, "ana", "wrong total")           # undo one audited change to a row (if the row is still as it left it)
     p.apply_retention("retention.json", "ana", dry_run=True)   # what the declared retention would delete
 
@@ -46,6 +47,9 @@ create table if not exists platform_people (
 create table if not exists platform_idempotency (
   key text primary key, state text not null check (state in ('started', 'done')),
   started_at timestamptz not null default now(), finished_at timestamptz, result jsonb);
+-- The claim's generation (a fencing token): a takeover raises it, and only the holder of the current
+-- generation can finish, release or renew the claim.
+alter table platform_idempotency add column if not exists generation bigint not null default 1;
 """
 # An email anywhere in an audit entry becomes the person's reference (person:<16 hex>), kept in
 # platform_people; forgetting the person deletes that row, so the hash-chained audit, which can't be
@@ -205,27 +209,53 @@ class Tx:
         return entry
 
 
+class ClaimLost(Exception):
+    """The claim was taken over (its lease ran out): another worker holds the key now, and this one's
+    finish is refused, so its result doesn't overwrite the holder's."""
+
+
 class Claim:
-    def __init__(self, platform, key, actor, state, result=None):
+    def __init__(self, platform, key, actor, state, result=None, generation=None):
         self.platform, self.key, self.actor = platform, key, actor
         self.mine = state == "mine"
         self.busy = state == "busy"
         self.done = state == "done"
         self.result = result
+        self.generation = generation  # the fencing token: only this generation's holder may finish
 
-    def finish(self, result):
-        """The work is done: later duplicates get this result instead of doing it again."""
+    def finish(self, result, also=None):
+        """The work is done: later duplicates get this result instead of doing it again. also(tx), if
+        given, runs in the same transaction (the service's own record of the case): if the claim was
+        taken over, neither lands and ClaimLost is raised."""
         with self.platform.transaction(self.actor) as tx:
-            tx.execute("update platform_idempotency set state = 'done', finished_at = now(), result = %s where key = %s",
-                       (json.dumps(result), self.key))
-            tx.audit("idempotent_done", self.key, before="started", after="done", result=result)
-
+            got = tx.execute("update platform_idempotency set state = 'done', finished_at = now(), result = %s "
+                             "where key = %s and state = 'started' and generation = %s returning key",
+                             (json.dumps(result), self.key, self.generation)).fetchone()
+            if not got:
+                raise ClaimLost(f"{self.key}: taken over (generation {self.generation} is no longer the holder): not finished")
+            if also:
+                also(tx)
+            tx.audit("idempotent_done", self.key, before="started", after="done", result=result, generation=self.generation)
 
     def release(self, reason):
-        """The work failed: free the key so the sender's retry can do it (each effect checks first)."""
+        """The work failed: free the key so the sender's retry can do it (each effect checks first).
+        Only the current holder's release frees it: a worker whose claim was taken over frees nothing."""
         with self.platform.transaction(self.actor) as tx:
-            tx.execute("delete from platform_idempotency where key = %s and state = 'started'", (self.key,))
-            tx.audit("idempotent_release", self.key, before="started", after=None, reason=reason)
+            got = tx.execute("delete from platform_idempotency where key = %s and state = 'started' and generation = %s returning key",
+                             (self.key, self.generation)).fetchone()
+            if got:
+                tx.audit("idempotent_release", self.key, before="started", after=None, reason=reason, generation=self.generation)
+            else:
+                tx.audit("idempotent_release_lost", self.key, before=None, after=None, reason=reason, generation=self.generation)
+
+    def renew(self):
+        """Still working: restart the lease, so the claim isn't taken over as stale. ClaimLost if it
+        already was."""
+        with self.platform.transaction(self.actor) as tx:
+            got = tx.execute("update platform_idempotency set started_at = now() where key = %s and state = 'started' "
+                             "and generation = %s returning key", (self.key, self.generation)).fetchone()
+            if not got:
+                raise ClaimLost(f"{self.key}: taken over (generation {self.generation} is no longer the holder)")
 
 
 class Platform:
@@ -255,19 +285,21 @@ class Platform:
         doing it now (tell the sender to retry); done: it was done (result is what happened)."""
         with self.transaction(actor) as tx:
             got = tx.execute("insert into platform_idempotency (key, state) values (%s, 'started') "
-                             "on conflict (key) do nothing returning key", (key,)).fetchone()
+                             "on conflict (key) do nothing returning generation", (key,)).fetchone()
             if got:
-                tx.audit("idempotent_claim", key, before=None, after="started")
-                return Claim(self, key, actor, "mine")
+                tx.audit("idempotent_claim", key, before=None, after="started", generation=got[0])
+                return Claim(self, key, actor, "mine", generation=got[0])
             state, result, stale = tx.execute(
                 "select state, result, started_at < now() - make_interval(secs => %s) from platform_idempotency "
                 "where key = %s for update", (LEASE_SECONDS, key)).fetchone()
             if state == "done":
                 return Claim(self, key, actor, "done", result)
-            if stale:  # its holder died mid-work: take it over (each effect checks first, so redoing is safe)
-                tx.execute("update platform_idempotency set started_at = now() where key = %s", (key,))
-                tx.audit("idempotent_takeover", key, before="started (stale)", after="started")
-                return Claim(self, key, actor, "mine")
+            if stale:  # its holder died mid-work: take it over (each effect checks first, so redoing is safe);
+                # the new generation fences the old holder out, should it still be alive
+                gen = tx.execute("update platform_idempotency set started_at = now(), generation = generation + 1 "
+                                 "where key = %s returning generation", (key,)).fetchone()[0]
+                tx.audit("idempotent_takeover", key, before="started (stale)", after="started", generation=gen)
+                return Claim(self, key, actor, "mine", generation=gen)
             return Claim(self, key, actor, "busy")
 
     # ------------------------------------------------------------------ migrations

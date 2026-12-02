@@ -282,6 +282,8 @@ if(Python3_FOUND)
   add_test(NAME mcp_polish COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_mcp_polish.py $<TARGET_FILE:optum>)
   add_test(NAME gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_gate.py $<TARGET_FILE:optum>)
   add_test(NAME structure COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_structure.py $<TARGET_FILE:optum>)
+  # Claims are fenced: a taken-over claim's late finish, release and renew are refused (Core/platform, both languages).
+  add_test(NAME claim_fencing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_claim_fencing.py $<TARGET_FILE:optum>)
   add_test(NAME hooks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_hooks.py $<TARGET_FILE:optum>)
   add_test(NAME access_plan COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_access_plan.py $<TARGET_FILE:optum>)
   add_test(NAME monitors COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_monitors.py $<TARGET_FILE:optum>)

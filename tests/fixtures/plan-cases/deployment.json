@@ -1,5 +1,42 @@
 {
  "about": "What runs where, for the plan-cases fixture: the company's scripts run as the client \"company\".",
- "systems": {"forms": {}, "crm": {}, "sheets": {}, "marketing": {}},
- "runs": {"company": ["py:*"]}
+ "systems": {
+  "forms": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  },
+  "crm": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  },
+  "sheets": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  },
+  "marketing": {
+   "terms": {
+    "observe": "allowed",
+    "export": "allowed",
+    "probe": "allowed",
+    "read_by": "Optum: the test company's own systems, built by Optum"
+   }
+  }
+ },
+ "runs": {
+  "company": [
+   "py:*"
+  ]
+ }
 }

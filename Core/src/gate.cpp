@@ -80,7 +80,7 @@ ojson gate(const GateInputs& in) {
   const std::string no_plan = "a feature service has no plan: built by people (feature.json)";
 
   // plan and provenance: from the provenance report.
-  ProvenanceInputs pi{in.service, in.stores, in.allowed_licences};
+  ProvenanceInputs pi{in.service, in.stores, in.allowed_licences, in.audit_log};
   const ojson prov = feature ? ojson{{"findings", ojson::array()}, {"plan", "none (a feature service)"}} : provenance(pi);
   ojson plan_f = ojson::array(), prov_f = ojson::array();
   for (const auto& f : prov["findings"]) {

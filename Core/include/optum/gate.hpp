@@ -29,6 +29,7 @@ struct GateInputs {
   std::vector<std::string> allowed_licences;    // beyond Optum's own
   std::vector<std::string> allowed_modules;     // beyond the standard library and the store's
   std::filesystem::path replay_report;          // optum replay run -f json (optional)
+  std::filesystem::path audit_log;              // the plan's approvals: provenance regenerates and compares (optional)
 };
 
 nlohmann::ordered_json gate(const GateInputs& in);

@@ -4,8 +4,8 @@
 // the company's security team to review, change and apply in their own tools: Optum creates no
 // identity and grants nothing.
 //   1 read       optum-reader: read on the code and the tool exports the deployment names
-//   2 observe    optum-recorder: a place on the network path to each system in scope; systems whose
-//                terms forbid observing them are left out, and those with no terms recorded named
+//   2 observe    optum-recorder: a place on the network path to each system in scope; only systems
+//                whose terms allow observing them: forbidden, unclear or none recorded, left out and named
 //   3 analyse    optum-analyst: no network at all
 //   4 rehearse   optum-rehearse: a staging copy (pseudonymised) of the systems the stage touches
 //   5 change     optum-operator: write on this stage's switch points only (what runs each service's

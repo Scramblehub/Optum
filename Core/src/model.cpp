@@ -1098,7 +1098,11 @@ ojson build_model(const ModelInputs& in) {
     {
       std::ifstream din(in.deployment);
       load_opts.deployment = nlohmann::json::parse(din, nullptr, false);
-      if (load_opts.deployment.is_discarded()) load_opts.deployment = nullptr;
+      // A deployment named but unreadable would withhold nothing (its terms unread): refused.
+      if (load_opts.deployment.is_discarded()) {
+        if (!in.deployment.empty()) throw IrError(in.deployment.string() + ": the deployment isn't readable JSON (its terms decide what is observed)");
+        load_opts.deployment = nullptr;
+      }
     }
     load_opts.withheld = &terms_withheld;
     by_tool = load_recordings(load_opts, &harness_calls);

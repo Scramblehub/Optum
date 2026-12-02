@@ -21,6 +21,9 @@ struct GenerateInputs {
   std::filesystem::path out;                 // where the service goes
   bool test_bench = false;                   // accept the test bench's approvals (on a test-bench log only)
   std::string language = "python";           // python, or js (Node: REST and GraphQL systems, an event trigger)
+  // optum provenance only: regenerating to check code against its plan, an expired approval still says
+  // who approved the plan. Never for generating a service to run.
+  bool approval_any_time = false;
 };
 
 // The plan's hash as people approve it: optum audit approve LOG --stage plan:<target> --step <hash>.

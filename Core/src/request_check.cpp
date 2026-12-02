@@ -59,13 +59,17 @@ std::string blank(const std::string& p) {
 }
 
 struct Accepts {
-  bool any_body = false;  // the body takes fields not listed
+  bool any_body = false;      // the body takes fields not listed (additionalProperties true or a schema)
+  bool open_default = false;  // a schema lists properties and says nothing of others: OpenAPI takes them
   std::set<std::string> body, query, required_body, required_query;
 };
 
-// The properties of an object schema, through allOf/anyOf/oneOf; any = it takes fields not listed.
-// Required: only an object's own and allOf's (anyOf/oneOf alternatives don't all apply).
-void properties(const json& doc, const json& s0, std::set<std::string>& props, std::set<std::string>* required, bool& any, int depth = 0) {
+// The properties of an object schema, through allOf/anyOf/oneOf; any = it says it takes fields not
+// listed; open = a schema with properties and no additionalProperties (open by JSON Schema's default,
+// though vendors often mean it closed). Required: only an object's own and allOf's (anyOf/oneOf
+// alternatives don't all apply).
+void properties(const json& doc, const json& s0, std::set<std::string>& props, std::set<std::string>* required, bool& any, bool& open,
+                int depth = 0) {
   const json& s = deref(doc, s0);
   if (depth > 8 || !s.is_object()) {
     any = true;
@@ -75,11 +79,12 @@ void properties(const json& doc, const json& s0, std::set<std::string>& props, s
   for (const char* k : {"allOf", "anyOf", "oneOf"})
     if (s.contains(k) && s[k].is_array()) {
       composed = true;
-      for (const auto& x : s[k]) properties(doc, x, props, std::string(k) == "allOf" ? required : nullptr, any, depth + 1);
+      for (const auto& x : s[k]) properties(doc, x, props, std::string(k) == "allOf" ? required : nullptr, any, open, depth + 1);
     }
-  if (s.contains("properties") && s["properties"].is_object())
+  if (s.contains("properties") && s["properties"].is_object()) {
     for (const auto& [k, v] : s["properties"].items()) props.insert(k);
-  else if (!composed)
+    if (!s.contains("additionalProperties")) open = true;
+  } else if (!composed)
     any = true;
   if (s.contains("additionalProperties") && !(s["additionalProperties"].is_boolean() && !s["additionalProperties"].get<bool>())) any = true;
   if (required && s.contains("required") && s["required"].is_array())
@@ -104,7 +109,7 @@ Accepts accepts(const json& doc, const json& path_item, const json& op) {
   if (body.is_object() && body.contains("content") && body["content"].is_object()) {
     for (const auto& [type, media] : body["content"].items())
       if (media.is_object() && media.contains("schema"))
-        properties(doc, media["schema"], a.body, &a.required_body, a.any_body);
+        properties(doc, media["schema"], a.body, &a.required_body, a.any_body, a.open_default);
   }
   return a;
 }
@@ -174,23 +179,26 @@ ojson check_requests(const RequestCheckInputs& in) {
     if (op.contains("query") && op["query"].is_array())
       for (const auto& q : op["query"])
         if (q.is_string()) sent_query.insert(head(q.get<std::string>()));
-    ojson not_accepted = ojson::array(), newly_required = ojson::array();
+    ojson not_accepted = ojson::array(), newly_required = ojson::array(), not_listed = ojson::array();
     if (!a.any_body)
       for (const auto& f : sent_body)
-        if (!a.body.count(f) && !a.query.count(f)) not_accepted.push_back(f);
-    // A query key is judged only when the operation lists query parameters (or a body that holds it).
-    if (!a.query.empty())
-      for (const auto& q : sent_query)
-        if (!a.query.count(q) && !a.body.count(q)) not_accepted.push_back(q + " (query)");
+        if (!a.body.count(f) && !a.query.count(f)) (a.open_default ? not_listed : not_accepted).push_back(f);
+    // Every query key is judged, the operation listing none included: a query the version no longer
+    // lists is a query it no longer takes.
+    for (const auto& q : sent_query)
+      if (!a.query.count(q) && !a.body.count(q)) not_accepted.push_back(q + " (query)");
     for (const auto& f : a.required_body)
       if (!sent_body.count(f) && !sent_query.count(f)) newly_required.push_back(f);
     for (const auto& q : a.required_query)
       if (!sent_query.count(q)) newly_required.push_back(q + " (query)");
     r["not_accepted"] = not_accepted;
     r["newly_required"] = newly_required;
+    if (!not_listed.empty()) r["not_listed"] = not_listed;
     if (!not_accepted.empty() || !newly_required.empty()) {
       r["status"] = "changed";
       passed = false;
+    } else if (!not_listed.empty()) {
+      r["status"] = "ok (fields not listed, the schema doesn't close: check)";
     } else {
       r["status"] = a.any_body && !sent_body.empty() ? "ok (body takes any field: not judged)" : "ok";
     }
@@ -219,7 +227,8 @@ std::string check_requests_markdown(const ojson& r) {
   };
   for (const auto& o : r["operations"])
     s << "| " << o["operation"].get<std::string>() << " | " << o["calls"].dump() << " | " << o["status"].get<std::string>() << " | "
-      << (o.contains("not_accepted") ? list(o["not_accepted"]) : "") << " | " << (o.contains("newly_required") ? list(o["newly_required"]) : "") << " |\n";
+      << (o.contains("not_accepted") ? list(o["not_accepted"]) : "")
+      << (o.contains("not_listed") ? (o["not_accepted"].empty() ? "" : ", ") + list(o["not_listed"]) + " (not listed)" : "") << " | " << (o.contains("newly_required") ? list(o["newly_required"]) : "") << " |\n";
   s << "\nNot checked: ";
   bool first = true;
   for (const auto& n : r["not_checked"]) s << (first ? "" : "; ") << n.get<std::string>(), first = false;

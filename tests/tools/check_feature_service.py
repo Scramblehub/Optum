@@ -31,9 +31,11 @@ import contextlib
 class _Tx:
     def execute(self, sql, params=None): return None
     def audit(self, *a, **k): return None
+class ClaimLost(Exception):
+    pass
 class _Claim:
     def __init__(self, done): self.done, self.busy = done, False
-    def finish(self, result): _DONE.add(self.key)
+    def finish(self, result, also=None): _DONE.add(self.key)
     def release(self, reason): pass
 _DONE = set()
 class Platform:

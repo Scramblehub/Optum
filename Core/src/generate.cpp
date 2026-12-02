@@ -411,7 +411,7 @@ double secs(const std::string& t) {
 // Two people approved this plan (by hash), unexpired, in an intact audit log. Not used up: the same
 // approved plan may be generated again (it gives the same files).
 std::vector<std::string> approved_by(const fs::path& log, const std::string& subject, bool accept_test_bench,
-                                     bool& by_test_bench) {
+                                     bool& by_test_bench, bool any_time = false) {
   by_test_bench = false;
   const bool test_log = audit_is_test_bench(log);
   const AuditCheck c = audit_verify(log);
@@ -426,7 +426,7 @@ std::vector<std::string> approved_by(const fs::path& log, const std::string& sub
   for (std::string line; std::getline(in, line);) {
     const json e = json::parse(line);
     if (e.value("action", "") != "approve" || e.value("subject", "") != subject) continue;
-    if (secs(e["detail"].value("expires_at", "")) < secs(now)) continue;
+    if (!any_time && secs(e["detail"].value("expires_at", "")) < secs(now)) continue;
     const bool test = e["detail"].value("test_bench", false);
     if (test && !(accept_test_bench && test_log)) continue;  // the test bench's approver counts only on the test bench
     std::vector<std::string> who = e["detail"]["approvers"].get<std::vector<std::string>>();
@@ -511,7 +511,7 @@ ojson generate_js(const GenerateInputs& in, const std::vector<std::string>& who,
      << "const http = require(\"node:http\");\n"
      << "const net = require(\"node:net\");\n"
      << "const path = require(\"node:path\");\n"
-     << "const { Platform } = require(process.env.OPTUM_PLATFORM_JS || \"/platform/optum_platform.js\");  // transactions, idempotency, audit\n\n";
+     << "const { ClaimLost, Platform } = require(process.env.OPTUM_PLATFORM_JS || \"/platform/optum_platform.js\");  // transactions, idempotency, audit\n\n";
   for (const auto& [sys, cfg] : systems.items()) {
     const std::string kind = cfg["kind"].get<std::string>();
     const std::string entry = kind == "rest" ? "rest_json" : kind == "graphql" ? "graphql_json" : "";
@@ -736,8 +736,10 @@ ojson generate_js(const GenerateInputs& in, const std::vector<std::string>& who,
      << "    count(\"cases\", e instanceof NotReady ? \"not_ready\" : \"failed\");\n"
      << "    if (!(e instanceof NotReady)) logEvent(\"case_failed\", { case: String(case_id), error: e && e.name });\n"
      << "    return e instanceof NotReady ? 409 : 500;  // released, so the sender's retry can do it; the audit keeps why\n  }\n"
-     << "  await platform().transaction(ACTOR, (tx) => tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + String(case_id), null, result));\n"
-     << "  await claim.finish(result);\n"
+     << "  try {  // the case's record lands with the finish, or neither does (the claim was taken over)\n"
+     << "    await claim.finish(result, (tx) => tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + String(case_id), null, result));\n"
+     << "  } catch (e) {\n    if (!(e instanceof ClaimLost)) throw e;\n    count(\"cases\", \"claim_lost\");\n"
+     << "    logEvent(\"claim_lost\", { case: String(case_id) });\n    return 409;\n  }\n"
      << "  count(\"cases\", \"handled\");\n"
      << "  logEvent(\"case_handled\", { case: String(case_id), seconds: (Date.now() - start) / 1000 });\n"
      << "  return 200;\n}\n\n"
@@ -807,7 +809,7 @@ ojson generate_service(const GenerateInputs& in) {
 
   // 1. Two people approved this exact plan.
   bool by_test_bench = false;
-  const auto who = approved_by(in.audit_log, subject, in.test_bench, by_test_bench);
+  const auto who = approved_by(in.audit_log, subject, in.test_bench, by_test_bench, in.approval_any_time);
   if (who.size() < 2) {
     throw IrError("generate: plan " + hash + " for " + target + " needs two people's approval (has " +
                   std::to_string(who.size()) + "):\n  optum audit approve " + in.audit_log.string() + " --stage plan:" + target +
@@ -882,7 +884,7 @@ ojson generate_service(const GenerateInputs& in) {
      << "# Every step below names its plan step and where each value comes from, with its support.\n"
      << "import functools\nimport http.server\nimport json\nimport os\nimport socket\nimport sys\nimport threading\nimport time\nimport urllib.parse\n\n"
      << "sys.path.insert(0, os.environ.get(\"OPTUM_PLATFORM\", \"/platform\"))\n"
-     << "from optum_platform import Platform  # noqa: E402  (the platform standards: transactions, idempotency, audit)\n\n";
+     << "from optum_platform import ClaimLost, Platform  # noqa: E402  (the platform standards: transactions, idempotency, audit)\n\n";
 
   // Clients, copied from the store.
   for (const auto& [sys, cfg] : systems.items()) {
@@ -1328,9 +1330,12 @@ ojson generate_service(const GenerateInputs& in) {
        << "            try:\n                result = run(case_id, {})\n"
        << "            except Exception as e:  # noqa: BLE001 (released and the cursor kept: the next poll retries it)\n"
        << "                claim.release(f\"{type(e).__name__}: {e}\")\n                break\n"
-       << "            with PLATFORM.transaction(ACTOR) as tx:\n"
-       << "                tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + str(case_id), before=None, after=result)\n"
-       << "            claim.finish(result)\n            handled += 1\n            count(\"cases\", \"handled\")\n"
+       << "            try:  # the case's record lands with the finish, or neither does (the claim was taken over)\n"
+       << "                claim.finish(result, also=lambda tx: tx.audit(\"case_handled\", " << json(singular + " ").dump()
+       << " + str(case_id), before=None, after=result))\n"
+       << "            except ClaimLost:\n                count(\"cases\", \"claim_lost\")\n"
+       << "                break  # another worker holds it now: the next poll goes on from here\n"
+       << "            handled += 1\n            count(\"cases\", \"handled\")\n"
        << "        advance(case_id)\n"
        << "    return handled\n\n\n"
        << "if __name__ == \"__main__\":\n"
@@ -1370,9 +1375,11 @@ ojson generate_service(const GenerateInputs& in) {
        << "        except Exception as e:  # noqa: BLE001 (released, so the sender's retry can do it; the audit keeps why)\n"
        << "            claim.release(f\"{type(e).__name__}: {e}\")\n            count(\"cases\", \"failed\")\n"
        << "            log_event(\"case_failed\", case=str(case_id), error=type(e).__name__)\n            return self.answer(500)\n"
-       << "        with PLATFORM.transaction(ACTOR) as tx:\n"
-       << "            tx.audit(\"case_handled\", " << json(singular + " ").dump() << " + str(case_id), before=None, after=result)\n"
-       << "        claim.finish(result)\n"
+       << "        try:  # the case's record lands with the finish, or neither does (the claim was taken over)\n"
+       << "            claim.finish(result, also=lambda tx: tx.audit(\"case_handled\", " << json(singular + " ").dump()
+       << " + str(case_id), before=None, after=result))\n"
+       << "        except ClaimLost:\n            count(\"cases\", \"claim_lost\")\n"
+       << "            log_event(\"claim_lost\", case=str(case_id))\n            return self.answer(409)\n"
        << "        count(\"cases\", \"handled\")\n"
        << "        log_event(\"case_handled\", case=str(case_id), seconds=round(time.monotonic() - start, 3))\n"
        << "        return self.answer(200)\n\n\n"

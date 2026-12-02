@@ -2,12 +2,15 @@
 """The platform standards' drills on the running test company (docs/plans/phase3.md, "What we
 can't see: filled by standards"): each standard proved by trying to break it.
 
-    python3 testco/platform_drills.py all        # or: kill, idempotency, backup, migrations, audit, revert, retention
+    python3 testco/platform_drills.py all        # or: kill, idempotency, fencing, backup, migrations, audit, revert, retention
 
   kill         a process dies mid-write: nothing of the transaction lands (no partial record,
                no audit entry), and the audit chain is intact
   idempotency  the same payment event three times at once, then once more: one invoice, one
                completed order, one handled record; the duplicates told "in progress" or "done"
+  fencing      a claim on a throwaway key, aged past its lease, taken over by a second worker: the
+               first's late release frees nothing (a third is told busy), its finish is refused
+               (ClaimLost), the second finishes and a duplicate gets its result; the key deleted after
   backup       back up, keep writing, restore into a scratch database: it equals the database as
                it was at the backup, table by table
   migrations   on a restored copy: every migration down to nothing and up again; the schema
@@ -150,6 +153,32 @@ def drill_idempotency():
           and at_once.count(200) >= 1 and set(at_once) <= {200, 409} and later == 200)
     return ok, (f"order {order['id']}: 3 deliveries at once answered {at_once}, a 4th later {later}; "
                 f"{len(invoices)} invoice ({invoices[0]['state'] if invoices else '-'}), order {status}, {claims}")
+
+
+def drill_fencing():
+    code = ("import json, os, sys, time; sys.path.insert(0, '/platform'); from optum_platform import ClaimLost, Platform\n"
+            "p = Platform(os.environ['OWNED_DSN'], 'orders')\n"
+            "k = 'drill fencing %d' % time.time_ns()\n"
+            "a = p.claim(k, 'drill-a')\n"
+            "with p.transaction('drill') as tx:  # its holder 'hangs': the lease runs out\n"
+            "    tx.execute(\"update platform_idempotency set started_at = now() - interval '1 hour' where key = %s\", (k,))\n"
+            "b = p.claim(k, 'drill-b')\n"
+            "a.release('drill: a late release')\n"
+            "busy = p.claim(k, 'drill-c').busy\n"
+            "try:\n    a.finish({'by': 'a'}); lost = False\nexcept ClaimLost:\n    lost = True\n"
+            "b.finish({'by': 'b'})\n"
+            "d = p.claim(k, 'drill-d')\n"
+            "with p.transaction('drill') as tx:\n"
+            "    tx.execute('delete from platform_idempotency where key = %s', (k,))\n"
+            "print(json.dumps([a.generation, b.generation, busy, lost, d.done, d.result]))\n")
+    out = sh("exec", "-T", "owned", "python", "-c", code, check=False)
+    try:
+        ga, gb, busy, lost, done, result = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False, f"the drill didn't run: {out[-300:]}"
+    ok = gb == ga + 1 and busy and lost and done and result == {"by": "b"}
+    return ok, (f"generations {ga} then {gb}; the first's late release freed nothing (busy: {busy}); its finish refused: {lost}; "
+                f"a duplicate got {result}")
 
 
 def drill_backup():
@@ -341,7 +370,7 @@ print(json.dumps(p.apply_retention(policy, "drill", dry_run=%s)))
         psql(f"drop database if exists {sc}", "postgres")
 
 
-DRILLS = {"kill": drill_kill, "idempotency": drill_idempotency, "backup": drill_backup,
+DRILLS = {"kill": drill_kill, "idempotency": drill_idempotency, "fencing": drill_fencing, "backup": drill_backup,
           "migrations": drill_migrations, "audit": drill_audit, "revert": drill_revert, "retention": drill_retention}
 
 

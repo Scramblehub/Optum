@@ -26,7 +26,8 @@ Recorded per system, each `allowed`, `forbidden` or `unclear`:
 What enforces them:
 - `optum terms deployment.json` lists each system's answers and exits 1 while one has none recorded.
 - `optum infer --deployment`, `optum model` and `optum plan` learn nothing from a system whose
-  `observe` isn't `allowed`; the model's `terms` section names the systems withheld and those with
-  no terms recorded.
+  `observe` isn't `allowed`: forbidden, unclear, no terms recorded, or a system recorded that the
+  deployment doesn't list (fail closed). The model's `terms` section names the systems withheld and
+  those with no terms recorded. `optum access-plan` grants no place to observe any of them.
 - Probing a system (`optum replay`, drills against a vendor) needs `probe: allowed`; until the probe
   tools read it, that is the operator's check.

@@ -4,9 +4,14 @@ for part by part (each plan step, its evidence, its line in the code; the store 
 their origin and licence; the approval), with no finding; then what it must catch: a plan.json that
 isn't the plan the code was generated from, vendor text (markup) that crossed the wall into the plan,
 and a store entry under a copyleft licence (until that licence is allowed for the customer's use).
+With the audit log (--audit), the service is generated again from its approvals and compared: the
+same files; a behaviour change that keeps the header and the step markers is caught; the same change
+logged by a polish session isn't; approvers edited in the header are caught; a log with no approval
+for the plan is; without --audit, the report says the code was matched by markers only.
 
     check_provenance.py OPTUM_BINARY"""
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -55,6 +60,40 @@ with tempfile.TemporaryDirectory() as d:
         check(ents.get("rest_json", {}).get("licence") == "Optum's own code", f"{lang}: the store entry, origin and licence: {ents}")
         check(rep.get("approval", {}).get("test_bench") is True and rep["approval"]["audit"].startswith("plan:py:sync/"), f"{lang}: the approval: {rep.get('approval')}")
         check(rep.get("polish") == "no polish session recorded", f"{lang}: polish")
+
+    # Regenerated from the approvals, and compared.
+    bench = os.path.join(d, "bench.jsonl")
+    py = os.path.join(d, "python")
+    pv = lambda *a: json.loads(run("provenance", *a, "--store", STORE, "-f", "json").stdout or "{}")  # noqa: E731
+    rep = pv(py, "--audit", bench)
+    rg = rep.get("regenerated", {})
+    check(rg.get("checked") is True and rg.get("differs") == [] and "service.py" in rg.get("same", []) and rep.get("findings") == [],
+          f"the code is what its approved plan generates: {rg} {rep.get('findings')}")
+    check(pv(py).get("regenerated", {}).get("checked") is False, "without --audit: not checked, and said so")
+    code = open(os.path.join(py, "service.py")).read()
+    check("from the shop" in code, "the constant is in the code")
+    tampered = os.path.join(d, "tampered")
+    shutil.copytree(py, tampered)
+    open(os.path.join(tampered, "service.py"), "w").write(code.replace("from the shop", "from elsewhere"))
+    rep = pv(tampered, "--audit", bench)
+    check(any(f["finding"] == "the code isn't what its approved plan generates" and f.get("file") == "service.py" for f in rep["findings"]),
+          f"a behaviour change under an intact header is caught: {rep['findings']}")
+    check(pv(tampered).get("findings") == [], "(the markers alone don't see it)")
+    open(os.path.join(tampered, "polish.jsonl"), "w").write(json.dumps({"file": "sync/service.py", "why": "reworded", "by": "optum mcp (x)"}) + "\n")
+    rep = pv(tampered, "--audit", bench)
+    check(rep["findings"] == [] and rep["regenerated"]["changed_by_polish"] == ["service.py"], f"the same change, logged by polish: {rep['findings']}")
+    who = os.path.join(d, "who")
+    shutil.copytree(py, who)
+    hdr = [l for l in code.splitlines() if "approved by" in l][0]
+
+    new_hdr = re.sub(r"approved by (.+) and (.+) \(audit", r"approved by Mallory and \2 (audit", hdr)
+    open(os.path.join(who, "service.py"), "w").write(code.replace(hdr, new_hdr))
+    rep = pv(who, "--audit", bench)
+    check(any(f["finding"] == "the code's approvers aren't the audit log's" for f in rep["findings"]), f"approvers edited in the header: {rep['findings']}")
+    empty = os.path.join(d, "empty.jsonl")
+    run("audit", "init-test-bench", empty)
+    rep = pv(py, "--audit", empty)
+    check(any(f["finding"] == "the plan can't be generated from the audit log's approvals" for f in rep["findings"]), f"no approval in the log: {rep['findings']}")
 
     # A plan.json that isn't the plan the code came from.
     out = os.path.join(d, "python")
