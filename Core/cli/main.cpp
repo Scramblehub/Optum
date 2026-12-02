@@ -31,6 +31,7 @@
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/http.hpp"
+#include "optum/discover.hpp"
 #include "optum/ledger.hpp"
 #include "optum/link.hpp"
 #include "optum/made_by.hpp"
@@ -777,6 +778,26 @@ int main(int argc, char** argv) {
   link_cmd->add_option("-f,--format", link_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   link_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::vector<std::string> disc_sign_ins, disc_expenses, disc_hosts;
+  std::string disc_catalog = "Core/catalog/vendors.json", disc_seats, disc_people, disc_dep, disc_as_of, disc_format = "md";
+  int disc_days = 30;
+  auto* disc_cmd = app.add_subcommand("discover", "The SaaS a company pays for and uses, declared or not: cost, renewals, users, unused seats");
+  disc_cmd->footer(
+      "Example: optum discover --sign-ins okta.jsonl --expenses card.csv --hosts destinations.json --seats seats.json --deployment deployment.json\n"
+      "Sign-ins (app, user, time; team), expenses (merchant, amount, date), the egress host list, seat counts: any of them. Vendors come\n"
+      "from the catalog (--catalog). People are counted, never named (docs/plans/end-goal-gaps.md, gap 2).");
+  disc_cmd->add_option("--catalog", disc_catalog, "The vendor catalog")->capture_default_str();
+  disc_cmd->add_option("--sign-ins", disc_sign_ins, "Sign-in logs (Okta, Entra, Google exports; CSV or JSON lines); repeatable");
+  disc_cmd->add_option("--expenses", disc_expenses, "Expense or card exports (CSV or JSON lines); repeatable");
+  disc_cmd->add_option("--hosts", disc_hosts, "Egress hosts: one per line, or the observer's destinations.json; repeatable");
+  disc_cmd->add_option("--seats", disc_seats, "Seats paid per tool (JSON: {\"Slack\": {\"paid\": 40, \"basis\": \"admin API\"}})");
+  disc_cmd->add_option("--people", disc_people, "Each user's team (JSON: {\"user\": \"team\"}): users counted by team");
+  disc_cmd->add_option("--deployment", disc_dep, "The deployment file: what is declared");
+  disc_cmd->add_option("--as-of", disc_as_of, "YYYY-MM-DD: today, for activity and renewals (default: the latest date seen)");
+  disc_cmd->add_option("--active-days", disc_days, "A user is active if seen within this many days (default 30)");
+  disc_cmd->add_option("-f,--format", disc_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  disc_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::vector<std::string> ledger_invoices;
   std::string ledger_dep, ledger_costs, ledger_pricing, ledger_from, ledger_to, ledger_format = "md";
   int ledger_months = 6;
@@ -1316,6 +1337,25 @@ int main(int argc, char** argv) {
       const auto r = optum::cost_case(nlohmann::json::parse(mi), nlohmann::json::parse(ii));
       if (cost_format == "json") return write_text(r.dump(indent) + "\n", out_path);
       return write_text(optum::cost_markdown(r), out_path);
+    }
+    if (*disc_cmd) {
+      auto read = [](const std::string& f) {
+        std::ifstream in(f);
+        if (!in) throw optum::IrError(f + ": cannot open");
+        return nlohmann::json::parse(in);
+      };
+      optum::DiscoverInputs di;
+      di.catalog = read(disc_catalog);
+      for (const auto& f : disc_sign_ins) di.sign_ins.push_back(f);
+      for (const auto& f : disc_expenses) di.expenses.push_back(f);
+      for (const auto& f : disc_hosts) di.hosts.push_back(f);
+      if (!disc_seats.empty()) di.seats = read(disc_seats);
+      if (!disc_people.empty()) di.people = read(disc_people);
+      if (!disc_dep.empty()) di.deployment = read(disc_dep);
+      di.as_of = disc_as_of, di.active_days = disc_days;
+      const auto r = optum::discover(di);
+      if (disc_format == "json") return write_text(r.dump(1) + "\n", out_path);
+      return write_text(optum::discover_markdown(r), out_path);
     }
     if (*ledger_cmd) {
       auto read = [](const std::string& f) {
