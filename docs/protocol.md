@@ -6,6 +6,10 @@ and writes a graph. Optum never needs your compiler or your source format: only 
 
 A complete example is [Core/adapters/n8n/optum_n8n.py](../Core/adapters/n8n/optum_n8n.py)
 (n8n workflow exports, about 200 lines of standard-library Python).
+The same pattern reads [Make blueprints](../Core/adapters/make/optum_make.py) and
+[Zapier exports](../Core/adapters/zapier/optum_zapier.py): each scenario or zap a program, its modules or
+steps, the HTTP calls on the same `http:` nodes the code frontends use. Both are checked on exports
+written to the documented shape (`tests/fixtures/glue-exports`), not yet on a customer's.
 
 ## Using one
 

@@ -175,7 +175,7 @@ paying customer:
 The SaaS plateau loop has Stripe (kept) and Shopify. The removal targets come next (kept tools such as payments stay on the
 [kept-services](kept-services.md) path):
 1. **CRMs:** HubSpot, then Salesforce.
-2. **Glue:** Make and Zapier exports, the largest glue footprint.
+2. **Glue:** Make and Zapier exports, the largest glue footprint. *(Read since 2026-12-02: `Core/adapters/make`, `Core/adapters/zapier`, as n8n is; on exports written to the documented shape, a customer's still to come.)*
 3. **Spreadsheets as databases:** Airtable and Google Sheets. Spreadsheets are the most common app in
    Zapier's 20M workflows.
 4. **Forms and scheduling.**
