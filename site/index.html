@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Optum: find the software you pay for, keep what matters, build the rest</title>
-  <meta name="description" content="Optum finds every software subscription you pay for, shows what you actually use, and tells you what to cut, keep, consolidate or build yourself. It runs on your computer; nothing leaves it.">
+  <title>Optum: pay for what you need, build the rest</title>
+  <meta name="description" content="Optum Audit finds every software subscription you pay for, shows what you actually use, and tells you what to cancel, keep, merge or build yourself. It runs on your computer; nothing leaves it.">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -20,8 +20,7 @@
       <nav aria-label="Sections">
         <a href="#why">Why</a>
         <a href="#how">How it works</a>
-        <a href="#features">Features</a>
-        <a href="#soon">Coming soon</a>
+        <a href="#example">An example</a>
         <a href="#privacy">Privacy</a>
         <a class="button small" href="#download">Download</a>
       </nav>
@@ -32,20 +31,19 @@
     <section class="hero" id="top">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow">Analyze · Optimize · Transform</p>
-          <h1>Pay for the software you use. Build the rest yourself.</h1>
-          <p class="lead">
-            Optum finds every software subscription you pay for, measures what you actually use, and tells you, tool by tool,
-            what to cancel, what to keep, what to merge, and what your own software could do instead. Then it hands your AI a
-            brief detailed enough to build it.
-          </p>
-          <p class="lead strong">It runs on your computer. Nothing you give it leaves it.</p>
+          <h1>Pay for what you need. Build the rest.</h1>
+          <p class="lead">Optum Audit goes through the software you pay for and tells you, tool by tool, what to cancel, what to keep,
+            and what you could build yourself. Then it writes a brief your own AI can build it from.</p>
+          <p class="lead">It runs on your computer. What it reads stays there.</p>
           <div class="actions">
-            <a class="button" href="#download">Get Optum</a>
-            <a class="button ghost" href="#how">See how it works</a>
+            <a class="button" href="#download">Download Optum Audit</a>
+            <a class="text-link" href="#how">How it works &rarr;</a>
           </div>
+          <p class="small">A test release, for Windows and Linux. macOS next.</p>
         </div>
-        <img class="hero-logo" src="assets/logo.png" alt="Optum: Software Services and Consulting" width="1200" height="210">
+        <figure class="shot hero-shot">
+          <img src="assets/app-hero.webp" alt="Optum Audit's 'Your tools' screen: Notion, HubSpot and OpenAI found on the computer, each with how often it's used and buttons to include, skip or mark it personal." width="1200" height="985">
+        </figure>
       </div>
     </section>
 
@@ -93,113 +91,80 @@
       </div>
     </section>
 
+
     <section id="how" class="band">
       <div class="wrap">
         <h2>How it works</h2>
-        <ol class="steps">
-          <li>
-            <h3>Find</h3>
-            <p>Give Optum your card or bank statement and your sign-in history. It names every tool you pay for, what it costs, how
-              often it bills, and when it renews, including the ones you forgot.</p>
-          </li>
-          <li>
-            <h3>Measure</h3>
-            <p>It counts who actually uses each tool and how recently, which seats sit empty, and which tools do the same job twice.</p>
-          </li>
-          <li>
-            <h3>Decide</h3>
-            <p>Every tool gets a decision with its reason: <strong>cancel</strong> what nobody uses, <strong>consolidate</strong> tools
-              doing one job, <strong>keep</strong> what's regulated or visual (payments, accounting, design tools), and
-              <strong>build</strong> what's really just records and a workflow (a CRM, forms, bookings, notes).</p>
-          </li>
-          <li>
-            <h3>Build</h3>
-            <p>You get two documents: a plain report for you, and a detailed brief for your own AI, "Build your own software, save
-              money", with the activity logs attached. Build it yourself or let your AI do it.</p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="features">
-      <div class="wrap">
-        <h2>Available now</h2>
-        <p class="section-lead">In the Optum Workshop today, for people comfortable with a command line. The desktop app is on its
-          way (below).</p>
-        <div class="cards">
-          <article class="card">
-            <h3>Every subscription, found</h3>
-            <p>From statements, sign-in exports and network logs: each tool's monthly cost, billing cadence, next renewal and the
-              charges it was worked out from. Anything Optum can't name is listed for you to check, never guessed.</p>
-          </article>
-          <article class="card">
-            <h3>Use, measured</h3>
-            <p>Users seen and users active, unused seats and what they cost, and the tools nobody has opened lately. People are
-              counted, never named.</p>
-          </article>
-          <article class="card">
-            <h3>A decision for every tool</h3>
-            <p>Cancel, consolidate, keep or build, each with its reason and saving. Every tool is counted once, so the total is a
-              number you can trust, and every figure says where it came from.</p>
-          </article>
-          <article class="card">
-            <h3>A report for you</h3>
-            <p>One readable document: what you pay, what to do with each tool, your renewals coming up, and what you'd save,
-              cheapest changes first.</p>
-          </article>
-          <article class="card">
-            <h3>A brief for your AI</h3>
-            <p>"Build your own software, save money": the rules to follow, every tool and its evidence, what to build and how to
-              know it's done, how to connect what you keep, and what to ask you before planning ends.</p>
-          </article>
-          <article class="card">
-            <h3>Activity logs, attached</h3>
-            <p>Two timestamped logs beside the brief: which applications you used and for how long, and every call to every
-              tool, with record ids stripped out.</p>
-          </article>
+        <div class="step-row">
+          <div class="step-text">
+            <span class="step-no">1</span>
+            <h3>It finds your tools</h3>
+            <p>You start Optum Audit and it opens in your browser. With your say-so it reads your browser history and the apps you
+              have installed, and picks out the business tools: HubSpot, Notion, Calendly and around 200 others. It only looks at
+              which sites you visited and when, never what was on them.</p>
+          </div>
+          <figure class="shot"><img src="assets/app-start.webp" alt="The first screen: what Optum may read, browser history and installed apps, each with a checkbox." width="1400" height="910" loading="lazy"></figure>
+        </div>
+        <div class="step-row flip">
+          <div class="step-text">
+            <span class="step-no">2</span>
+            <h3>You decide what counts</h3>
+            <p>Each tool comes with what Optum saw: how many days you used it, when you last did. You include it, skip it, or mark it
+              personal so it's never asked about again. Add anything it missed, and drop in a bank or card statement to put prices
+              on it all. Only the charges for known tools are used; the rest of your spending is ignored.</p>
+          </div>
+          <figure class="shot"><img src="assets/app-tools.webp" alt="" width="1400" height="994" loading="lazy"></figure>
+        </div>
+        <div class="step-row">
+          <div class="step-text">
+            <span class="step-no">3</span>
+            <h3>You get a plan</h3>
+            <p>A report for you: what you pay, what to cancel before its renewal date, which seats you don't need, which tools do the
+              same job. And a brief for your AI coding assistant, written so it can build the software that replaces the rest,
+              connected to the services you keep, like your payments and your accounts.</p>
+          </div>
+          <figure class="shot"><img src="assets/app-report.webp" alt="The report: what you pay a month, what you could save, and a table of what to do with each tool." width="1400" height="1193" loading="lazy"></figure>
         </div>
       </div>
     </section>
 
-    <section id="soon" class="band">
-      <div class="wrap">
-        <h2>Coming soon</h2>
-        <div class="cards">
-          <article class="card soon">
-            <span class="tag">Coming soon</span>
-            <h3>The Optum desktop app</h3>
-            <p>One download for macOS, Windows and Linux. No terminal, no setup: open it and follow the screens.</p>
-          </article>
-          <article class="card soon">
-            <span class="tag">Coming soon</span>
-            <h3>Automatic detection</h3>
-            <p>Optum reads your browser history and installed apps on your computer and asks: "We detected HubSpot. Include it in
-              your audit?" Yes, no, or "that's personal", remembered.</p>
-          </article>
-          <article class="card soon">
-            <span class="tag">Coming soon</span>
-            <h3>Let your AI decide</h3>
-            <p>Connect your own AI assistant and let it sort what's relevant and what Optum may look at. You choose how much it
-              decides, and sensitive tools always come back to you.</p>
-          </article>
-          <article class="card soon">
-            <span class="tag">Coming soon</span>
-            <h3>Optum Suite, in your browser</h3>
-            <p>Your workflow on one page: the issues found and their fixes, and the proposed cuts and merges. The page comes from
-              the web; your data stays on your computer.</p>
-          </article>
-          <article class="card soon">
-            <span class="tag">Coming soon</span>
-            <h3>Build it in one go</h3>
-            <p>Send the plan to your AI through Optum's tools and get your own application, checked against your real work before
-              you switch: one app for every job you replaced.</p>
-          </article>
-          <article class="card soon">
-            <span class="tag">Coming soon</span>
-            <h3>Connected to what you keep</h3>
-            <p>Your new software talks to the services you keep, like payments, accounting and e-signatures, through their
-              official connections, never by copying them.</p>
-          </article>
+    <section id="example">
+      <div class="wrap example">
+        <h2>An example</h2>
+        <p class="example-note">From the sample data in the screenshots above, not a real person.</p>
+        <div class="example-grid">
+          <p>A freelancer pays <strong>&pound;142.75 a month</strong> for eight tools. Optum finds that Typeform and a second AI
+            subscription haven't been used in months: cancelling them saves <strong>&pound;47 a month</strong> straight away.</p>
+          <p>HubSpot, Calendly and Notion are mostly holding records and running simple workflows. Building one small app to do their
+            jobs saves a further <strong>&pound;67 a month</strong>, before the cost of running it. Stripe, Slack and the AI assistant
+            stay: they're regulated, shared with other people, or the thing doing the building.</p>
+          <p>In all: <strong>&pound;114 a month</strong> less, with one app instead of three places to keep things.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="now" class="band">
+      <div class="wrap two-lists">
+        <div>
+          <h2>What it does today</h2>
+          <ul class="plain">
+            <li>Finds the business tools on your computer, from browser history and installed apps</li>
+            <li>Tells using a tool apart from visiting its website</li>
+            <li>Prices them from a bank or card statement, and estimates each renewal date</li>
+            <li>Says what to cancel, keep, merge or build, and counts each saving once</li>
+            <li>Writes your report, the brief for your AI, and a log of when you used each tool</li>
+            <li>Works without an internet connection</li>
+          </ul>
+        </div>
+        <div>
+          <h2>What's next</h2>
+          <ul class="plain">
+            <li>macOS</li>
+            <li>Letting your own AI assistant sort which tools matter</li>
+            <li>Optum Suite: your workflow, the problems found and their fixes, on one page</li>
+            <li>Building the replacement for you, checked against your real work before you switch</li>
+            <li>Connecting the new software to the services you keep</li>
+          </ul>
         </div>
       </div>
     </section>
@@ -210,10 +175,11 @@
         <div>
           <h2>Your data stays with you</h2>
           <ul class="checks">
-            <li>Optum runs on your own computer. What you give it, it reads there, and nothing is sent to us or anyone else.</li>
+            <li>Optum Audit runs on your own computer. Nothing it reads is sent to us or anyone else.</li>
             <li>It works with your internet switched off. Try it.</li>
-            <li>People are counted, never named. Logs keep the shape of your work, not its contents.</li>
+            <li>From your history it keeps only which known tools you used and when. Pages, searches and other sites are never kept.</li>
             <li>It never cancels, deletes or sends anything for you. It tells you; you decide.</li>
+            <li>"Forget everything" in the app deletes all it saved.</li>
             <li>This website has no cookies, no trackers and no analytics.</li>
           </ul>
         </div>
@@ -222,23 +188,22 @@
 
     <section id="download" class="band">
       <div class="wrap">
-        <h2>Download</h2>
+        <h2>Download Optum Audit</h2>
+        <p class="section-lead">Version 0.1.0, a test release. It isn't signed yet, so your computer may warn you before opening it:
+          the README inside each download says how to get past that.</p>
         <div class="downloads">
-          <div class="download-card">
-            <h3>Optum for your computer</h3>
-            <p>The desktop app is coming soon.</p>
-            <div class="os">
-              <span class="button disabled" aria-disabled="true">macOS <small>coming soon</small></span>
-              <span class="button disabled" aria-disabled="true">Windows <small>coming soon</small></span>
-              <span class="button disabled" aria-disabled="true">Linux <small>coming soon</small></span>
-            </div>
-          </div>
-          <div class="download-card">
-            <h3>The Optum Workshop, today</h3>
-            <p>For technical users: the engine behind Optum, as a command-line tool you build from source (C++20 and CMake).</p>
-            <a class="button ghost" href="https://github.com/Scramblehub/Optum">Get the source on GitHub</a>
+          <a class="dl" href="https://github.com/Scramblehub/Optum/releases/download/audit-v0.1.0/optum-audit-0.1.0-windows-x86_64.zip">
+            <strong>Windows</strong><span>64-bit, Windows 10 or later &middot; .zip, 1.7 MB</span>
+          </a>
+          <a class="dl" href="https://github.com/Scramblehub/Optum/releases/download/audit-v0.1.0/optum-audit-0.1.0-linux-x86_64.tar.gz">
+            <strong>Linux</strong><span>x86-64, Ubuntu 20.04, Debian 10 or later &middot; .tar.gz, 1.8 MB</span>
+          </a>
+          <div class="dl off" aria-disabled="true">
+            <strong>macOS</strong><span>Coming next</span>
           </div>
         </div>
+        <p class="small">Check a download against its <a href="https://github.com/Scramblehub/Optum/releases/download/audit-v0.1.0/SHA256SUMS">SHA-256 checksum</a>. The source is on
+          <a href="https://github.com/Scramblehub/Optum">GitHub</a>.</p>
       </div>
     </section>
   </main>
@@ -246,7 +211,7 @@
   <footer class="foot">
     <div class="wrap foot-row">
       <img src="assets/logo.png" alt="Optum: Software Services and Consulting" width="240" height="42">
-      <p>© 2026 Optum Software Services &amp; Consulting · optumssc.com</p>
+      <p>&copy; 2026 Optum Software Services &amp; Consulting &middot; optumssc.com</p>
     </div>
   </footer>
 </body>
