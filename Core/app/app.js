@@ -85,9 +85,16 @@ function renderTools() {
   list.replaceChildren();
   const tools = state.tools;
   const found = tools.filter((t) => !t.added).length;
-  $("#review-lead").textContent = found
+  const history = (state.sources || []).filter((s) => s.kind === "browser history");
+  const read = history.filter((s) => s.ok).map((s) => s.browser);
+  let lead = found
     ? `Optum found ${found} tool${found === 1 ? "" : "s"} on this computer. Include the ones you use for work, skip the rest. Anything you mark personal is never asked about again.`
     : "Optum didn't find any known business tools here. Add the tools you use or pay for below.";
+  if (history.length && !read.length)
+    lead += " Note: Optum couldn't find your browser history. It looks for Chrome, Edge, Brave, Vivaldi, Opera, Firefox, LibreWolf, Zen and Floorp in their usual places; if you use another browser, add your tools by hand.";
+  else if (read.length)
+    lead += ` Read: ${[...new Set(read)].join(", ")} history.`;
+  $("#review-lead").textContent = lead;
   for (const t of tools) {
     const li = document.createElement("li");
     li.className = "tool " + (t.decision || "") + (t.website_only ? " website-only" : "");

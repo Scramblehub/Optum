@@ -87,6 +87,9 @@ std::string env(const char* k) {
 // The browser a history file belongs to, by its path; and its profile's folder name.
 std::string browser_of(const fs::path& p) {
   const std::string s = lower(p.generic_string());
+  if (s.find("librewolf") != std::string::npos) return "LibreWolf";
+  if (s.find("/.zen/") != std::string::npos || s.find("/zen/") != std::string::npos || s.find("zen_browser") != std::string::npos) return "Zen";
+  if (s.find("floorp") != std::string::npos) return "Floorp";
   if (s.find("bravesoftware") != std::string::npos) return "Brave";
   if (s.find("edge") != std::string::npos) return "Edge";
   if (s.find("vivaldi") != std::string::npos) return "Vivaldi";
@@ -97,11 +100,15 @@ std::string browser_of(const fs::path& p) {
   return "a browser";
 }
 
+// Each profile folder under root holding `file`; and those one level down in a "Profiles" folder, where
+// some browsers and setups keep them.
 void profiles(const fs::path& root, const char* file, std::vector<fs::path>& out) {
   std::error_code ec;
-  if (!fs::is_directory(root, ec)) return;
-  for (const auto& e : fs::directory_iterator(root, ec))
-    if (e.is_directory(ec) && fs::exists(e.path() / file, ec)) out.push_back(e.path() / file);
+  for (const fs::path& dir : {root, root / "Profiles"}) {
+    if (!fs::is_directory(dir, ec)) continue;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+      if (e.is_directory(ec) && fs::exists(e.path() / file, ec)) out.push_back(e.path() / file);
+  }
 }
 
 std::vector<fs::path> usual_history_files() {
@@ -114,7 +121,7 @@ std::vector<fs::path> usual_history_files() {
       profiles(local / d, "History", out);
   if (!roaming.empty()) {
     profiles(roaming / "Opera Software", "History", out);
-    profiles(roaming / "Mozilla/Firefox/Profiles", "places.sqlite", out);
+    for (const char* d : {"Mozilla/Firefox", "librewolf", "zen", "Floorp"}) profiles(roaming / d, "places.sqlite", out);
   }
 #else
   const fs::path home = env("HOME");
@@ -124,7 +131,12 @@ std::vector<fs::path> usual_history_files() {
                         ".var/app/com.google.Chrome/config/google-chrome", ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
                         ".var/app/com.microsoft.Edge/config/microsoft-edge", ".var/app/org.chromium.Chromium/config/chromium"})
     profiles(home / d, "History", out);
-  for (const char* d : {".mozilla/firefox", "snap/firefox/common/.mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox"})
+  // Firefox and the browsers built on it: the classic ~/.mozilla, the newer XDG ~/.config/mozilla, snap and
+  // Flatpak, LibreWolf, Zen and Floorp.
+  for (const char* d : {".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox",
+                        ".var/app/org.mozilla.firefox/.mozilla/firefox", ".var/app/org.mozilla.firefox/.config/mozilla/firefox",
+                        ".librewolf", ".config/librewolf/librewolf", ".var/app/io.gitlab.librewolf-community/.librewolf",
+                        ".zen", ".config/zen", ".var/app/app.zen_browser.zen/.zen", ".floorp", ".var/app/one.ablaze.floorp/.floorp"})
     profiles(home / d, "places.sqlite", out);
 #endif
   return out;

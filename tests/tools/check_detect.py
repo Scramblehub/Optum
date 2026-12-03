@@ -6,7 +6,9 @@ hosts) and its website (only visited: "never signed in to the app"); a visit old
 left out; sessions split at a 30-minute gap; installed apps matched by name. What must not happen: a
 site that isn't a catalog vendor, or any address's path or query, in the output; the temporary copy
 left behind; the original file changed. A file that isn't a history file is reported, not a crash.
-Then optum discover --detected counts it: the app's use as browser history, one person, active.
+Then optum discover --detected counts it: the app's use as browser history, one person, active. And
+the usual places, in a stand-in home folder: Firefox's newer ~/.config/mozilla/firefox, LibreWolf, and
+Zen with its profiles in a Profiles folder, each found and named; an empty home says no history was found.
 
     check_detect.py OPTUM_BINARY"""
 import hashlib
@@ -120,6 +122,32 @@ with tempfile.TemporaryDirectory() as d:
     check("its website, in browser history" in ds.get("Salesforce", {}).get("seen_in", []) and ds["Salesforce"].get("users", {}).get("active", 0) == 0,
           f"discover: Salesforce's website only, not use: {ds.get('Salesforce')}")
     check("installed apps" in ds.get("Notion", {}).get("seen_in", []), "discover: Notion installed")
+
+    # The usual places, in a stand-in home folder.
+    home = os.path.join(d, "home")
+    def firefox_like(rel):
+        os.makedirs(os.path.join(home, rel))
+        db = sqlite3.connect(os.path.join(home, rel, "places.sqlite"))
+        db.executescript("CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);")
+        db.execute("INSERT INTO moz_places VALUES (1, 'https://app.hubspot.com/x')")
+        db.execute("INSERT INTO moz_historyvisits (place_id, visit_date) VALUES (1, ?)", (int((END - 2 * DAY) * 1e6),))
+        db.commit()
+        db.close()
+    firefox_like(".config/mozilla/firefox/abc.default-release")
+    firefox_like(".librewolf/xyz.default-default")
+    firefox_like(".zen/Profiles/p1.Default")
+    henv = dict(env, HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"))
+    r = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--no-apps", "--as-of", AS_OF, "-f", "json"], capture_output=True, text=True, env=henv)
+    hrep = json.loads(r.stdout or "{}")
+    browsers = sorted(s.get("browser") for s in hrep.get("sources", []) if "error" not in s)
+    check(browsers == ["Firefox", "LibreWolf", "Zen"], f"the usual places: Firefox's ~/.config/mozilla, LibreWolf, Zen's Profiles folder: {hrep.get('sources')}")
+    hb = next((x for x in hrep.get("detected", []) if x["vendor"] == "HubSpot"), {}).get("browser", {})
+    check(hb.get("visits") == 3, f"each browser's visit counted: {hb}")
+    empty = os.path.join(d, "empty-home")
+    os.makedirs(empty)
+    r = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--no-apps", "--as-of", AS_OF, "-f", "json"], capture_output=True, text=True, env=dict(env, HOME=empty))
+    srcs = json.loads(r.stdout or "{}").get("sources", [])
+    check(any("no browser history found" in s.get("error", "") for s in srcs), f"no browser at all: said so: {srcs}")
 
 print("detect: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)
