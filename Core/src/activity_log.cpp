@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <tuple>
 
-#include "optum/infer.hpp"
+#include "path_template.hpp"
 #include "tabular.hpp"
 
 namespace optum {
@@ -34,7 +34,7 @@ std::string iso(double secs) {
   const long long era = (days >= 0 ? days : days - 146096) / 146097, doe = days - era * 146097;
   const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
   const long long mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9, y = yoe + era * 400 + (m <= 2);
-  char buf[40];
+  char buf[64];
   std::snprintf(buf, sizeof buf, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", y, m, d, ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
   return buf;
 }
