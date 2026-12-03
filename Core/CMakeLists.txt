@@ -48,6 +48,7 @@ add_library(optum_core
   src/discover.cpp
   src/activity_log.cpp
   src/audit_report.cpp
+  src/detect.cpp
   src/check_service.cpp
   src/request_check.cpp
   src/mcp.cpp
@@ -89,7 +90,7 @@ find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # compressed debug sections (Go's)
 target_link_libraries(optum_core PUBLIC nlohmann_json::nlohmann_json
                       PRIVATE ZLIB::ZLIB tree_sitter tree_sitter_python tree_sitter_javascript
-                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto)
+                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto optum_sqlite)
 target_compile_options(optum_core PRIVATE ${OPTUM_WARNINGS})
 
 add_executable(optum cli/main.cpp)

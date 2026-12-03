@@ -48,6 +48,16 @@ target_include_directories(tree_sitter_c PRIVATE ${TS_C_DIR})
 set_target_properties(tree_sitter_javascript tree_sitter_typescript tree_sitter_c PROPERTIES
   C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
 
+# SQLite (the amalgamation, committed): reading browser history files for optum detect. No extensions
+# loaded, no threads shared across connections, nothing written.
+add_library(optum_sqlite STATIC ${CMAKE_SOURCE_DIR}/External_Libraries/sqlite/sqlite3.c)
+target_include_directories(optum_sqlite PUBLIC ${CMAKE_SOURCE_DIR}/External_Libraries/sqlite)
+target_compile_definitions(optum_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_THREADSAFE=1 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_DQS=0)
+set_target_properties(optum_sqlite PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
+target_compile_options(optum_sqlite PRIVATE -w)
+find_package(Threads REQUIRED)
+target_link_libraries(optum_sqlite PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+
 # capstone: x86 only, static, no tools or tests.
 set(CAPSTONE_ARCHITECTURE_DEFAULT OFF CACHE BOOL "" FORCE)
 set(CAPSTONE_X86_SUPPORT ON CACHE BOOL "" FORCE)
