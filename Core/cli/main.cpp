@@ -33,6 +33,7 @@
 #include "optum/http.hpp"
 #include "optum/activity_log.hpp"
 #include "optum/audit_report.hpp"
+#include "optum/app.hpp"
 #include "optum/detect.hpp"
 #include "optum/check_service.hpp"
 #include "optum/request_check.hpp"
@@ -936,6 +937,23 @@ int main(int argc, char** argv) {
   cs_cmd->add_option("-f,--format", cs_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   cs_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  optum::AppOptions app_opt;
+  std::string app_data, app_catalog;
+  std::vector<std::string> app_history, app_dirs;
+  bool app_no_open = false;
+  auto* app_cmd = app.add_subcommand("app", "Optum Audit in your browser: find the software you pay for, choose what counts, get your report");
+  app_cmd->footer(
+      "Example: optum app\n"
+      "Opens your browser at a page served by this computer only (127.0.0.1). It reads your browser history and installed apps\n"
+      "here, asks you which tools to include, and makes your report, the brief for your AI and the applications log. Nothing is sent anywhere.");
+  app_cmd->add_option("--port", app_opt.port, "The port to listen on (default: any free one)");
+  app_cmd->add_flag("--no-open", app_no_open, "Don't open the browser; just print the address");
+  app_cmd->add_option("--data", app_data, "Where to keep your choices, statements and reports (default: your user data folder)");
+  app_cmd->add_option("--catalog", app_catalog, "A vendor catalog instead of the one built in");
+  app_cmd->add_option("--history", app_history, "Tests: browser history files instead of the usual places")->group("");
+  app_cmd->add_option("--apps-dir", app_dirs, "Tests: .desktop folders instead of the usual places")->group("");
+  app_cmd->add_option("--as-of", app_opt.as_of, "Tests: YYYY-MM-DD as today")->group("");
+
   std::string dt_catalog, dt_format = "md", dt_as_of;
   std::vector<std::string> dt_history, dt_app_dirs;
   int dt_days = 90;
@@ -1708,6 +1726,14 @@ int main(int argc, char** argv) {
       const auto r = optum::check_service(ci);
       const int rc = write_text(cs_format == "json" ? r.dump(1) + "\n" : optum::check_service_markdown(r), out_path);
       return rc ? rc : (r["passed"].get<bool>() ? 0 : 1);
+    }
+    if (*app_cmd) {
+      app_opt.open_browser = !app_no_open;
+      app_opt.data = app_data;
+      app_opt.catalog = app_catalog;
+      for (const auto& h : app_history) app_opt.history_files.push_back(h);
+      for (const auto& a : app_dirs) app_opt.app_dirs.push_back(a);
+      return optum::run_app(app_opt);
     }
     if (*dt_cmd) {
       std::ifstream cf(dt_catalog);

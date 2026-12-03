@@ -1,0 +1,468 @@
+// optum app: Optum Audit in the person's browser, served from this computer only (app.hpp).
+#include "optum/app.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <random>
+#include <set>
+#include <sstream>
+
+#include "optum/activity_log.hpp"
+#include "optum/audit_report.hpp"
+#include "optum/detect.hpp"
+#include "optum/discover.hpp"
+#include "optum/ir.hpp"
+#include "tabular.hpp"
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#endif
+#include <httplib.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+#ifdef _WIN32
+#include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
+
+namespace optum {
+
+extern const std::string_view kAppHtml, kAppCss, kAppJs, kCatalogJson;
+
+namespace {
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+using ojson = nlohmann::ordered_json;
+
+std::string today() {
+  const std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  gmtime_s(&tm, &t);
+#else
+  gmtime_r(&t, &tm);
+#endif
+  char buf[16];
+  std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
+  return buf;
+}
+
+std::string stamp_now() {
+  const std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  char buf[32];
+  std::strftime(buf, sizeof buf, "%Y-%m-%d %H.%M.%S", &tm);
+  return buf;
+}
+
+std::string random_token() {
+  std::random_device rd;
+  std::string out;
+  static const char* hex = "0123456789abcdef";
+  for (int i = 0; i < 32; ++i) {
+    const unsigned v = rd();
+    out += hex[v & 15];
+    out += hex[(v >> 4) & 15];
+  }
+  return out;
+}
+
+bool same(const std::string& a, const std::string& b) {  // constant time for equal lengths
+  if (a.size() != b.size()) return false;
+  unsigned char d = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) d = static_cast<unsigned char>(d | (a[i] ^ b[i]));
+  return d == 0;
+}
+
+json read_json_file(const fs::path& p, json fallback) {
+  std::ifstream f(p);
+  if (!f) return fallback;
+  json j = json::parse(f, nullptr, false);
+  return j.is_discarded() ? fallback : j;
+}
+
+void write_file(const fs::path& p, const std::string& text) {
+  fs::create_directories(p.parent_path());
+  const fs::path tmp = p.string() + ".tmp";
+  {
+    std::ofstream f(tmp, std::ios::binary);
+    if (!f || !(f << text)) throw IrError(p.string() + ": cannot write");
+  }
+  fs::rename(tmp, p);
+}
+
+std::string safe_name(const std::string& n) {
+  std::string out;
+  for (char c : fs::path(n).filename().string())
+    out += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_') ? c : '_';
+  if (out.empty() || out[0] == '.') out = "statement" + out;
+  if (out.size() < 4 || out.compare(out.size() - 4, 4, ".csv") != 0) out += ".csv";
+  return out.substr(0, 120);
+}
+
+void open_browser(const std::string& url) {
+#ifdef _WIN32
+  const std::wstring w(url.begin(), url.end());
+  ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+  pid_t pid;
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+  posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+  std::string prog = "xdg-open";
+  char* argv[] = {prog.data(), const_cast<char*>(url.c_str()), nullptr};
+  if (posix_spawnp(&pid, prog.c_str(), &fa, nullptr, argv, environ) == 0) {
+    std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();
+  }
+  posix_spawn_file_actions_destroy(&fa);
+#endif
+}
+
+// The person's choices and what was found, kept in the data folder.
+class Store {
+ public:
+  Store(fs::path dir, json catalog) : dir_(std::move(dir)), catalog_(std::move(catalog)) { load(); }
+
+  void load() {
+    state_ = read_json_file(dir_ / "state.json", json::object());
+    detected_ = read_json_file(dir_ / "detected.json", json::object());
+  }
+  void save() { write_file(dir_ / "state.json", state_.dump(1)); }
+
+  const json& catalog() const { return catalog_; }
+  json& state() { return state_; }
+  json& detected() { return detected_; }
+  const fs::path& dir() const { return dir_; }
+
+  void set_detected(const json& d) {
+    detected_ = d;
+    write_file(dir_ / "detected.json", d.dump(1));
+    state_["scanned"] = true;
+    // What was marked personal stays so; the rest is asked again only if it's new.
+    save();
+  }
+
+  std::string catalog_name(const std::string& n) const {
+    auto low = [](std::string s) {
+      for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return s;
+    };
+    for (const auto& v : catalog_.value("vendors", json::array()))
+      if (low(v.value("vendor", "")) == low(n)) return v["vendor"].get<std::string>();
+    return "";
+  }
+
+  json vendor(const std::string& n) const {
+    for (const auto& v : catalog_.value("vendors", json::array()))
+      if (v.value("vendor", "") == n) return v;
+    return json();
+  }
+
+  std::string decision(const std::string& v) const {
+    const json& d = state_.value("decisions", json::object());
+    return d.contains(v) ? d[v].get<std::string>() : "";
+  }
+
+  // The tools to show: what was found, then what the person added.
+  json tools() const {
+    json out = json::array();
+    std::set<std::string> seen;
+    for (const auto& d : detected_.value("detected", json::array())) {
+      const std::string v = d.value("vendor", "");
+      seen.insert(v);
+      const bool website_only = d.contains("browser") && d["browser"].value("visits", 0) == 0 && !d.contains("installed");
+      out.push_back({{"vendor", v}, {"category", d.value("category", "")}, {"path", d.value("path", "decide")}, {"evidence", d.value("evidence", "")},
+                     {"used", d.value("used", false)}, {"website_only", website_only}, {"decision", decision(v)}, {"added", false}});
+    }
+    for (const auto& a : state_.value("added", json::array())) {
+      const std::string v = a.get<std::string>();
+      if (seen.count(v)) continue;
+      const json cv = vendor(v);
+      const std::string cat = cv.is_object() ? cv.value("category", "") : "";
+      const json cats = catalog_.value("categories", json::object());
+      out.push_back({{"vendor", v}, {"category", cat}, {"path", cats.contains(cat) ? cats[cat].value("path", "decide") : "decide"},
+                     {"evidence", ""}, {"used", true}, {"website_only", false}, {"decision", decision(v)}, {"added", true}});
+    }
+    return out;
+  }
+
+  json statements() const {
+    json out = json::array();
+    std::error_code ec;
+    if (fs::is_directory(dir_ / "statements", ec))
+      for (const auto& e : fs::directory_iterator(dir_ / "statements", ec)) {
+        std::size_t skipped = 0;
+        const auto rows = tabular::read_rows(e.path(), &skipped);
+        out.push_back({{"name", e.path().filename().string()}, {"rows", rows.size()}});
+      }
+    std::sort(out.begin(), out.end(), [](const json& a, const json& b) { return a["name"] < b["name"]; });
+    return out;
+  }
+
+  json view() const {
+    json names = json::array();
+    for (const auto& v : catalog_.value("vendors", json::array())) names.push_back(v.value("vendor", ""));
+    return {{"scanned", state_.value("scanned", false)}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
+            {"report", state_.value("report", json())}};
+  }
+
+ private:
+  fs::path dir_;
+  json catalog_, state_, detected_;
+};
+
+}  // namespace
+
+fs::path default_app_data() {
+#ifdef _WIN32
+  const char* a = std::getenv("APPDATA");
+  return fs::path(a ? a : ".") / "Optum Audit";
+#else
+  const char* x = std::getenv("XDG_DATA_HOME");
+  const char* h = std::getenv("HOME");
+  if (x && *x) return fs::path(x) / "optum-audit";
+  return fs::path(h ? h : ".") / ".local" / "share" / "optum-audit";
+#endif
+}
+
+int run_app(const AppOptions& opt) {
+  json catalog;
+  if (opt.catalog.empty()) catalog = json::parse(kCatalogJson);
+  else {
+    std::ifstream cf(opt.catalog);
+    if (!cf) throw IrError(opt.catalog.string() + ": cannot open");
+    catalog = json::parse(cf);
+  }
+  const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
+  fs::create_directories(data);
+  std::error_code ec;
+  fs::permissions(data, fs::perms::owner_all, fs::perm_options::replace, ec);  // the person's alone
+  Store store(data, catalog);
+  std::mutex mu;
+  const std::string token = random_token();
+
+  httplib::Server svr;
+  svr.set_payload_max_length(32 * 1024 * 1024);
+  int port = 0;
+  auto send_json = [](httplib::Response& res, const json& j, int status = 200) {
+    res.status = status;
+    res.set_content(j.dump(), "application/json");
+  };
+  svr.set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
+    res.set_header("Content-Security-Policy",
+                   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; "
+                   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.set_header("X-Content-Type-Options", "nosniff");
+    res.set_header("Referrer-Policy", "no-referrer");
+    res.set_header("Cache-Control", "no-store");
+    // Only this server, by its own address: another site's page (DNS rebinding) can't reach it.
+    const std::string host = req.get_header_value("Host");
+    if (host != "127.0.0.1:" + std::to_string(port) && host != "localhost:" + std::to_string(port)) {
+      res.status = 403;
+      res.set_content("not this server", "text/plain");
+      return httplib::Server::HandlerResponse::Handled;
+    }
+    if (req.path.rfind("/api/", 0) == 0 && !same(req.get_header_value("X-Optum-Token"), token)) {
+      send_json(res, {{"error", "open Optum's page from the address Optum printed"}}, 403);
+      return httplib::Server::HandlerResponse::Handled;
+    }
+    return httplib::Server::HandlerResponse::Unhandled;
+  });
+  svr.set_exception_handler([&](const httplib::Request&, httplib::Response& res, std::exception_ptr ep) {
+    std::string what = "unexpected error";
+    try {
+      if (ep) std::rethrow_exception(ep);
+    } catch (const std::exception& e) {
+      what = e.what();
+    }
+    send_json(res, {{"error", what}}, 500);
+  });
+
+  svr.Get("/", [&](const httplib::Request&, httplib::Response& res) { res.set_content(std::string(kAppHtml), "text/html; charset=utf-8"); });
+  svr.Get("/app.css", [&](const httplib::Request&, httplib::Response& res) { res.set_content(std::string(kAppCss), "text/css; charset=utf-8"); });
+  // The tab's icon: the orbit, drawn (no file to ship).
+  svr.Get("/favicon.svg", [&](const httplib::Request&, httplib::Response& res) {
+    res.set_content("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='9' fill='none' stroke='#0a5bd6' "
+                    "stroke-width='5'/><ellipse cx='16' cy='16' rx='15' ry='5' fill='none' stroke='#19b2ef' stroke-width='2' transform='rotate(-20 16 16)'/></svg>",
+                    "image/svg+xml");
+  });
+  svr.Get("/app.js", [&](const httplib::Request&, httplib::Response& res) { res.set_content(std::string(kAppJs), "text/javascript; charset=utf-8"); });
+
+  svr.Get("/api/state", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    send_json(res, store.view());
+  });
+
+  svr.Post("/api/scan", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    DetectInputs di;
+    di.catalog = store.catalog();
+    di.browsers = b.is_object() ? b.value("browsers", true) : true;
+    di.apps = b.is_object() ? b.value("apps", true) : true;
+    di.history_files = opt.history_files;
+    di.app_dirs = opt.app_dirs;
+    di.as_of = opt.as_of;
+    const ojson d = detect(di);
+    std::lock_guard<std::mutex> l(mu);
+    store.set_detected(json::parse(d.dump()));
+    send_json(res, store.view());
+  });
+
+  svr.Post("/api/decide", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    const std::string v = b.is_object() ? b.value("vendor", "") : "", d = b.is_object() ? b.value("decision", "") : "";
+    if (v.empty() || (d != "include" && d != "exclude" && d != "personal")) return send_json(res, {{"error", "a tool and include, exclude or personal"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    store.state()["decisions"][v] = d;
+    store.save();
+    send_json(res, store.view());
+  });
+
+  svr.Post("/api/add", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    std::string n = b.is_object() ? b.value("name", "") : "";
+    n.erase(0, n.find_first_not_of(" \t"));
+    n.erase(n.find_last_not_of(" \t") + 1 > n.size() ? n.size() : n.find_last_not_of(" \t") + 1);
+    if (n.empty() || n.size() > 80) return send_json(res, {{"error", "a tool's name, up to 80 characters"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    const std::string known = store.catalog_name(n);
+    const std::string v = known.empty() ? n : known;
+    auto& added = store.state()["added"];
+    if (!added.is_array()) added = json::array();
+    if (std::find(added.begin(), added.end(), json(v)) == added.end()) added.push_back(v);
+    store.state()["decisions"][v] = "include";
+    store.save();
+    send_json(res, store.view());
+  });
+
+  svr.Post("/api/statement", [&](const httplib::Request& req, httplib::Response& res) {
+    const std::string name = safe_name(req.has_param("name") ? req.get_param_value("name") : "statement.csv");
+    std::lock_guard<std::mutex> l(mu);
+    write_file(store.dir() / "statements" / name, req.body);
+    std::size_t skipped = 0;
+    if (tabular::read_rows(store.dir() / "statements" / name, &skipped).empty()) {
+      fs::remove(store.dir() / "statements" / name);
+      return send_json(res, {{"error", name + ": no rows Optum can read (a CSV with a date, a description and an amount)"}}, 400);
+    }
+    send_json(res, store.view());
+  });
+
+  svr.Post("/api/statement/remove", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    const std::string name = safe_name(b.is_object() ? b.value("name", "") : "");
+    std::lock_guard<std::mutex> l(mu);
+    std::error_code e;
+    fs::remove(store.dir() / "statements" / name, e);
+    send_json(res, store.view());
+  });
+
+  svr.Post("/api/report", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    const json tools = store.tools();
+    std::set<std::string> included, left_out;
+    for (const auto& t : tools) (t["decision"] == "include" ? included : left_out).insert(t["vendor"].get<std::string>());
+    if (included.empty()) return send_json(res, {{"error", "include at least one tool"}}, 400);
+    // Only the tools the person included; what they added counts as theirs, used now.
+    json det = {{"detected", json::array()}};
+    for (const auto& d : store.detected().value("detected", json::array()))
+      if (included.count(d.value("vendor", ""))) det["detected"].push_back(d);
+    for (const auto& t : tools)
+      if (t["added"].get<bool>() && included.count(t["vendor"].get<std::string>())) det["detected"].push_back({{"vendor", t["vendor"]}, {"added", true}});
+    DiscoverInputs di;
+    di.catalog = store.catalog();
+    di.detected = det;
+    di.as_of = opt.as_of.empty() ? today() : opt.as_of;
+    di.leave_out = std::vector<std::string>(left_out.begin(), left_out.end());
+    std::error_code e;
+    if (fs::is_directory(store.dir() / "statements", e))
+      for (const auto& f : fs::directory_iterator(store.dir() / "statements", e)) di.expenses.push_back(f.path());
+    json disc = json::parse(discover(di).dump());
+    // A statement holds all of a person's spending: what isn't a known tool is dropped, never reported.
+    disc["unknown"] = json::array();
+
+    const std::string stamp = stamp_now();
+    const fs::path out = store.dir() / "reports" / stamp;
+    json sessions = json::array();
+    for (const auto& s : store.detected().value("sessions", json::array()))
+      if (included.count(s.value("vendor", ""))) sessions.push_back(s);
+    ActivityLogInputs li;
+    li.browser_sessions = sessions;
+    const ActivityLogs logs = activity_logs(li);
+
+    AuditReportInputs ai;
+    ai.discovery = disc;
+    ai.logs = {{"apps", {{"file", "applications-log.csv"}, {"rows", logs.apps_rows}}}};
+    const ojson rep = audit_report(ai);
+    const std::string md = audit_report_markdown(rep);
+    write_file(out / "report.md", md);
+    write_file(out / "brief-for-your-ai.md", audit_handoff_markdown(rep));
+    write_file(out / "applications-log.csv", logs.apps_csv);
+    write_file(out / "audit.json", rep.dump(1));
+    const json files = json::array({json{{"name", "report.md"}, {"label", "Your report"}},
+                                    json{{"name", "brief-for-your-ai.md"}, {"label", "The brief for your AI"}},
+                                    json{{"name", "applications-log.csv"}, {"label", "The applications log"}},
+                                    json{{"name", "audit.json"}, {"label", "Everything, as data (JSON)"}}});
+    const json report = {{"stamp", stamp}, {"folder", out.string()}, {"files", files}, {"markdown", md}};
+    store.state()["report"] = report;
+    store.save();
+    send_json(res, report);
+  });
+
+  svr.Get("/api/file", [&](const httplib::Request& req, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    const json rep = store.state().value("report", json());
+    const std::string name = req.has_param("name") ? req.get_param_value("name") : "";
+    bool ok = false;
+    if (rep.is_object())
+      for (const auto& f : rep["files"]) ok = ok || f["name"] == name;
+    if (!ok) return send_json(res, {{"error", "no such file"}}, 404);
+    std::ifstream f(store.dir() / "reports" / rep["stamp"].get<std::string>() / name, std::ios::binary);
+    if (!f) return send_json(res, {{"error", "the file is gone: make the audit again"}}, 404);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string type = name.size() > 4 && name.substr(name.size() - 4) == ".csv" ? "text/csv" : name.substr(name.size() - 5) == ".json" ? "application/json" : "text/markdown";
+    res.set_header("Content-Disposition", "attachment; filename=\"" + name + "\"");
+    res.set_content(ss.str(), type + "; charset=utf-8");
+  });
+
+  svr.Post("/api/forget", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    std::error_code e;
+    for (const auto& x : fs::directory_iterator(store.dir(), e)) fs::remove_all(x.path(), e);
+    store.load();
+    send_json(res, store.view());
+  });
+
+  port = opt.port == 0 ? svr.bind_to_any_port("127.0.0.1") : (svr.bind_to_port("127.0.0.1", opt.port) ? opt.port : -1);
+  if (port <= 0) throw IrError("optum app: couldn't listen on 127.0.0.1" + (opt.port ? ":" + std::to_string(opt.port) : std::string()));
+  const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/#t=" + token;
+  std::cout << "Optum Audit is running on this computer only.\nOpen: " << url << "\nYour data stays in " << data.string()
+            << "\nStop it with Ctrl+C when you're done." << std::endl;
+  if (opt.open_browser) open_browser(url);
+  svr.listen_after_bind();
+  return 0;
+}
+
+}  // namespace optum

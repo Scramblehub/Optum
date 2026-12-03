@@ -18,12 +18,23 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OPTUM_SUITE_TEM
 file(READ ${OPTUM_SUITE_TEMPLATE} OPTUM_SUITE_HTML)
 configure_file(src/suite_html.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/suite_html.cpp @ONLY)
 
+# Optum Audit's app (Core/app/) and the vendor catalog, compiled in: the app is one file.
+set(OPTUM_APP_FILES ${CMAKE_CURRENT_SOURCE_DIR}/app/index.html ${CMAKE_CURRENT_SOURCE_DIR}/app/app.css
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/app.js ${CMAKE_CURRENT_SOURCE_DIR}/catalog/vendors.json)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OPTUM_APP_FILES})
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/app/index.html OPTUM_APP_HTML)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/app/app.css OPTUM_APP_CSS)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/app/app.js OPTUM_APP_JS)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/catalog/vendors.json OPTUM_CATALOG_JSON)
+configure_file(src/app_assets.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp @ONLY)
+
 # The core library: everything except the command-line front door.
 add_library(optum_core
   ${CMAKE_CURRENT_BINARY_DIR}/version.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/console_html.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/replay_runner.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/suite_html.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp
   src/ir.cpp
   src/ir_json.cpp
   src/score.cpp
@@ -47,6 +58,7 @@ add_library(optum_core
   src/ledger.cpp
   src/discover.cpp
   src/activity_log.cpp
+  src/app.cpp
   src/audit_report.cpp
   src/detect.cpp
   src/check_service.cpp

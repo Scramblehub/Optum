@@ -123,6 +123,15 @@ ActivityLogs activity_logs(const ActivityLogInputs& in) {
       apps.push_back({at, at, app, "sign-ins", who, "", 1});
     }
 
+  if (in.browser_sessions.is_array())
+    for (const auto& s : in.browser_sessions) {
+      const double start = seconds_of(text(s.value("start", json()))), end = seconds_of(text(s.value("end", json())));
+      if (start < 0) continue;
+      const long long n = s.contains("visits") && s["visits"].is_number_integer() ? s["visits"].get<long long>() : 1;
+      apps.push_back({start, end < start ? start : end, text(s.value("vendor", json())), "browser history", "you",
+                      number((end < start ? start : end) - start), n});
+    }
+
   std::stable_sort(apps.begin(), apps.end(), [](const AppRow& a, const AppRow& b) { return std::tie(a.start, a.app) < std::tie(b.start, b.app); });
   out.apps_csv = "app,source,who,start,end,duration_s,events\n";
   for (const auto& a : apps)

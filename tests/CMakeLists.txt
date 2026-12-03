@@ -277,6 +277,8 @@ if(Python3_FOUND)
   add_test(NAME savings_ledger COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_ledger.py $<TARGET_FILE:optum>)
   add_test(NAME saas_discovery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_discover.py $<TARGET_FILE:optum>)
   # optum detect: browser history and installed apps, read locally; app use against website visits; nothing unknown kept.
+  # optum app: the audit in the browser, local only: host and token checks, choices kept, nothing unknown in the files.
+  add_test(NAME audit_app COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_app.py $<TARGET_FILE:optum>)
   add_test(NAME detect COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_detect.py $<TARGET_FILE:optum>)
   add_test(NAME audit_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_audit_report.py $<TARGET_FILE:optum>)
   add_test(NAME service_security_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_service_security.py $<TARGET_FILE:optum>)

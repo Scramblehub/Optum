@@ -169,6 +169,12 @@ ojson discover(const DiscoverInputs& in) {
       if (x.name == d.value("vendor", "")) v = &x;
     if (!v) continue;
     auto& fd = found[v->name];
+    if (d.value("added", false)) {  // the person's word: they use it now
+      fd.seen_in.insert("added by you");
+      const long day = !in.as_of.empty() ? day_of(in.as_of) : -1;
+      if (day >= 0) fd.last_seen["you"] = day, latest = std::max(latest, day);
+      continue;
+    }
     if (d.contains("browser") && d["browser"].value("visits", 0) > 0) {
       fd.seen_in.insert("browser history");
       const long day = day_of(d["browser"].value("last_seen", ""));
@@ -178,6 +184,7 @@ ojson discover(const DiscoverInputs& in) {
     }
     if (d.contains("installed")) fd.seen_in.insert("installed apps");
   }
+  for (const auto& v : in.leave_out) found.erase(v);
   if (currencies.size() > 1) throw IrError("discover: expenses in more than one currency: convert them first, with the rate and its date");
   const long now = !in.as_of.empty() ? day_of(in.as_of) : latest;
 
