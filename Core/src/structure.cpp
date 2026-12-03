@@ -16,6 +16,30 @@ bool own(const Node& n) { return n.loc.has_value() && !n.loc->file.empty(); }
 
 bool place_edge(EdgeKind k) { return k == EdgeKind::Imports || k == EdgeKind::Defines; }
 
+// The attributes that change behaviour, counted in a shape: on an edge, the HTTP method, the methods a
+// route takes, the body fields sent, the columns and keys touched, the protocol; on a node, its route and
+// protocol. Left out, as how a fact was found rather than what it is: via, also_via, candidates,
+// confidence notes, references from tests, and the like.
+const char* const kEdgeAttrs[] = {"method", "methods", "fields", "columns", "keys", "protocol"};
+const char* const kNodeAttrs[] = {"route", "protocol"};
+
+std::string attrs_sig(const nlohmann::json& attrs, const char* const* keys, std::size_t n) {
+  if (!attrs.is_object()) return "";
+  std::string out;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!attrs.contains(keys[i])) continue;
+    nlohmann::json v = attrs[keys[i]];
+    if (v.is_array()) {  // a set: its order isn't behaviour
+      std::vector<std::string> xs;
+      for (const auto& x : v) xs.push_back(x.dump());
+      std::sort(xs.begin(), xs.end());
+      v = xs;
+    }
+    out += std::string(keys[i]) + "=" + v.dump() + ";";
+  }
+  return out.empty() ? "" : "{" + out + "}";
+}
+
 struct Shapes {
   std::vector<NodeIndex> nodes;              // the nodes that count
   std::map<NodeIndex, std::string> label;    // each one's final label
@@ -32,14 +56,14 @@ Shapes shapes(const Graph& g) {
   std::map<NodeIndex, std::vector<std::pair<std::string, NodeIndex>>> adj;  // node -> (edge kind and direction, neighbour)
   for (const auto& e : g.edges()) {
     if (place_edge(e.kind) || !keep.count(e.from) || !keep.count(e.to)) continue;
-    const std::string k(to_string(e.kind));
+    const std::string k = std::string(to_string(e.kind)) + attrs_sig(e.attrs, kEdgeAttrs, std::size(kEdgeAttrs));
     adj[e.from].emplace_back(">" + k, e.to);
     adj[e.to].emplace_back("<" + k, e.from);
   }
   std::map<NodeIndex, std::string> label;
   for (const NodeIndex i : keep) {
     const Node& n = g.node(i);
-    label[i] = std::string(to_string(n.kind)) + (own(n) ? "" : ":" + n.id);
+    label[i] = std::string(to_string(n.kind)) + (own(n) ? "" : ":" + n.id) + attrs_sig(n.attrs, kNodeAttrs, std::size(kNodeAttrs));
   }
   for (int round = 0; round < 4; ++round) {
     std::map<NodeIndex, std::string> next;
@@ -116,8 +140,10 @@ ojson structure_diff(const Graph& before, const Graph& after) {
   out["moved"] = moved;
   out["only_before"] = only_before;
   out["only_after"] = only_after;
-  out["rule"] = "own functions and types known by their shape (calls, reads, writes, sends, four deep); endpoints, tables and "
-                "libraries by identity; modules and imports are places";
+  out["rule"] = "own functions and types known by their shape (calls, reads, writes, sends, four deep, each with what it does: "
+                "the method, the fields sent, the columns and keys, the protocol, a route's methods); endpoints, tables and "
+                "libraries by identity; modules and imports are places. Equal shapes aren't proof the behaviour is equal: the "
+                "replay is";
   return out;
 }
 
