@@ -25,6 +25,7 @@ add_executable(optum_tests
   test_dwarf.cpp
   test_malformed_graphs.cpp
   test_plan_cases.cpp
+  test_mcp.cpp
 )
 target_link_libraries(optum_tests PRIVATE optum_core Catch2::Catch2WithMain)
 target_compile_definitions(optum_tests PRIVATE OPTUM_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")

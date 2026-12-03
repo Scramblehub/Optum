@@ -1553,6 +1553,14 @@ int main(int argc, char** argv) {
     }
     if (*mcp_polish_cmd) {
       require_exists(mcp_stack, "folder");
+      if (!mcp_audit.empty()) {
+        // The session writes the stack: its own audit chain can't be in it.
+        const std::string root = std::filesystem::weakly_canonical(mcp_stack).generic_string() + "/";
+        if (std::filesystem::weakly_canonical(mcp_audit).generic_string().rfind(root, 0) == 0) {
+          std::cerr << "optum mcp polish: the audit log is inside the stack, where the session could rewrite it: keep it outside\n";
+          return 2;
+        }
+      }
       optum::McpServer server;
       server.name = "optum-polish";
       optum::McpPolishOptions po{mcp_stack, mcp_branch, mcp_test, mcp_actor, {mcp_stores.begin(), mcp_stores.end()}, {}};

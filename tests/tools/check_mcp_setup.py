@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as d:
 
     v = subprocess.run([OPTUM, "audit", "verify", audit], capture_output=True, text=True)
     lines = [json.loads(x) for x in open(audit)]
-    check(v.returncode == 0 and len(lines) == 3, f"three tool calls in the audit chain, which verifies: {len(lines)} {v.stdout}{v.stderr}")
+    check(v.returncode == 0 and len(lines) == 6, f"three tool calls, each an intent and an outcome, in the audit chain, which verifies: {len(lines)} {v.stdout}{v.stderr}")
     check(all(x.get("actor") == "Optum engineer" for x in lines), "each entry names who the session is for")
 
     os.makedirs(os.path.join(d, "code"))
