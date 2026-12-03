@@ -149,7 +149,12 @@ with tempfile.TemporaryDirectory() as d:
     check(r.returncode == 2 and "-o" in r.stderr, "the logs need a place beside the brief: -o")
 
     md = subprocess.run(base, capture_output=True, text=True).stdout
-    check(md.startswith("# Optum Audit: Test Co") and "Potential saving: 530" in md and "## What to do with each tool" in md and "## Renewals coming" in md, "the document")
+    check(md.startswith("# Optum Audit: Test Co") and "You could save £530.00 a month (£6,360.00 a year)" in md and "## Renewals coming" in md
+          and "## What to do with each tool" in md, f"the document: {md[:400]}")
+    check('{"tool"' not in md and "optum audit-report" not in md, "plain sentences, no raw data and no commands, in the person's report")
+    check("- **Slack:** you pay for 10 seats and 4 are used. Drop 6 by" in md and "**Asana** (£150.00 a month)" in md
+          and "keep HubSpot (the one used most), and move what's in Pipedrive into it" in md, "each action as a sentence, with its amount")
+    check("## Tools nobody declared" in md, "nobody declared: shown, since a deployment declares what the company runs")
 
 print("audit report: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)
