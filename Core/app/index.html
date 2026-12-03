@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Optum Audit</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="wrap bar-row">
+      <span class="brand"><span class="mark" aria-hidden="true"></span>Optum Audit</span>
+      <ol class="progress" aria-label="Steps">
+        <li data-step="start">Start</li>
+        <li data-step="review">Your tools</li>
+        <li data-step="costs">Costs</li>
+        <li data-step="results">Results</li>
+      </ol>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <!-- 1. What Optum reads -->
+    <section id="start" class="step">
+      <h1>Find the software you pay for</h1>
+      <p class="lead">Optum looks at this computer to find the tools you use, so you don't have to remember them all. You decide what
+        goes into your audit. Everything stays on this computer: nothing is sent to us or anyone else.</p>
+      <form id="scan-form" class="panel">
+        <h2>What Optum may read</h2>
+        <label class="choice"><input type="checkbox" name="browsers" checked>
+          <span><strong>Browser history</strong> (Chrome, Edge, Brave, Firefox and others, last 90 days). Only the site's name and the time
+            of each visit are used. Pages, searches and anything after the site's name are never read into Optum, and sites that
+            aren't known business tools are only counted.</span></label>
+        <label class="choice"><input type="checkbox" name="apps" checked>
+          <span><strong>Installed apps</strong>: their names only, to spot desktop tools like Slack or Zoom.</span></label>
+        <button type="submit" class="primary">Look for my tools</button>
+      </form>
+      <p class="small">Prefer to start from scratch? <a href="#" id="skip-scan">Skip this and add your tools yourself.</a></p>
+    </section>
+
+    <!-- 2. The tools found -->
+    <section id="review" class="step" hidden>
+      <h1>Your tools</h1>
+      <p class="lead" id="review-lead"></p>
+      <div class="toolbar">
+        <button type="button" id="include-used">Include everything I use</button>
+        <span class="count" id="decided"></span>
+      </div>
+      <ul id="tools" class="tools"></ul>
+      <form id="add-form" class="panel add">
+        <label for="add-name"><strong>Missing something?</strong> Add a tool you use or pay for.</label>
+        <div class="row">
+          <input id="add-name" list="catalog" autocomplete="off" placeholder="e.g. QuickBooks" required>
+          <datalist id="catalog"></datalist>
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <div class="next"><button type="button" class="primary" id="to-costs">Next: costs</button></div>
+    </section>
+
+    <!-- 3. Costs -->
+    <section id="costs" class="step" hidden>
+      <h1>What you pay</h1>
+      <p class="lead">To put a price on each tool, add a card or bank statement exported as CSV (most banks offer "Export" or
+        "Download transactions"). It's read on this computer only. This step is optional, but without it the audit can't say what
+        you'd save.</p>
+      <div class="panel">
+        <label class="file"><input type="file" id="statement" accept=".csv,text/csv" multiple>
+          <span>Choose CSV files</span></label>
+        <ul id="statements" class="statements"></ul>
+        <p class="small">Columns it understands: a date, a description or merchant, an amount, and a currency.</p>
+      </div>
+      <div class="next">
+        <button type="button" id="back-review">Back</button>
+        <button type="button" class="primary" id="make-report">Make my audit</button>
+      </div>
+    </section>
+
+    <!-- 4. Results -->
+    <section id="results" class="step" hidden>
+      <div class="downloads panel">
+        <h2>Your files</h2>
+        <p class="small" id="saved-to"></p>
+        <div class="file-links" id="files"></div>
+        <p class="small">Give <strong>the brief for your AI</strong> and <strong>the applications log</strong> to your AI coding
+          assistant (Claude, ChatGPT, Cursor...) and ask it to follow the brief.</p>
+      </div>
+      <article id="report" class="report"></article>
+      <div class="next">
+        <button type="button" id="back-costs">Change something</button>
+        <button type="button" id="forget" class="danger">Forget everything</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">Optum runs on this computer. Close this tab and stop Optum when you're done.</footer>
+</body>
+</html>

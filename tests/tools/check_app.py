@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""optum app: Optum Audit in the browser, served from this computer only. Started on test history and
+apps, and driven as its page drives it:
+- refused: a request whose Host isn't the app's own (another site reaching it through DNS), an API
+  call without the token or with a wrong one;
+- the page and its script are served, with a strict content security policy;
+- scan finds the tools; include, skip and personal are kept, and survive a restart; a tool added by
+  name (in the catalog or not) is included;
+- a statement's name can't leave the statements folder; a file that isn't a CSV is refused;
+- the report includes only what was included: the skipped and personal tools, and every merchant on
+  the statement that isn't a known tool (groceries, streaming), are in none of the files;
+- a file outside the report can't be downloaded;
+- forget everything empties the data folder.
+
+    check_app.py OPTUM_BINARY"""
+import http.client
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+OPTUM = sys.argv[1]
+fails = []
+check = lambda cond, what: cond or fails.append(what)  # noqa: E731
+END, DAY = 1796083199, 86400
+
+
+def chrome_us(t):
+    return int((t + 11644473600) * 1e6)
+
+
+def start(d, data):
+    p = subprocess.Popen([OPTUM, "app", "--no-open", "--data", data, "--history", os.path.join(d, "Default", "History"),
+                          "--apps-dir", os.path.join(d, "apps"), "--as-of", "2026-11-30"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    url = ""
+    for _ in range(4):
+        line = p.stdout.readline()
+        if line.startswith("Open: "):
+            url = line[6:].strip()
+            break
+    host, rest = url[len("http://"):].split("/", 1)
+    return p, host, rest.split("#t=")[1]
+
+
+class Client:
+    def __init__(self, host, token):
+        self.host, self.token = host, token
+
+    def req(self, method, path, body=None, token=True, host=None, raw=False):
+        c = http.client.HTTPConnection(*self.host.split(":"), timeout=20)
+        headers = {"Host": host or self.host}
+        if token:
+            headers["X-Optum-Token"] = self.token if token is True else token
+        data = None
+        if body is not None:
+            data = body.encode() if raw else json.dumps(body).encode()
+            headers["Content-Type"] = "text/csv" if raw else "application/json"
+        c.request(method, path, body=data, headers=headers)
+        r = c.getresponse()
+        out = r.read().decode("utf-8", "replace")
+        c.close()
+        return r.status, out, dict(r.getheaders())
+
+    def j(self, method, path, body=None, **k):
+        st, out, _ = self.req(method, path, body, **k)
+        return st, json.loads(out) if out.startswith("{") else out
+
+
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(os.path.join(d, "Default"))
+    db = sqlite3.connect(os.path.join(d, "Default", "History"))
+    db.executescript("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, visit_duration INTEGER);")
+    db.executemany("INSERT INTO urls VALUES (?, ?)", [(1, "https://app.hubspot.com/x"), (2, "https://calendly.com/y"), (3, "https://chatgpt.com/c"),
+                                                       (4, "https://www.salesforce.com/pricing")])
+    db.executemany("INSERT INTO visits (url, visit_time, visit_duration) VALUES (?, ?, ?)",
+                   [(u, chrome_us(END - k * DAY - 40000), int(300e6)) for u in (1, 2, 3) for k in (1, 3, 8)] + [(4, chrome_us(END - 2 * DAY), int(30e6))])
+    db.commit()
+    db.close()
+    os.makedirs(os.path.join(d, "apps"))
+    open(os.path.join(d, "apps", "slack.desktop"), "w").write("[Desktop Entry]\nName=Slack\n")
+    data = os.path.join(d, "data")
+
+    p, host, token = start(d, data)
+    try:
+        c = Client(host, token)
+        st, page, hdr = c.req("GET", "/", token=False)
+        check(st == 200 and "Optum Audit" in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page, with a strict CSP: {st}")
+        check(c.req("GET", "/app.js", token=False)[0] == 200, "its script")
+        check(c.req("GET", "/", token=False, host="evil.example:80")[0] == 403, "another Host (DNS rebinding) refused")
+        check(c.req("GET", "/api/state", token=False)[0] == 403 and c.req("GET", "/api/state", token="0" * 64)[0] == 403, "no token, or a wrong one: refused")
+
+        st, s = c.j("POST", "/api/scan", {"browsers": True, "apps": True})
+        names = {t["vendor"]: t for t in s.get("tools", [])} if st == 200 else {}
+        check(st == 200 and {"HubSpot", "Calendly", "OpenAI", "Slack", "Salesforce"} <= set(names), f"scan: the tools found: {sorted(names)}")
+        check(names.get("Salesforce", {}).get("website_only") is True, "Salesforce: only its website")
+        for v, dcs in (("HubSpot", "include"), ("Calendly", "include"), ("OpenAI", "personal"), ("Salesforce", "exclude"), ("Slack", "include")):
+            c.j("POST", "/api/decide", {"vendor": v, "decision": dcs})
+        check(c.j("POST", "/api/decide", {"vendor": "HubSpot", "decision": "maybe"})[0] == 400, "a decision that isn't include, exclude or personal: refused")
+        st, s = c.j("POST", "/api/add", {"name": "quickbooks"})
+        st2, s = c.j("POST", "/api/add", {"name": "Family Ledger Pro"})
+        added = {t["vendor"]: t for t in s.get("tools", []) if t["added"]}
+        check(st == 200 and st2 == 200 and added.get("QuickBooks", {}).get("decision") == "include" and "Family Ledger Pro" in added,
+              f"added by name, the catalog's spelling, included: {sorted(added)}")
+        check(c.j("POST", "/api/add", {"name": "x" * 200})[0] == 400, "a name too long: refused")
+
+        csv = "Date,Description,Amount,Currency\n" + "".join(
+            f"2026-{m}-0{k},{n},{a},GBP\n" for m in ("09", "10", "11") for k, (n, a) in enumerate((("HUBSPOT INC", 45), ("CALENDLY", 12), ("OPENAI *CHATGPT", 20),
+                                                                                                   ("TESCO STORES 1234", 42.1), ("NETFLIX.COM", 10.99)), 1))
+        st, s = c.j("POST", "/api/statement?name=" + "../../escaped.csv", csv, raw=True)
+        check(st == 200 and [x["name"] for x in s["statements"]] == ["escaped.csv"] and os.path.exists(os.path.join(data, "statements", "escaped.csv"))
+              and not os.path.exists(os.path.join(d, "escaped.csv")), f"a statement's name stays in the statements folder: {s.get('statements') if st == 200 else s}")
+        check(c.j("POST", "/api/statement?name=notes.txt", "\x00\x01 not a table", raw=True)[0] == 400, "not a CSV: refused")
+
+        st, rep = c.j("POST", "/api/report", {})
+        check(st == 200 and len(rep.get("files", [])) == 4, f"the report: {str(rep)[:300]}")
+        texts = ""
+        for f in rep.get("files", []):
+            st, body, hdr = c.req("GET", "/api/file?name=" + f["name"])
+            check(st == 200 and "attachment" in hdr.get("Content-Disposition", ""), f"download {f['name']}: {st}")
+            texts += body
+        check("HubSpot" in texts and "Calendly" in texts and "QuickBooks" in texts, "the included tools are in the files")
+        for gone in ("TESCO", "Tesco", "NETFLIX", "Netflix", "OpenAI", "ChatGPT", "chatgpt", "Salesforce"):
+            check(gone not in texts, f"{gone}: not in any file (unknown merchant, personal, or skipped)")
+        check("not the limit" in texts and "applications-log.csv" in texts, "the brief, with its limits section and the log it points to")
+        check(c.req("GET", "/api/file?name=../state.json")[0] == 404 and c.req("GET", "/api/file?name=state.json")[0] == 404, "only the report's files")
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+    p, host, token = start(d, data)
+    try:
+        c = Client(host, token)
+        st, s = c.j("GET", "/api/state")
+        dec = {t["vendor"]: t["decision"] for t in s.get("tools", [])}
+        check(dec.get("OpenAI") == "personal" and s.get("report") is not None, f"after a restart: choices and the report kept: {dec}")
+        check(c.req("GET", "/api/state", token="x" * 64)[0] == 403, "the old session's token is no good after a restart")
+        st, s = c.j("POST", "/api/forget", {})
+        check(st == 200 and os.listdir(data) == [] and s.get("tools") == [], f"forget everything: the folder is empty: {os.listdir(data)}")
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+print("app: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
+sys.exit(1 if fails else 0)

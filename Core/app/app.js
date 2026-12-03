@@ -1,0 +1,249 @@
+// Optum Audit, the local app. Talks only to the Optum process on this computer (127.0.0.1), with the
+// token it was opened with; nothing goes anywhere else.
+"use strict";
+
+const token = (() => {
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get("t");
+  if (fromHash) {
+    sessionStorage.setItem("optum-token", fromHash);
+    history.replaceState(null, "", location.pathname);  // the token out of the address bar
+  }
+  return sessionStorage.getItem("optum-token") || "";
+})();
+
+const $ = (s) => document.querySelector(s);
+let state = null;
+
+async function api(path, { method = "GET", body, raw } = {}) {
+  const headers = { "X-Optum-Token": token };
+  if (body !== undefined && !raw) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, { method, headers, body: raw ? body : body === undefined ? undefined : JSON.stringify(body) });
+  if (!r.ok) {
+    let msg = `${r.status}`;
+    try { msg = (await r.json()).error || msg; } catch (e) { /* not JSON */ }
+    throw new Error(msg);
+  }
+  return r;
+}
+const json = async (path, opts) => (await api(path, opts)).json();
+
+function showError(e) {
+  const el = $("#error");
+  el.textContent = e ? `Something went wrong: ${e.message || e}` : "";
+  el.hidden = !e;
+}
+
+function show(step) {
+  for (const s of ["start", "review", "costs", "results"]) $("#" + s).hidden = s !== step;
+  const order = ["start", "review", "costs", "results"];
+  document.querySelectorAll(".progress li").forEach((li) => {
+    const i = order.indexOf(li.dataset.step), at = order.indexOf(step);
+    li.className = i === at ? "on" : i < at ? "done" : "";
+  });
+  window.scrollTo(0, 0);
+}
+
+async function busy(button, work) {
+  showError(null);
+  button.disabled = true;
+  try { await work(); } catch (e) { showError(e); } finally { button.disabled = false; }
+}
+
+// ---------------------------------------------------------------------------- your tools
+
+const PATH_WORDS = { build: "you could build it", keep: "keep it", consolidate: "one of several", decide: "" };
+
+function renderTools() {
+  const list = $("#tools");
+  list.replaceChildren();
+  const tools = state.tools;
+  const found = tools.filter((t) => !t.added).length;
+  $("#review-lead").textContent = found
+    ? `Optum found ${found} tool${found === 1 ? "" : "s"} on this computer. Include the ones you use for work, skip the rest. Anything you mark personal is never asked about again.`
+    : "Optum didn't find any known business tools here. Add the tools you use or pay for below.";
+  for (const t of tools) {
+    const li = document.createElement("li");
+    li.className = "tool " + (t.decision || "") + (t.website_only ? " website-only" : "");
+    const h = document.createElement("h3");
+    h.textContent = t.vendor;
+    if (PATH_WORDS[t.path]) {
+      const p = document.createElement("span");
+      p.className = "path";
+      p.textContent = PATH_WORDS[t.path];
+      h.append(p);
+    }
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = (t.category ? t.category + ". " : "") + (t.added ? "Added by you." : t.evidence || "");
+    const ask = document.createElement("div");
+    ask.className = "ask";
+    for (const [d, label] of [["include", "Include"], ["exclude", "Skip"], ["personal", "Personal"]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.setAttribute("aria-pressed", String(t.decision === d));
+      b.addEventListener("click", () => busy(b, async () => {
+        state = await json("/api/decide", { method: "POST", body: { vendor: t.vendor, decision: d } });
+        renderTools();
+      }));
+      ask.append(b);
+    }
+    li.append(h, ask, meta);
+    list.append(li);
+  }
+  const decided = tools.filter((t) => t.decision).length, included = tools.filter((t) => t.decision === "include").length;
+  $("#decided").textContent = `${included} included, ${decided} of ${tools.length} decided`;
+  const dl = $("#catalog");
+  dl.replaceChildren(...state.catalog.map((n) => Object.assign(document.createElement("option"), { value: n })));
+}
+
+// ---------------------------------------------------------------------------- costs
+
+function renderStatements() {
+  const ul = $("#statements");
+  ul.replaceChildren();
+  for (const s of state.statements) {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = `${s.name}: ${s.rows} rows`;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "Remove";
+    rm.addEventListener("click", () => busy(rm, async () => {
+      state = await json("/api/statement/remove", { method: "POST", body: { name: s.name } });
+      renderStatements();
+    }));
+    li.append(span, rm);
+    ul.append(li);
+  }
+}
+
+// ---------------------------------------------------------------------------- results
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function inline(s) {  // on escaped text: **bold**, *em*, `code`
+  return s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+}
+function markdown(md) {  // headings, paragraphs, lists, tables: enough for the report
+  const out = [];
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l.trim()) continue;
+    const h = /^(#{1,4})\s+(.*)$/.exec(l);
+    if (h) { out.push(`<h${h[1].length}>${inline(escapeHtml(h[2]))}</h${h[1].length}>`); continue; }
+    if (l.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      i--;
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => inline(escapeHtml(c.trim())));
+      const body = rows.filter((r, k) => k !== 1 || !/^\|[\s:|-]+\|?$/.test(r));
+      out.push("<table><thead><tr>" + cells(body[0]).map((c) => `<th>${c}</th>`).join("") + "</tr></thead><tbody>" +
+               body.slice(1).map((r) => "<tr>" + cells(r).map((c) => `<td>${c}</td>`).join("") + "</tr>").join("") + "</tbody></table>");
+      continue;
+    }
+    const li = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(l);
+    if (li) {
+      const ordered = /^\s*\d+\./.test(l), items = [];
+      while (i < lines.length && /^\s*(?:[-*]|\d+\.)\s+/.test(lines[i])) items.push(/^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(lines[i++])[1]);
+      i--;
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag}>` + items.map((x) => `<li>${inline(escapeHtml(x))}</li>`).join("") + `</${tag}>`);
+      continue;
+    }
+    const para = [l];
+    while (i + 1 < lines.length && lines[i + 1].trim() && !/^(#|\||\s*(?:[-*]|\d+\.)\s)/.test(lines[i + 1])) para.push(lines[++i]);
+    out.push(`<p>${inline(escapeHtml(para.join(" ")))}</p>`);
+  }
+  return out.join("\n");
+}
+
+async function download(name) {
+  const r = await api("/api/file?name=" + encodeURIComponent(name));
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderResults(rep) {
+  $("#report").innerHTML = markdown(rep.markdown);  // escaped piece by piece in markdown()
+  $("#saved-to").textContent = `Saved on this computer in ${rep.folder}`;
+  const files = $("#files");
+  files.replaceChildren();
+  for (const f of rep.files) {
+    const a = document.createElement("a");
+    a.href = "#";
+    a.textContent = f.label;
+    a.addEventListener("click", (e) => { e.preventDefault(); download(f.name).catch(showError); });
+    files.append(a);
+  }
+}
+
+// ---------------------------------------------------------------------------- wiring
+
+addEventListener("DOMContentLoaded", async () => {
+  try {
+    state = await json("/api/state");
+  } catch (e) {
+    showError(new Error("this page has to be opened from Optum (start Optum again)"));
+    return;
+  }
+  $("#scan-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, button = f.querySelector("button");
+    busy(button, async () => {
+      state = await json("/api/scan", { method: "POST", body: { browsers: f.browsers.checked, apps: f.apps.checked } });
+      renderTools();
+      show("review");
+    });
+  });
+  $("#skip-scan").addEventListener("click", (e) => { e.preventDefault(); renderTools(); show("review"); });
+  $("#include-used").addEventListener("click", (e) => busy(e.target, async () => {
+    for (const t of state.tools.filter((x) => x.used && !x.decision))
+      state = await json("/api/decide", { method: "POST", body: { vendor: t.vendor, decision: "include" } });
+    renderTools();
+  }));
+  $("#add-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#add-name");
+    busy(e.target.querySelector("button"), async () => {
+      state = await json("/api/add", { method: "POST", body: { name: input.value } });
+      input.value = "";
+      renderTools();
+    });
+  });
+  $("#to-costs").addEventListener("click", () => {
+    if (!state.tools.some((t) => t.decision === "include")) return showError(new Error("include at least one tool first"));
+    renderStatements();
+    show("costs");
+  });
+  $("#statement").addEventListener("change", async (e) => {
+    for (const file of e.target.files)
+      try {
+        state = await json("/api/statement?name=" + encodeURIComponent(file.name), { method: "POST", body: await file.text(), raw: true });
+      } catch (err) { showError(err); }
+    e.target.value = "";
+    renderStatements();
+  });
+  $("#back-review").addEventListener("click", () => { renderTools(); show("review"); });
+  $("#make-report").addEventListener("click", (e) => busy(e.target, async () => {
+    renderResults(await json("/api/report", { method: "POST", body: {} }));
+    show("results");
+  }));
+  $("#back-costs").addEventListener("click", () => { renderStatements(); show("costs"); });
+  $("#forget").addEventListener("click", (e) => {
+    if (!confirm("Delete everything Optum saved on this computer: your choices, statements and reports?")) return;
+    busy(e.target, async () => {
+      state = await json("/api/forget", { method: "POST", body: {} });
+      show("start");
+    });
+  });
+  if (state.report) { renderResults(state.report); show("results"); }
+  else if (state.scanned) { renderTools(); show("review"); }
+  else show("start");
+});
