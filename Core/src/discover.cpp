@@ -197,6 +197,22 @@ ojson discover(const DiscoverInputs& in) {
     ojson t = ojson::object();
     t["vendor"] = name;
     t["category"] = v ? v->category : "";
+    // What the audit proposes for its kind of tool (the catalog's categories): build, keep or consolidate.
+    {
+      const json cats = in.catalog.value("categories", json::object());
+      const std::string cat = v ? v->category : "";
+      if (!cat.empty() && cats.contains(cat)) {
+        t["path"] = cats[cat].value("path", "decide");
+        t["path_why"] = cats[cat].value("why", "");
+        json detail = cats[cat];  // what to build (records, must do, acceptance) or how to integrate
+        detail.erase("path");
+        detail.erase("why");
+        if (!detail.empty()) t["path_detail"] = ojson::parse(detail.dump());
+      } else {
+        t["path"] = "decide";
+        t["path_why"] = cat.empty() ? "not in the catalog: decide with the person what it's for" : "its category has no path in the catalog";
+      }
+    }
     t["seen_in"] = std::vector<std::string>(fd.seen_in.begin(), fd.seen_in.end());
     t["declared"] = declared.count(words(name)) > 0;
     if (!t["declared"].get<bool>()) ++undeclared;

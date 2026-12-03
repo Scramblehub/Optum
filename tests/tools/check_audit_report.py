@@ -6,8 +6,13 @@ glue that could go, billing done twice): the stages, cheapest to act on first, e
 and basis; each tool counted once, under its strongest action (Asana cancelled, not also
 right-sized; Zoho cancelled, not also dropped in the consolidation; HubSpot, kept by it, not
 right-sized), and the total from those; the renewals
-calendar; the tools nobody declared; and a paid system with no known cost reported without a guessed
-figure.
+calendar; the tools nobody declared; a paid system with no known cost reported without a guessed
+figure; each tool's decision (keep, build, cancel, consolidate) and the saving if the person builds
+their own software; and the brief for their AI (-f ai: the ground rules, what to build, what the audit
+can't have seen, the decision set as JSON), with two activity logs attached beside it as CSV, not printed:
+apps.csv (each application's sessions from recordings, split at a 30-minute gap, and its sign-ins,
+people as "person N") and calls.csv (every call, ids templated out, the program by file name only); a
+system whose terms aren't recorded is left out of both.
 
     check_audit_report.py OPTUM_BINARY"""
 import json
@@ -82,8 +87,69 @@ with tempfile.TemporaryDirectory() as d:
     check([x["tool"] for x in rep.get("renewals", [])] == ["Slack", "Asana", "Zoho", "Pipedrive", "HubSpot"], f"renewals in the next 90 days, in order: {rep.get('renewals')}")
     check(set(rep.get("undeclared", [])) == {"Slack", "Asana", "Zoho", "Pipedrive"}, f"nobody declared: {rep.get('undeclared')}")
     check([o["capability"] for o in rep.get("overlap", [])] == ["billing"], f"billing done twice: {rep.get('overlap')}")
+    dec = {x["tool"]: x for x in rep.get("decisions", [])}
+    check(dec.get("Slack", {}).get("decision") == "keep" and dec["Slack"].get("also") == "right-size seats", f"Slack: chat is kept, its seats right-sized: {dec.get('Slack')}")
+    check(dec.get("HubSpot", {}).get("decision") == "build" and "records" in dec["HubSpot"].get("detail", {}), f"HubSpot: a CRM your own software can replace: {dec.get('HubSpot')}")
+    check(dec.get("Pipedrive", {}).get("decision") == "consolidate" and dec["Pipedrive"].get("into") == "HubSpot", f"Pipedrive into HubSpot: {dec.get('Pipedrive')}")
+    check(dec.get("Asana", {}).get("decision") == "cancel" and dec.get("Zoho", {}).get("decision") == "cancel", "unused: cancelled, not built")
+    yb = rep.get("if_you_build", {})
+    check(yb.get("tools") == ["HubSpot"] and yb.get("monthly_saving") == 300.0 and yb.get("total_with_stages_monthly") == 830.0,
+          f"if you build: HubSpot's 300 a month, on top of the 530: {yb}")
+    ai = subprocess.run(base + ["-f", "ai"], capture_output=True, text=True)
+    check(ai.returncode == 0 and ai.stdout.startswith("# Build your own software, save money"), f"the AI brief: {ai.stderr[-200:]}")
+    for must in ("## 2. Ground rules", "Never replace a tool marked *keep*", "Never cancel a subscription", "### 5.1 The application's shape",
+                 "Replacing HubSpot (crm)", "**Records to model:**", "**Accepted when:**", "## 9. Before planning ends",
+                 "**not the limit**", "Seasonal and cyclical work", "**let the person judge**", "Tools they use that Optum never saw"):
+        check(must in ai.stdout, f"the brief says: {must}")
+    block = ai.stdout.split("```json\n", 1)[-1].split("\n```", 1)[0]
+    try:
+        data = json.loads(block)
+        check([x["tool"] for x in data["decisions"]] == [x["tool"] for x in rep["decisions"]], "the decision set, as JSON, matches the report")
+    except ValueError as e:
+        check(False, f"the brief's JSON parses: {e}")
+    # The activity logs, attached beside the brief.
+    rec_dir = os.path.join(d, "rec")
+    os.makedirs(rec_dir)
+
+    def call(tool, t, method, path, ms, proc=None):
+        r = {"recording_version": "0.1", "tool": tool, "started": t, "duration_ms": ms, "method": method, "path": path, "query": {},
+             "request": {"headers": {}, "body": None}, "response": {"status": 200, "headers": {}, "body": {"id": 1}}, "client": "glue"}
+        if proc:
+            r["process"] = {"binary": proc, "pid": 7}
+        return json.dumps(r) + "\n"
+    open(os.path.join(rec_dir, "crm.jsonl"), "w").write(
+        call("crm", "2026-11-24T09:00:00.000Z", "GET", "/contacts/1001?email=x@co.example", 40, "/home/someone/bin/sync.py")
+        + call("crm", "2026-11-24T09:10:00.000Z", "POST", "/deals", 120) + call("crm", "2026-11-24T14:00:00.000Z", "GET", "/contacts/1002", 40))
+    open(os.path.join(rec_dir, "secret.jsonl"), "w").write(call("secret", "2026-11-24T09:01:00.000Z", "GET", "/x", 5))
+    depl = os.path.join(d, "dep-logs.json")
+    json.dump({"systems": {"crm": {"vendor": "HubSpot", "terms": {"observe": "allowed"}}, "secret": {}}}, open(depl, "w"))
+    brief = os.path.join(d, "out", "brief.md")
+    os.makedirs(os.path.dirname(brief))
+    r = subprocess.run(base + ["-f", "ai", "-o", brief, "--recordings", rec_dir, "--deployment", depl, "--sign-ins", os.path.join(d, "signins.jsonl")],
+                       capture_output=True, text=True)
+    check(r.returncode == 0 and "secret" in r.stderr, f"the brief with its logs; the system with no terms left out: {r.stderr[-300:]}")
+    apps = open(os.path.join(d, "out", "brief.apps.csv")).read().splitlines() if r.returncode == 0 else []
+    calls = open(os.path.join(d, "out", "brief.calls.csv")).read().splitlines() if r.returncode == 0 else []
+    check(apps[:1] == ["app,source,who,start,end,duration_s,events"] and calls[:1] == ["at,app,client,method,operation,status,duration_ms,process"],
+          f"the CSV headers: {apps[:1]} {calls[:1]}")
+    sessions = [l for l in apps if l.startswith("HubSpot,recordings")]
+    check(len(sessions) == 2 and sessions[0].endswith(",2") and sessions[1].endswith(",1") and ",600.12," in sessions[0],
+          f"HubSpot's calls in two sessions (a 30-minute gap), named as the vendor: {sessions}")
+    check(any(l.startswith("Slack,sign-ins,person ") for l in apps) and "@" not in "".join(apps), "sign-ins in the log, people never named")
+    check(len(calls) == 4 and "/contacts/{}" in calls[1] and "1001" not in "".join(calls) and "x@co.example" not in "".join(calls),
+          f"every call, ids and queries templated out: {calls}")
+    check(calls[1].endswith(",sync.py") and "someone" not in "".join(calls), f"the program by file name only: {calls[1]}")
+    check(not any(",secret," in l for l in calls + apps), "a system with no terms recorded isn't in the logs")
+    bt = open(brief).read() if r.returncode == 0 else ""
+    check("`brief.apps.csv`" in bt and "`brief.calls.csv`" in bt and "the high-level log" in bt and "the low-level log" in bt
+          and "/contacts/{}" not in bt, "the brief points to both logs without printing them")
+    r = subprocess.run(base + ["-f", "ai", "-o", brief, "--recordings", rec_dir], capture_output=True, text=True)
+    check(r.returncode == 2 and "--deployment" in r.stderr, f"recordings without the deployment's terms: refused: {r.stderr[-200:]}")
+    r = subprocess.run(base + ["-f", "ai", "--sign-ins", os.path.join(d, "signins.jsonl")], capture_output=True, text=True)
+    check(r.returncode == 2 and "-o" in r.stderr, "the logs need a place beside the brief: -o")
+
     md = subprocess.run(base, capture_output=True, text=True).stdout
-    check(md.startswith("# Optum Audit: Test Co") and "Potential saving: 530" in md and "## Renewals coming" in md, "the document")
+    check(md.startswith("# Optum Audit: Test Co") and "Potential saving: 530" in md and "## What to do with each tool" in md and "## Renewals coming" in md, "the document")
 
 print("audit report: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)

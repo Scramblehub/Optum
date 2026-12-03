@@ -31,6 +31,7 @@
 #include "optum/person.hpp"
 #include "optum/scorecard.hpp"
 #include "optum/http.hpp"
+#include "optum/activity_log.hpp"
 #include "optum/audit_report.hpp"
 #include "optum/detect.hpp"
 #include "optum/check_service.hpp"
@@ -954,7 +955,8 @@ int main(int argc, char** argv) {
   dt_cmd->add_option("-f,--format", dt_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   dt_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
-  std::string ar_discovery, ar_model, ar_ledger, ar_company, ar_format = "md";
+  std::string ar_discovery, ar_model, ar_ledger, ar_company, ar_format = "md", ar_recordings, ar_deployment;
+  std::vector<std::string> ar_sign_ins;
   int ar_days = 90;
   auto* ar_cmd = app.add_subcommand("audit-report", "Optum Audit as one document: tools, seats, usage, overlap, renewals, stages and their savings");
   ar_cmd->footer(
@@ -966,7 +968,12 @@ int main(int argc, char** argv) {
   ar_cmd->add_option("--ledger", ar_ledger, "optum ledger -f json (baselines from invoices)");
   ar_cmd->add_option("--company", ar_company, "The company's name, for the title");
   ar_cmd->add_option("--renewals-days", ar_days, "Renewals within this many days (default 90)");
-  ar_cmd->add_option("-f,--format", ar_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  ar_cmd->add_option("--recordings", ar_recordings, "With -f ai: recordings for the activity logs attached beside the brief (needs --deployment: its terms)");
+  ar_cmd->add_option("--deployment", ar_deployment, "The deployment, whose terms decide which recordings may be read");
+  ar_cmd->add_option("--sign-ins", ar_sign_ins, "With -f ai: sign-in exports for the applications log (repeatable)");
+  ar_cmd->add_option("-f,--format", ar_format, "json, md (for the person) or ai (the brief for their own AI: build your own software, save money)")
+      ->check(CLI::IsMember({"json", "md", "ai"}))
+      ->capture_default_str();
   ar_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
   std::vector<std::string> disc_sign_ins, disc_expenses, disc_hosts;
@@ -1725,8 +1732,49 @@ int main(int argc, char** argv) {
       if (!ar_model.empty()) ai.model = read(ar_model);
       if (!ar_ledger.empty()) ai.ledger = read(ar_ledger);
       ai.company = ar_company, ai.renewals_days = ar_days;
+      // -f ai attaches two activity logs beside the brief (apps.csv and calls.csv); the brief points to them.
+      optum::ActivityLogs logs;
+      std::filesystem::path apps_file, calls_file;
+      std::map<std::string, std::vector<nlohmann::json>> by_tool;
+      if (ar_format == "ai" && (!ar_recordings.empty() || !ar_sign_ins.empty())) {
+        if (out_path.empty()) {
+          std::cerr << "optum audit-report: the activity logs go beside the brief: give -o\n";
+          return 2;
+        }
+        optum::ActivityLogInputs li;
+        std::vector<std::string> withheld;
+        if (!ar_recordings.empty()) {
+          if (ar_deployment.empty()) {
+            std::cerr << "optum audit-report: --recordings needs --deployment: its terms decide what may be read\n";
+            return 2;
+          }
+          optum::InferOptions io;
+          io.recordings = ar_recordings;
+          io.deployment = read(ar_deployment);
+          io.withheld = &withheld;
+          if (io.deployment.contains("systems") && io.deployment["systems"].is_object())
+            for (const auto& [name, sys] : io.deployment["systems"].items())
+              if (sys.is_object() && sys.contains("vendor") && sys["vendor"].is_string()) li.names[name] = sys["vendor"].get<std::string>();
+          by_tool = optum::load_recordings(io);
+          li.by_tool = &by_tool;
+        }
+        for (const auto& f : ar_sign_ins) li.sign_ins.push_back(f);
+        logs = optum::activity_logs(li);
+        const std::filesystem::path p(out_path);
+        apps_file = p.parent_path() / (p.stem().string() + ".apps.csv");
+        calls_file = p.parent_path() / (p.stem().string() + ".calls.csv");
+        ai.logs = nlohmann::json::object();
+        ai.logs["apps"] = {{"file", apps_file.filename().string()}, {"rows", logs.apps_rows}};
+        if (li.by_tool) ai.logs["calls"] = {{"file", calls_file.filename().string()}, {"rows", logs.calls_rows}};
+        for (const auto& w : withheld) std::cerr << "optum audit-report: " << w << ": its terms don't allow observing it: left out of the logs\n";
+      }
       const auto r = optum::audit_report(ai);
+      if (!apps_file.empty()) {
+        std::ofstream(apps_file, std::ios::binary) << logs.apps_csv;
+        if (r["logs"].contains("calls")) std::ofstream(calls_file, std::ios::binary) << logs.calls_csv;
+      }
       if (ar_format == "json") return write_text(r.dump(1) + "\n", out_path);
+      if (ar_format == "ai") return write_text(optum::audit_handoff_markdown(r), out_path);
       return write_text(optum::audit_report_markdown(r), out_path);
     }
     if (*disc_cmd) {

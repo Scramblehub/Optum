@@ -61,6 +61,9 @@ with tempfile.TemporaryDirectory() as d:
     unknown = {u.get("merchant") or u.get("app") for u in rep.get("unknown", [])}
     check({"Joe's Coffee", "AcmeWiki"} <= unknown, f"what the catalog doesn't know, to check: {unknown}")
     check(not any(u in out for u in users), "no person's identity in the output")
+    check(h.get("path") == "build" and "records" in h.get("path_detail", {}), f"HubSpot: a CRM, a build, with what to build: {h.get('path')}")
+    check(s.get("path") == "keep" and "integrate" in s.get("path_detail", {}), f"Slack: chat, kept, with how to connect it: {s.get('path')}")
+    check(t.get("OpenAI", {}).get("path") == "consolidate", "OpenAI: AI subscriptions are consolidated")
     md = subprocess.run(base, capture_output=True, text=True).stdout
     check("# SaaS discovered" in md and "**no**" in md, "the report")
 
