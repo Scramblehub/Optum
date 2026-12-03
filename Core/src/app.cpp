@@ -266,7 +266,11 @@ class Store {
     json names = json::array();
     for (const auto& v : catalog_.value("vendors", json::array())) names.push_back(v.value("vendor", ""));
     const json& t = state_.value("telemetry", json());
-    return {{"scanned", state_.value("scanned", false)}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
+    // What the scan could read, so the page can say so when browser history wasn't found.
+    json sources = json::array();
+    for (const auto& x : detected_.value("sources", json::array()))
+      sources.push_back({{"kind", x.value("kind", "")}, {"browser", x.value("browser", "")}, {"ok", !x.contains("error")}});
+    return {{"scanned", state_.value("scanned", false)}, {"sources", sources}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
             {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()}};
   }
 
