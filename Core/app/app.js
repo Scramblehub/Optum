@@ -46,7 +46,34 @@ function show(step) {
 async function busy(button, work) {
   showError(null);
   button.disabled = true;
-  try { await work(); } catch (e) { showError(e); } finally { button.disabled = false; }
+  try { await work(); } catch (e) { showError(e); } finally { button.disabled = false; relay(); }
+}
+
+// ---------------------------------------------------------------------------- beta usage data
+
+// Optum builds each event (counts and known tools' names, nothing personal); this only passes it on,
+// and only when the person said yes. A failure to send is ignored: it never gets in the way.
+async function relay() {
+  try {
+    const box = await json("/api/telemetry/outbox");
+    for (const e of box.events || [])
+      if (box.url) fetch(box.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), keepalive: true }).catch(() => {});
+  } catch (e) { /* never in the way */ }
+}
+
+function renderConsent() {
+  const asked = state.telemetry !== null && state.telemetry !== undefined;
+  $("#consent").hidden = asked;
+  const s = $("#usage-setting");
+  s.replaceChildren();
+  if (!asked) return;
+  s.append(document.createTextNode(state.telemetry ? " Anonymous usage data: on. " : " Anonymous usage data: off. "));
+  const a = Object.assign(document.createElement("a"), { href: "#", textContent: state.telemetry ? "Turn it off" : "Turn it on" });
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    json("/api/telemetry", { method: "POST", body: { consent: !state.telemetry } }).then((s2) => { state = s2; renderConsent(); relay(); }, showError);
+  });
+  s.append(a);
 }
 
 // ---------------------------------------------------------------------------- your tools
@@ -193,6 +220,13 @@ addEventListener("DOMContentLoaded", async () => {
     showError(new Error("this page has to be opened from Optum (start Optum again)"));
     return;
   }
+  renderConsent();
+  relay();
+  for (const [id, yes] of [["#consent-yes", true], ["#consent-no", false]])
+    $(id).addEventListener("click", (e) => busy(e.target, async () => {
+      state = await json("/api/telemetry", { method: "POST", body: { consent: yes } });
+      renderConsent();
+    }));
   $("#scan-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const f = e.target, button = f.querySelector("button");
@@ -240,6 +274,7 @@ addEventListener("DOMContentLoaded", async () => {
     if (!confirm("Delete everything Optum saved on this computer: your choices, statements and reports?")) return;
     busy(e.target, async () => {
       state = await json("/api/forget", { method: "POST", body: {} });
+      renderConsent();
       show("start");
     });
   });

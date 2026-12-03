@@ -9,7 +9,9 @@
 //            other merchant dropped (a statement holds all of a person's spending)
 //   results  the report, the brief for their AI, and the applications log, saved in the data folder
 // Everything is kept in the data folder (decisions, statements, reports): "forget everything" empties
-// it. Nothing is sent anywhere.
+// it. Beta usage data, only if the person says yes when first asked (docs: beta telemetry): the server
+// builds each event (counts, and catalog tool names, never personal or billing data), the page relays it
+// to the telemetry address, the one other place its content security policy lets it reach.
 
 #include <filesystem>
 #include <string>
@@ -25,6 +27,10 @@ struct AppOptions {
   std::vector<std::filesystem::path> history_files;    // for tests: these instead of the usual places
   std::vector<std::filesystem::path> app_dirs;
   std::string as_of;                                   // for tests: YYYY-MM-DD
+  std::string version = "0.1.0";                       // the app's version, in usage data
+  // Where beta usage data goes, if the person agrees; "" or "off": never asked, nothing sent.
+  // Default: OPTUM_TELEMETRY_URL from the environment, else https://telemetry.optumssc.com/v1/events.
+  std::string telemetry_url = "default";
 };
 
 // Runs until stopped (Ctrl+C). Prints the address to open.
