@@ -64,7 +64,7 @@ ojson audit_report(const AuditReportInputs& in) {
         saving += monthly_of(t);
         listed.insert(words(t["vendor"].get<std::string>()));
         counted[words(t["vendor"].get<std::string>())] = "cancel what isn't used";
-        items.push_back({{"tool", t["vendor"]}, {"monthly", monthly_of(t)}, {"why", "nobody signed in within the window"}, {"basis", "discover: sign-ins and expenses"}});
+        items.push_back({{"tool", t["vendor"]}, {"monthly", monthly_of(t)}, {"why", "nobody used it within the window"}, {"basis", "discover: sign-ins and expenses"}});
       }
     if (in.model.contains("simplicity"))
       for (const auto& p : in.model["simplicity"]["services_paid_for"].value("paid", json::array()))
@@ -252,59 +252,157 @@ ojson audit_report(const AuditReportInputs& in) {
   return out;
 }
 
+namespace {
+// Money as people write it: £1,234.50; a currency without a symbol by its code.
+std::string money_text(double v, const std::string& cur) {
+  char buf[48];
+  std::snprintf(buf, sizeof buf, "%.2f", std::fabs(v));
+  std::string n = buf, whole = n.substr(0, n.find('.')), out;
+  for (std::size_t k = 0; k < whole.size(); ++k) {
+    if (k && (whole.size() - k) % 3 == 0) out += ',';
+    out += whole[k];
+  }
+  out += n.substr(n.find('.'));
+  const std::string sym = cur == "GBP" ? "£" : cur == "USD" ? "$" : cur == "EUR" ? "€" : "";
+  return (v < 0 ? "-" : "") + (sym.empty() ? out + (cur.empty() ? "" : " " + cur) : sym + out);
+}
+std::string money_of(const ojson& v, const std::string& cur) { return v.is_number() ? money_text(v.get<double>(), cur) : "–"; }
+// 2026-12-06 -> 6 Dec 2026.
+std::string date_text(const ojson& v) {
+  if (!v.is_string()) return "the next renewal";
+  int y = 0, m = 0, d = 0;
+  if (std::sscanf(v.get<std::string>().c_str(), "%d-%d-%d", &y, &m, &d) != 3 || m < 1 || m > 12) return v.get<std::string>();
+  static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  return std::to_string(d) + " " + months[m - 1] + " " + std::to_string(y);
+}
+std::string names_text(const std::vector<std::string>& xs) {
+  std::string out;
+  for (std::size_t k = 0; k < xs.size(); ++k) out += (k == 0 ? "" : k + 1 == xs.size() ? " and " : ", ") + xs[k];
+  return out;
+}
+}  // namespace
+
 std::string audit_report_markdown(const ojson& r) {
   std::ostringstream s;
   const std::string cur = r.value("currency", "");
   const auto& sm = r["summary"];
+  auto money = [&](const ojson& v) { return money_of(v, cur); };
+  bool any_declared = false, any_cost = false;
+  for (const auto& t : r["tools"]) {
+    any_declared = any_declared || t.value("declared", false);
+    any_cost = any_cost || (t.contains("cost") && t["cost"]["monthly"].is_number());
+  }
+  std::map<std::string, ojson> renews;  // tool -> its next renewal
+  for (const auto& t : r["tools"])
+    if (t.contains("cost") && t["cost"].contains("next_renewal")) renews[t["vendor"].get<std::string>()] = t["cost"]["next_renewal"];
+
   s << "# " << r["title"].get<std::string>() << "\n\n";
-  if (r["as_of"].is_string()) s << "As of " << r["as_of"].get<std::string>() << ". ";
-  s << sm["tools"].dump() << " tools found, " << sm["undeclared"].dump() << " that nobody declared; " << sm["monthly_spend"].dump() << " " << cur
-    << " a month on them. **Potential saving: " << sm["potential_monthly_saving"].dump() << " " << cur << " a month (" << sm["potential_yearly_saving"].dump()
-    << " a year)**, from the stages below, each tool counted once. Basis: " << sm["basis"].get<std::string>() << ".\n\n## Proposed stages, cheapest to act on first\n\n";
-  int k = 0;
-  for (const auto& st : r["stages"]) {
-    s << ++k << ". **" << st["stage"].get<std::string>() << "**: "
-      << (st["monthly_saving"].is_number() ? st["monthly_saving"].dump() + " " + cur + " a month" : st.value("saves", "")) << ". Effort: " << st["effort"].get<std::string>()
-      << ".\n";
-    for (const auto& it : st["items"]) s << "   - " << it.dump() << "\n";
+  if (r["as_of"].is_string()) s << "As of " << date_text(r["as_of"]) << ".\n\n";
+  const ojson& b = r.contains("if_you_build") ? r["if_you_build"] : ojson();
+  if (any_cost) {
+    s << "**You pay about " << money(sm["monthly_spend"]) << " a month for " << sm["tools"].dump() << " tool" << (sm["tools"] == 1 ? "" : "s")
+      << ". You could save " << money(sm["potential_monthly_saving"]) << " a month (" << money(sm["potential_yearly_saving"])
+      << " a year) without building anything";
+    if (b.is_object() && !b["tools"].empty())
+      s << ", and " << money(b["total_with_stages_monthly"]) << " a month in all if you build your own software for the rest";
+    s << ".**\n\n";
+  } else {
+    s << "**Optum found " << sm["tools"].dump() << " tool" << (sm["tools"] == 1 ? "" : "s")
+      << ", but no costs: add a card or bank statement to see what they cost and what you'd save.**\n\n";
   }
-  if (!r["renewals"].empty()) {
-    s << "\n## Renewals coming\n\n| Tool | Renews | Cadence | Monthly |\n|---|---|---|---|\n";
-    for (const auto& x : r["renewals"])
-      s << "| " << x["tool"].get<std::string>() << " | " << x["renews"].get<std::string>() << " | " << x["cadence"].get<std::string>() << " | "
-        << (x["monthly"].is_number() ? x["monthly"].dump() : "–") << " |\n";
-  }
-  if (!r["undeclared"].empty()) {
-    s << "\n## Tools nobody declared\n\n";
-    for (const auto& x : r["undeclared"]) s << "- " << x.get<std::string>() << "\n";
-  }
-  if (!r["overlap"].empty()) {
-    s << "\n## Work done more than once\n\n";
-    for (const auto& o : r["overlap"]) s << "- " << o["capability"].get<std::string>() << " (" << o["case"].get<std::string>() << "): " << o["done_by"].dump() << "\n";
-  }
+
   if (r.contains("decisions") && !r["decisions"].empty()) {
-    s << "\n## What to do with each tool\n\n| Tool | Do | Why |\n|---|---|---|\n";
+    s << "## What to do with each tool\n\n| Tool | What to do | Why | Monthly |\n|---|---|---|---|\n";
     for (const auto& d : r["decisions"]) {
       const std::string dec = d["decision"].get<std::string>();
-      const std::string label = dec == "build" ? "replace with your own software" : dec == "keep" ? "keep, and connect to your software"
-                              : dec == "cancel" ? "cancel" : dec == "consolidate" ? "move to " + d.value("into", "") : "you decide";
-      s << "| " << d["tool"].get<std::string>() << " | " << label << " | " << d.value("why", "") << " |\n";
+      const std::string label = dec == "build" ? "Replace with your own software" : dec == "keep" ? "Keep it" : dec == "cancel" ? "Cancel it"
+                              : dec == "consolidate" ? "Move to " + d.value("into", "") : "Decide what it's for";
+      s << "| " << d["tool"].get<std::string>() << " | " << label << (d.contains("also") ? ", with fewer seats" : "") << " | " << d.value("why", "") << " | "
+        << money(d["monthly"]) << " |\n";
     }
-    const auto& b = r["if_you_build"];
-    if (!b["tools"].empty())
-      s << "\n**If you build your own software** for " << b["tools"].size() << " tool(s), you'd save a further " << b["monthly_saving"].dump() << " " << cur
-        << " a month (" << b["yearly_saving"].dump() << " a year), " << b["total_with_stages_monthly"].dump() << " " << cur
-        << " a month with the stages above, before your own hosting and upkeep. Hand `optum audit-report -f ai` to your AI to build it.\n";
-    s << "\nThis audit saw the charges, sign-ins and work it was given, over a window of time. Tools you use rarely or pay for elsewhere, "
-         "work that comes once a season or once a year, and work kept outside any tool won't be here: tell your AI about them before it "
-         "plans anything (the brief asks it to).\n";
+    s << "\n";
   }
-  s << "\n## Every tool\n\n| Tool | Declared | Monthly | Users (active) | Unused seats |\n|---|---|---|---|---|\n";
-  for (const auto& t : r["tools"])
-    s << "| " << t["vendor"].get<std::string>() << " | " << (t.value("declared", false) ? "yes" : "no") << " | "
-      << (t.contains("cost") && t["cost"]["monthly"].is_number() ? t["cost"]["monthly"].dump() : "–") << " | "
+
+  if (!r["stages"].empty()) {
+    s << "## Start with these, cheapest first\n\n";
+    int k = 0;
+    for (const auto& st : r["stages"]) {
+      const std::string name = st["stage"].get<std::string>();
+      const std::string title = name == "right-size seats" ? "Pay for fewer seats" : name == "cancel what isn't used" ? "Cancel what you don't use"
+                              : name == "consolidate tools doing the same job" ? "Use one tool per job" : name == "retire the glue that could go" ? "Retire scripts and automations that could go" : name;
+      s << "### " << ++k << ". " << title;
+      if (st["monthly_saving"].is_number()) s << ": saves " << money(st["monthly_saving"]) << " a month";
+      s << "\n\n";
+      for (const auto& it : st["items"]) {
+        if (name == "right-size seats") {
+          const long paid = it["of"].get<long>(), unused = it["unused_seats"].get<long>();
+          s << "- **" << it["tool"].get<std::string>() << ":** you pay for " << paid << " seats and " << (paid - unused) << " are used. Drop " << unused
+            << " by " << date_text(it["by"]) << " to save " << money(it["monthly"]) << " a month.\n";
+        } else if (name == "cancel what isn't used") {
+          const std::string tool = it["tool"].get<std::string>();
+          s << "- **" << tool << "** (" << money(it["monthly"]) << " a month): " << it.value("why", "") << ". Export what you need from it, then cancel"
+            << (renews.count(tool) ? " before " + date_text(renews[tool]) : std::string()) << ".\n";
+        } else if (name == "consolidate tools doing the same job") {
+          std::vector<std::string> drop;
+          for (const auto& x : it["drop"]) drop.push_back(x.get<std::string>());
+          s << "- **" << it.value("category", "") << ":** keep " << it["keep"].get<std::string>() << " (the one used most), and move what's in "
+            << names_text(drop) << " into it. Saves " << money(it["monthly"]) << " a month.\n";
+        } else if (name == "retire the glue that could go") {
+          s << "- **" << it["component"].get<std::string>() << ":** " << it.value("reason", "") << ".\n";
+        } else {
+          s << "- " << it.dump() << "\n";
+        }
+      }
+      if (st.contains("saves") && !st["monthly_saving"].is_number()) s << "\nThis saves " << st["saves"].get<std::string>() << ".\n";
+      s << "\n";
+    }
+  }
+
+  if (b.is_object() && !b["tools"].empty()) {
+    std::vector<std::string> tools;
+    for (const auto& x : b["tools"]) tools.push_back(x.get<std::string>());
+    s << "## Build your own software (optional)\n\n"
+      << "Your own software could do the job of " << names_text(tools) << ": " << money(b["monthly_saving"]) << " a month ("
+      << money(b["yearly_saving"]) << " a year) you'd no longer pay, before your own hosting and upkeep. "
+      << "Give **the brief for your AI** (`brief-for-your-ai.md`) and **the applications log** to your AI coding assistant and ask it to "
+         "follow the brief. Run the new software alongside the old for a few weeks before you cancel anything.\n\n";
+  }
+
+  if (!r["renewals"].empty()) {
+    s << "## Renewals coming\n\n| Tool | Renews | How often | Monthly |\n|---|---|---|---|\n";
+    for (const auto& x : r["renewals"])
+      s << "| " << x["tool"].get<std::string>() << " | " << date_text(x["renews"]) << " | " << x["cadence"].get<std::string>() << " | " << money(x["monthly"])
+        << " |\n";
+    s << "\n";
+  }
+  if (!r["overlap"].empty()) {
+    s << "## Work done more than once\n\n";
+    for (const auto& o : r["overlap"]) {
+      std::vector<std::string> who;
+      for (const auto& x : o["done_by"]) who.push_back(x.get<std::string>());
+      s << "- **" << o["capability"].get<std::string>() << "** (" << o["case"].get<std::string>() << "): done by " << names_text(who) << ".\n";
+    }
+    s << "\n";
+  }
+  if (any_declared && !r["undeclared"].empty()) {  // only against a company's own list of what it runs
+    s << "## Tools nobody declared\n\n";
+    for (const auto& x : r["undeclared"]) s << "- " << x.get<std::string>() << "\n";
+    s << "\n";
+  }
+  s << "## What this audit can't see\n\n"
+    << "Optum saw what it was given, over a window of time. Tools you use rarely or pay for from another card, work that comes once a "
+       "season or once a year, and work kept outside any tool won't be here. Tell your AI about them before it plans anything: the brief "
+       "asks it to.\n\n";
+  s << "## Every tool, in detail\n\n| Tool | Monthly | How often billed | People using it (active) | Unused seats | Seen in |\n|---|---|---|---|---|---|\n";
+  for (const auto& t : r["tools"]) {
+    std::vector<std::string> seen;
+    for (const auto& x : t.value("seen_in", ojson::array())) seen.push_back(x.get<std::string>());
+    s << "| " << t["vendor"].get<std::string>() << " | " << (t.contains("cost") ? money(t["cost"]["monthly"]) : "–") << " | "
+      << (t.contains("cost") ? t["cost"].value("cadence", "–") : "–") << " | "
       << (t.contains("users") ? t["users"]["seen"].dump() + " (" + t["users"]["active"].dump() + ")" : "–") << " | "
-      << (t.contains("seats") ? t["seats"]["unused"].dump() + " of " + t["seats"]["paid"].dump() : "–") << " |\n";
+      << (t.contains("seats") ? t["seats"]["unused"].dump() + " of " + t["seats"]["paid"].dump() : "–") << " | " << names_text(seen) << " |\n";
+  }
+  s << "\nBased on: " << sm["basis"].get<std::string>() << ". Every figure comes from what Optum was given; nothing is estimated.\n";
   return s.str();
 }
 
