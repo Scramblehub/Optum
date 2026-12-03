@@ -9,7 +9,10 @@
 - a Zapier export: each zap a program; steps chained by parent_id ("nodes") and by order ("steps");
   the first read the trigger (Webhooks' catch hook a webhook, QuickBooks' a poll); a search reads,
   a write sends; Filter is logic; a table a store;
-- diagnose counts them as glue, with their steps as flow nodes.
+- diagnose counts them as glue, with their steps as flow nodes;
+- data kept inside the glue is a store, not logic: Make's data stores (a store per data store,
+  added to and deleted from: written; got and searched: read) and Storage by Zapier (set: written,
+  get: read, with the key).
 
     check_glue_exports.py OPTUM_BINARY PYTHON"""
 import json
@@ -78,6 +81,39 @@ with tempfile.TemporaryDirectory() as d:
     dg = json.loads(r.stdout or "{}")
     text = json.dumps(dg)
     check("make:orders-to-crm" in text and "zapier:9001" in text, "diagnose sees the scenario and the zaps")
+
+    # Data kept inside the glue: stores.
+    ds_dir = os.path.join(d, "stores")
+    os.makedirs(os.path.join(ds_dir, "make"))
+    os.makedirs(os.path.join(ds_dir, "zapier"))
+    json.dump({"name": "Dedupe leads", "metadata": {"instant": True, "version": 1}, "flow": [
+        {"id": 1, "module": "gateway:CustomWebHook", "version": 1, "parameters": {"hook": 1}, "mapper": {}},
+        {"id": 2, "module": "datastore:SearchRecord", "version": 1, "parameters": {"datastore": 7701}, "mapper": {}},
+        {"id": 3, "module": "datastore:AddRecord", "version": 1, "parameters": {"datastore": 7701}, "mapper": {"key": "{{1.email}}"}},
+        {"id": 4, "module": "datastore:DeleteRecord", "version": 1, "parameters": {"datastore": 7702}, "mapper": {}}]},
+        open(os.path.join(ds_dir, "make", "dedupe.blueprint.json"), "w"))
+    json.dump({"metadata": {"version": 2}, "zaps": [{"id": 9101, "title": "Count orders", "status": "on", "steps": [
+        {"id": 31, "type_of": "read", "app": "WebHooksCLIAPI@1.0.3", "action": "hook_v2", "params": {}},
+        {"id": 32, "type_of": "search", "app": "StorageCLIAPI@1.0.0", "action": "get_value", "params": {"key": "orders_seen"}},
+        {"id": 33, "type_of": "write", "app": "StorageCLIAPI@1.0.0", "action": "set_value", "params": {"key": "orders_seen"}}]}]},
+        open(os.path.join(ds_dir, "zapier", "zapfile.json"), "w"))
+    out2 = os.path.join(d, "stores.json")
+    r = subprocess.run([OPTUM, "graph", ds_dir, "-q", "--adapter", MAKE, "--adapter", ZAP, "-o", out2], capture_output=True, text=True)
+    check(r.returncode == 0, f"graph of the stores: {r.stderr[-400:]}")
+    g2 = json.load(open(out2)) if r.returncode == 0 else {"nodes": [], "edges": []}
+    n2 = {n["id"]: n for n in g2["nodes"]}
+    i2 = [n["id"] for n in g2["nodes"]]
+    e2 = {(i2[e["from"]] if isinstance(e["from"], int) else e["from"], i2[e["to"]] if isinstance(e["to"], int) else e["to"], e["kind"]): e for e in g2["edges"]}
+    mp = "make:dedupe-leads"
+    check(n2.get("make-datastore:7701", {}).get("kind") == "store" and n2["make-datastore:7701"]["attrs"].get("persistent") is True,
+          f"a Make data store is a store: {n2.get('make-datastore:7701')}")
+    check((f"{mp}/2 datastore:SearchRecord", "make-datastore:7701", "reads") in e2 and (f"{mp}/3 datastore:AddRecord", "make-datastore:7701", "writes") in e2
+          and (f"{mp}/4 datastore:DeleteRecord", "make-datastore:7702", "writes") in e2, f"searched: read; added, deleted: written: {sorted(k for k in e2 if 'datastore' in k[1])}")
+    zp = "zapier:9101"
+    check(n2.get("zapier-storage:default", {}).get("kind") == "store", f"Storage by Zapier is a store: {sorted(n2)}")
+    got = e2.get((f"{zp}/32 storage.get_value", "zapier-storage:default", "reads"))
+    check(got is not None and got.get("attrs", {}).get("keys") == ["orders_seen"], f"get: read, with its key: {got}")
+    check((f"{zp}/33 storage.set_value", "zapier-storage:default", "writes") in e2, "set: written")
 
 print("glue exports: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)

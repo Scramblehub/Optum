@@ -27,7 +27,11 @@ NAME = "make"
 
 # Make's own apps: logic and plumbing, not a connection to another system.
 CORE_APPS = {"builtin", "util", "json", "regexp", "math", "text", "datetime", "flow", "tools", "csv", "xml", "html", "markdown",
-             "array", "iterator", "aggregator", "sleep", "email-parser", "datastore-internal"}
+             "array", "iterator", "aggregator", "sleep", "email-parser"}
+# Make's data stores: records kept by Make between runs. A store, read and written, not logic: data
+# that lives only inside the glue, and moves with it when it's replaced.
+DATASTORE_APPS = {"datastore", "datastore-internal"}
+DATASTORE_READS = ("exist", "count")
 TRIGGER_MODULES = {"gateway:CustomWebHook": "webhook", "gateway:CustomMailHook": "email"}
 PLUMBING = {"gateway:WebhookRespond"}
 SQL_APPS = {"postgres", "mysql", "microsoft-sql-server", "mssql"}
@@ -141,6 +145,14 @@ def add_step_effects(b, step, module, m, rel, warn):
     mapper = m.get("mapper") if isinstance(m.get("mapper"), dict) else {}
     params = m.get("parameters") if isinstance(m.get("parameters"), dict) else {}
     if module in TRIGGER_MODULES or module in PLUMBING or app in CORE_APPS:
+        return
+    if app in DATASTORE_APPS:
+        ds = params.get("datastore", mapper.get("datastore"))
+        store = "make-datastore:" + (str(ds) if ds not in (None, "") else "unnamed")
+        b.node(store, "store", f"Make data store {ds}" if ds not in (None, "") else "a Make data store",
+               attrs={"persistent": True, "kept_by": "make"})
+        reads = action.lower().startswith(READ_WORDS + DATASTORE_READS)
+        b.edge(step, store, "reads" if reads else "writes", attrs={"operation": action})
         return
     if app == "http":
         url = expression_to_template(mapper.get("url", params.get("url", "")))
