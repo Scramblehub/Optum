@@ -10,7 +10,11 @@ apps, and driven as its page drives it:
 - the report includes only what was included: the skipped and personal tools, and every merchant on
   the statement that isn't a known tool (groceries, streaming), are in none of the files;
 - a file outside the report can't be downloaded;
-- forget everything empties the data folder.
+- forget everything empties the data folder;
+- beta usage data (to a stand-in address): never asked twice, nothing queued before yes; the page may
+  reach only that address; after yes the events hold counts and the names of included catalog tools
+  only (no personal, skipped or typed-in tool, no merchant, amount, path or address), each passing the
+  telemetry Worker's own checks; forget sends its event and drops the id; no stops everything.
 
     check_app.py OPTUM_BINARY"""
 import http.client
@@ -32,9 +36,10 @@ def chrome_us(t):
     return int((t + 11644473600) * 1e6)
 
 
-def start(d, data):
+def start(d, data, env=None):
     p = subprocess.Popen([OPTUM, "app", "--no-open", "--data", data, "--history", os.path.join(d, "Default", "History"),
-                          "--apps-dir", os.path.join(d, "apps"), "--as-of", "2026-11-30"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                          "--apps-dir", os.path.join(d, "apps"), "--as-of", "2026-11-30"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         env=env)
     url = ""
     for _ in range(4):
         line = p.stdout.readline()
@@ -139,6 +144,60 @@ with tempfile.TemporaryDirectory() as d:
         check(c.req("GET", "/api/state", token="x" * 64)[0] == 403, "the old session's token is no good after a restart")
         st, s = c.j("POST", "/api/forget", {})
         check(st == 200 and os.listdir(data) == [] and s.get("tools") == [], f"forget everything: the folder is empty: {os.listdir(data)}")
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+    # Beta usage data, to a stand-in address.
+    data2 = os.path.join(d, "data2")
+    tenv = dict(os.environ, OPTUM_TELEMETRY_URL="https://telemetry.example.test/v1/events")
+    p, host, token = start(d, data2, tenv)
+    try:
+        c = Client(host, token)
+        st, _, hdr = c.req("GET", "/", token=False)
+        check("connect-src 'self' https://telemetry.example.test;" in hdr.get("Content-Security-Policy", ""), f"the page may reach the telemetry address only: {hdr.get('Content-Security-Policy')}")
+        st, s = c.j("GET", "/api/state")
+        check(s.get("telemetry") is None, "not asked yet")
+        outbox = lambda: c.j("GET", "/api/telemetry/outbox")[1]  # noqa: E731
+        c.j("POST", "/api/scan", {"browsers": True, "apps": True})
+        check(outbox().get("events") == [], "before a yes, nothing is queued")
+        st, s = c.j("POST", "/api/telemetry", {"consent": True})
+        check(st == 200 and s.get("telemetry") is True, "yes")
+        events = outbox()["events"]
+        check([e["event"] for e in events] == ["start"] and outbox()["url"] == "https://telemetry.example.test/v1/events", f"a start event: {events}")
+        c.j("POST", "/api/scan", {"browsers": True, "apps": True})
+        for v, dcs in (("HubSpot", "include"), ("Calendly", "include"), ("OpenAI", "personal"), ("Salesforce", "exclude"), ("Slack", "include")):
+            c.j("POST", "/api/decide", {"vendor": v, "decision": dcs})
+        c.j("POST", "/api/add", {"name": "quickbooks"})
+        c.j("POST", "/api/add", {"name": "Family Ledger Pro"})
+        c.j("POST", "/api/statement?name=bank.csv", "Date,Description,Amount,Currency\n2026-11-03,HUBSPOT INC,45,GBP\n2026-11-04,TESCO STORES 1234,42.10,GBP\n", raw=True)
+        c.j("POST", "/api/report", {})
+        c.j("POST", "/api/forget", {})
+        events += outbox()["events"]
+        kinds = [e["event"] for e in events]
+        check(kinds == ["start", "scan", "report", "forget"], f"the events: {kinds}")
+        scan = next((e for e in events if e["event"] == "scan"), {})
+        check("vendors" not in scan.get("data", {}) and scan.get("data", {}).get("found", 0) >= 5, f"a scan: counts only, no names: {scan}")
+        report = next((e for e in events if e["event"] == "report"), {}).get("data", {})
+        check(sorted(report.get("vendors", [])) == ["Calendly", "HubSpot", "QuickBooks", "Slack"] and report.get("personal") == 1 and report.get("skipped") == 1
+              and report.get("added_unknown") == 1 and report.get("statement") is True, f"a report: the included catalog names and counts: {report}")
+        text = json.dumps(events)
+        for gone in ("OpenAI", "Salesforce", "Family Ledger", "TESCO", "42.1", "45", "/", "\\", "@", d):
+            check(gone not in text.replace("https://", ""), f"not in the usage data: {gone!r}")
+        check(len({e["install"] for e in events}) == 1 and all(len(e["install"]) == 32 for e in events), "one random install id")
+        node = subprocess.run(["node", "--version"], capture_output=True, text=True) if __import__("shutil").which("node") else None
+        if node and node.returncode == 0:
+            worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "telemetry", "src", "worker.js")
+            r = subprocess.run(["node", "--input-type=module", "-e",
+                                f"import {{ check }} from {json.dumps('file://' + os.path.abspath(worker))};"
+                                "const es = JSON.parse(process.argv[1]); const bad = es.map(check).filter(Boolean); console.log(JSON.stringify(bad));", json.dumps(events)],
+                               capture_output=True, text=True)
+            check(r.returncode == 0 and r.stdout.strip() == "[]", f"every event passes the Worker's checks: {r.stdout} {r.stderr[-300:]}")
+        st, s = c.j("GET", "/api/state")
+        check(s.get("telemetry") is None, "after forget everything: asked again, the id gone")
+        c.j("POST", "/api/telemetry", {"consent": False})
+        c.j("POST", "/api/scan", {"browsers": True, "apps": True})
+        check(outbox().get("events") == [], "after no: nothing queued")
     finally:
         p.terminate()
         p.wait(timeout=10)

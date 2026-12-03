@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -140,6 +141,46 @@ void open_browser(const std::string& url) {
 #endif
 }
 
+const char* os_name() {
+#ifdef _WIN32
+  return "windows";
+#elif defined(__APPLE__)
+  return "macos";
+#else
+  return "linux";
+#endif
+}
+
+// An error's message as usage data may carry it: anything that looks like a path, a file or an address
+// is replaced, and only plain characters kept (the telemetry Worker refuses the rest anyway).
+std::string clean_message(const std::string& m) {
+  std::string out, word;
+  auto flush = [&] {
+    // A path, a file name with a folder, or an address: never kept.
+    out += word.find_first_of("/\\@") != std::string::npos ? std::string("(removed)") : word;
+    word.clear();
+  };
+  for (char c : m) {
+    if (c == ' ' || c == '\n' || c == '\t') {
+      flush();
+      out += ' ';
+    } else {
+      word += c;
+    }
+  }
+  flush();
+  std::string kept;
+  for (char c : out)
+    if (std::isalnum(static_cast<unsigned char>(c)) || std::string(" .,:;()'_+-").find(c) != std::string::npos) kept += c;
+  return kept.substr(0, 200);
+}
+
+std::string origin_of(const std::string& url) {  // https://host[:port]/path -> https://host[:port]
+  const auto p = url.find("://");
+  if (p == std::string::npos) return "";
+  return url.substr(0, url.find('/', p + 3));
+}
+
 // The person's choices and what was found, kept in the data folder.
 class Store {
  public:
@@ -224,8 +265,9 @@ class Store {
   json view() const {
     json names = json::array();
     for (const auto& v : catalog_.value("vendors", json::array())) names.push_back(v.value("vendor", ""));
+    const json& t = state_.value("telemetry", json());
     return {{"scanned", state_.value("scanned", false)}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
-            {"report", state_.value("report", json())}};
+            {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()}};
   }
 
  private:
@@ -263,6 +305,30 @@ int run_app(const AppOptions& opt) {
   std::mutex mu;
   const std::string token = random_token();
 
+  // Beta usage data: only after the person says yes. Each event is built here, from counts and catalog
+  // names; the page relays it. Nothing is queued without consent.
+  std::string telemetry_url = opt.telemetry_url;
+  if (telemetry_url == "default") {
+    const char* env = std::getenv("OPTUM_TELEMETRY_URL");
+    telemetry_url = env ? env : "https://telemetry.optumssc.com/v1/events";
+  }
+  if (telemetry_url == "off") telemetry_url.clear();
+  std::vector<json> outbox;
+  auto consented = [&] {
+    const json& t = store.state().value("telemetry", json());
+    return !telemetry_url.empty() && t.is_object() && t.value("consent", false) && t.contains("install");
+  };
+  auto track = [&](const std::string& event, json data) {  // called with mu held
+    if (!consented()) return;
+    outbox.push_back({{"v", 1}, {"install", store.state()["telemetry"]["install"]}, {"app", opt.version}, {"os", os_name()}, {"event", event},
+                      {"data", std::move(data)}});
+  };
+  const std::string connect = telemetry_url.empty() ? "'self'" : "'self' " + origin_of(telemetry_url);
+  {
+    std::lock_guard<std::mutex> l(mu);
+    track("start", json::object());
+  }
+
   httplib::Server svr;
   svr.set_payload_max_length(32 * 1024 * 1024);
   int port = 0;
@@ -272,7 +338,7 @@ int run_app(const AppOptions& opt) {
   };
   svr.set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
     res.set_header("Content-Security-Policy",
-                   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; "
+                   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src " + connect + "; img-src 'self' blob: data:; "
                    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     res.set_header("X-Content-Type-Options", "nosniff");
     res.set_header("Referrer-Policy", "no-referrer");
@@ -290,12 +356,19 @@ int run_app(const AppOptions& opt) {
     }
     return httplib::Server::HandlerResponse::Unhandled;
   });
-  svr.set_exception_handler([&](const httplib::Request&, httplib::Response& res, std::exception_ptr ep) {
+  svr.set_exception_handler([&](const httplib::Request& req, httplib::Response& res, std::exception_ptr ep) {
     std::string what = "unexpected error";
     try {
       if (ep) std::rethrow_exception(ep);
     } catch (const std::exception& e) {
       what = e.what();
+    }
+    {
+      std::lock_guard<std::mutex> l(mu);
+      std::string where;
+      for (char c : req.path.substr(req.path.rfind("/api/", 0) == 0 ? 5 : 0))
+        if (std::islower(static_cast<unsigned char>(c)) || c == '_') where += c;
+      track("error", {{"where", where.empty() ? "page" : where.substr(0, 40)}, {"message", clean_message(what)}});
     }
     send_json(res, {{"error", what}}, 500);
   });
@@ -324,9 +397,22 @@ int run_app(const AppOptions& opt) {
     di.history_files = opt.history_files;
     di.app_dirs = opt.app_dirs;
     di.as_of = opt.as_of;
+    const auto t0 = std::chrono::steady_clock::now();
     const ojson d = detect(di);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::lock_guard<std::mutex> l(mu);
     store.set_detected(json::parse(d.dump()));
+    {
+      // Counts only: no names yet, before the person has said which tools are personal.
+      long long used = 0, website = 0, sources = 0;
+      for (const auto& x : d["detected"]) {
+        used += x.value("used", false);
+        website += x.contains("browser") && x["browser"].value("visits", 0) == 0 && !x.contains("installed");
+      }
+      for (const auto& x : d["sources"]) sources += !x.contains("error");
+      track("scan", {{"browsers", di.browsers}, {"apps", di.apps}, {"found", d["detected"].size()}, {"used", used}, {"website_only", website},
+                     {"sources", sources}, {"seconds", std::round(secs * 100) / 100}});
+    }
     send_json(res, store.view());
   });
 
@@ -426,6 +512,24 @@ int run_app(const AppOptions& opt) {
                                     json{{"name", "audit.json"}, {"label", "Everything, as data (JSON)"}}});
     const json report = {{"stamp", stamp}, {"folder", out.string()}, {"files", files}, {"markdown", md}};
     store.state()["report"] = report;
+    {
+      // Counts, and the catalog names included. What the person typed in themselves is counted, never named.
+      long long skipped = 0, personal = 0, added_known = 0, added_unknown = 0;
+      json vendors = json::array();
+      for (const auto& t : tools) {
+        const std::string v = t["vendor"].get<std::string>(), d = t["decision"].get<std::string>();
+        skipped += d == "exclude";
+        personal += d == "personal";
+        const bool known = !store.catalog_name(v).empty();
+        if (t["added"].get<bool>()) (known ? added_known : added_unknown) += 1;
+        if (d == "include" && known) vendors.push_back(v);
+      }
+      std::map<std::string, long long> by;
+      for (const auto& x : rep["decisions"]) by[x["decision"].get<std::string>()]++;
+      track("report", {{"included", included.size()}, {"skipped", skipped}, {"personal", personal}, {"added_known", added_known},
+                       {"added_unknown", added_unknown}, {"statement", !di.expenses.empty()}, {"stages", rep["stages"].size()}, {"build", by["build"]},
+                       {"keep", by["keep"]}, {"cancel", by["cancel"]}, {"consolidate", by["consolidate"]}, {"vendors", vendors}});
+    }
     store.save();
     send_json(res, report);
   });
@@ -447,8 +551,38 @@ int run_app(const AppOptions& opt) {
     res.set_content(ss.str(), type + "; charset=utf-8");
   });
 
+  svr.Post("/api/telemetry", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    if (telemetry_url.empty()) return send_json(res, {{"error", "usage data is switched off in this build"}}, 400);
+    if (!b.is_object() || !b.contains("consent") || !b["consent"].is_boolean()) return send_json(res, {{"error", "consent: true or false"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    json& t = store.state()["telemetry"];
+    if (b["consent"].get<bool>()) {
+      t["consent"] = true;
+      if (!t.contains("install")) t["install"] = random_token().substr(0, 32);  // random: not tied to the person
+      store.save();
+      track("start", json::object());
+    } else {
+      t = {{"consent", false}};  // no id kept
+      store.save();
+      outbox.clear();
+    }
+    send_json(res, store.view());
+  });
+
+  // The events waiting to be sent, for the page to relay, and the address to send them to.
+  svr.Get("/api/telemetry/outbox", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    json events = json::array();
+    if (consented() || !outbox.empty())
+      for (auto& x : outbox) events.push_back(std::move(x));
+    outbox.clear();
+    send_json(res, {{"url", telemetry_url.empty() ? json() : json(telemetry_url)}, {"events", events}});
+  });
+
   svr.Post("/api/forget", [&](const httplib::Request&, httplib::Response& res) {
     std::lock_guard<std::mutex> l(mu);
+    track("forget", json::object());  // sent with the id being forgotten, then the id is gone
     std::error_code e;
     for (const auto& x : fs::directory_iterator(store.dir(), e)) fs::remove_all(x.path(), e);
     store.load();

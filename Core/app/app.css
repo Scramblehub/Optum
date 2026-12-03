@@ -59,6 +59,11 @@ button:disabled { opacity: .55; cursor: wait; }
 .statements { list-style: none; padding: 0; }
 .statements li { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
 
+.consent { border-color: var(--blue); }
+.consent ul { padding-left: 1.1em; }
+.consent li { margin-bottom: 6px; }
+.consent .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.consent .row button { flex: 1; min-width: 220px; }
 .error { background: #fdecea; color: var(--bad); border: 1px solid #f5c2bd; padding: 10px 14px; border-radius: 8px; margin-top: 16px; }
 .file-links { display: flex; flex-wrap: wrap; gap: 10px; }
 .file-links a { padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; background: var(--mist); }

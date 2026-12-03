@@ -18,7 +18,8 @@ const char* kHelp =
     "\n"
     "Starting it opens your browser at a page this computer serves (127.0.0.1 only). It reads your\n"
     "browser history and installed apps here, asks which tools to include, and makes your report, the\n"
-    "brief for your AI and the applications log. Nothing is sent anywhere. Stop it with Ctrl+C.\n"
+    "brief for your AI and the applications log. Your history, statements and reports stay on this computer;\n"
+    "anonymous usage data is sent only if you agree when first asked (beta). Stop it with Ctrl+C.\n"
     "\n"
     "  --port N        listen on port N (default: any free port)\n"
     "  --no-open       don't open the browser; print the address instead\n"
@@ -29,6 +30,7 @@ const char* kHelp =
 
 int main(int argc, char** argv) {
   optum::AppOptions opt;
+  opt.version = OPTUM_AUDIT_VERSION;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto value = [&](const char* name) -> std::string {

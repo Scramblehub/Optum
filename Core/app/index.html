@@ -29,7 +29,23 @@
     <section id="start" class="step">
       <h1>Find the software you pay for</h1>
       <p class="lead">Optum looks at this computer to find the tools you use, so you don't have to remember them all. You decide what
-        goes into your audit. Everything stays on this computer: nothing is sent to us or anyone else.</p>
+        goes into your audit. Your history, statements and reports stay on this computer.</p>
+      <div id="consent" class="panel consent" hidden>
+        <h2>Help us improve the beta?</h2>
+        <p>This is a test version. If you agree, Optum sends us anonymous usage data, only to fix problems and improve it:</p>
+        <ul class="small">
+          <li><strong>Sent:</strong> which steps you used and how long they took, counts (tools found, included, skipped), the names of
+            the known tools you include in your audit (like "HubSpot"), errors with any file paths removed, your system (Windows or Linux) and
+            Optum's version, and a random ID for this install.</li>
+          <li><strong>Never sent:</strong> your browser history or the sites you visit, your statements, amounts or anything about
+            what you pay, your report, tools you mark personal or type in yourself, your name, email or files.</li>
+        </ul>
+        <div class="row">
+          <button type="button" id="consent-yes">Yes, send anonymous usage data</button>
+          <button type="button" id="consent-no">No thanks</button>
+        </div>
+        <p class="small">You can change this any time at the bottom of the page.</p>
+      </div>
       <form id="scan-form" class="panel">
         <h2>What Optum may read</h2>
         <label class="choice"><input type="checkbox" name="browsers" checked>
@@ -98,6 +114,7 @@
     </section>
   </main>
 
-  <footer class="wrap foot">Optum runs on this computer. Close this tab and stop Optum when you're done.</footer>
+  <footer class="wrap foot">Optum runs on this computer. Close this tab and stop Optum when you're done.
+    <span id="usage-setting"></span></footer>
 </body>
 </html>

@@ -1,0 +1,17 @@
+# Optum Audit beta telemetry (telemetry/README.md). Deploy: npx wrangler deploy (from telemetry/).
+name = "optum-telemetry"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [{ pattern = "telemetry.optumssc.com", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "optum-telemetry"
+database_id = "SET_WHEN_CREATED"   # wrangler d1 create optum-telemetry
+
+[triggers]
+crons = ["17 3 * * *"]   # daily: delete events older than 90 days
+
+[observability]
+enabled = false   # no request logs: nothing about the sender is kept
