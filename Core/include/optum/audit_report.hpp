@@ -21,5 +21,11 @@ struct AuditReportInputs {
 
 nlohmann::ordered_json audit_report(const AuditReportInputs& in);
 std::string audit_report_markdown(const nlohmann::ordered_json& report);
+// The same report as a brief for the person's own AI ("Build your own software, save money"): the role,
+// the ground rules, every tool with its decision and evidence, what to build (records, what it must do,
+// acceptance checks), how to connect what's kept, the workflows seen, the application's shape (one app,
+// a layered hierarchy), milestones to cutover, the savings and their basis, the questions to ask the
+// person, and the whole decision set as JSON. Verbose on purpose: a model builds from it unaided.
+std::string audit_handoff_markdown(const nlohmann::ordered_json& report);
 
 }  // namespace optum

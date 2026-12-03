@@ -946,7 +946,9 @@ int main(int argc, char** argv) {
   ar_cmd->add_option("--ledger", ar_ledger, "optum ledger -f json (baselines from invoices)");
   ar_cmd->add_option("--company", ar_company, "The company's name, for the title");
   ar_cmd->add_option("--renewals-days", ar_days, "Renewals within this many days (default 90)");
-  ar_cmd->add_option("-f,--format", ar_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  ar_cmd->add_option("-f,--format", ar_format, "json, md (for the person) or ai (the brief for their own AI: build your own software, save money)")
+      ->check(CLI::IsMember({"json", "md", "ai"}))
+      ->capture_default_str();
   ar_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
   std::vector<std::string> disc_sign_ins, disc_expenses, disc_hosts;
@@ -1694,6 +1696,7 @@ int main(int argc, char** argv) {
       ai.company = ar_company, ai.renewals_days = ar_days;
       const auto r = optum::audit_report(ai);
       if (ar_format == "json") return write_text(r.dump(1) + "\n", out_path);
+      if (ar_format == "ai") return write_text(optum::audit_handoff_markdown(r), out_path);
       return write_text(optum::audit_report_markdown(r), out_path);
     }
     if (*disc_cmd) {

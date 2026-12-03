@@ -6,8 +6,10 @@ glue that could go, billing done twice): the stages, cheapest to act on first, e
 and basis; each tool counted once, under its strongest action (Asana cancelled, not also
 right-sized; Zoho cancelled, not also dropped in the consolidation; HubSpot, kept by it, not
 right-sized), and the total from those; the renewals
-calendar; the tools nobody declared; and a paid system with no known cost reported without a guessed
-figure.
+calendar; the tools nobody declared; a paid system with no known cost reported without a guessed
+figure; each tool's decision (keep, build, cancel, consolidate) and the saving if the person builds
+their own software; and the brief for their AI (-f ai: the ground rules, what to build, what the audit
+can't have seen, the decision set as JSON).
 
     check_audit_report.py OPTUM_BINARY"""
 import json
@@ -82,8 +84,28 @@ with tempfile.TemporaryDirectory() as d:
     check([x["tool"] for x in rep.get("renewals", [])] == ["Slack", "Asana", "Zoho", "Pipedrive", "HubSpot"], f"renewals in the next 90 days, in order: {rep.get('renewals')}")
     check(set(rep.get("undeclared", [])) == {"Slack", "Asana", "Zoho", "Pipedrive"}, f"nobody declared: {rep.get('undeclared')}")
     check([o["capability"] for o in rep.get("overlap", [])] == ["billing"], f"billing done twice: {rep.get('overlap')}")
+    dec = {x["tool"]: x for x in rep.get("decisions", [])}
+    check(dec.get("Slack", {}).get("decision") == "keep" and dec["Slack"].get("also") == "right-size seats", f"Slack: chat is kept, its seats right-sized: {dec.get('Slack')}")
+    check(dec.get("HubSpot", {}).get("decision") == "build" and "records" in dec["HubSpot"].get("detail", {}), f"HubSpot: a CRM your own software can replace: {dec.get('HubSpot')}")
+    check(dec.get("Pipedrive", {}).get("decision") == "consolidate" and dec["Pipedrive"].get("into") == "HubSpot", f"Pipedrive into HubSpot: {dec.get('Pipedrive')}")
+    check(dec.get("Asana", {}).get("decision") == "cancel" and dec.get("Zoho", {}).get("decision") == "cancel", "unused: cancelled, not built")
+    yb = rep.get("if_you_build", {})
+    check(yb.get("tools") == ["HubSpot"] and yb.get("monthly_saving") == 300.0 and yb.get("total_with_stages_monthly") == 830.0,
+          f"if you build: HubSpot's 300 a month, on top of the 530: {yb}")
+    ai = subprocess.run(base + ["-f", "ai"], capture_output=True, text=True)
+    check(ai.returncode == 0 and ai.stdout.startswith("# Build your own software, save money"), f"the AI brief: {ai.stderr[-200:]}")
+    for must in ("## 2. Ground rules", "Never replace a tool marked *keep*", "Never cancel a subscription", "### 5.1 The application's shape",
+                 "Replacing HubSpot (crm)", "**Records to model:**", "**Accepted when:**", "## 9. Before planning ends",
+                 "**not the limit**", "Seasonal and cyclical work", "**let the person judge**", "Tools they use that Optum never saw"):
+        check(must in ai.stdout, f"the brief says: {must}")
+    block = ai.stdout.split("```json\n", 1)[-1].split("\n```", 1)[0]
+    try:
+        data = json.loads(block)
+        check([x["tool"] for x in data["decisions"]] == [x["tool"] for x in rep["decisions"]], "the decision set, as JSON, matches the report")
+    except ValueError as e:
+        check(False, f"the brief's JSON parses: {e}")
     md = subprocess.run(base, capture_output=True, text=True).stdout
-    check(md.startswith("# Optum Audit: Test Co") and "Potential saving: 530" in md and "## Renewals coming" in md, "the document")
+    check(md.startswith("# Optum Audit: Test Co") and "Potential saving: 530" in md and "## What to do with each tool" in md and "## Renewals coming" in md, "the document")
 
 print("audit report: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)
