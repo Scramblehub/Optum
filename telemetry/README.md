@@ -22,3 +22,7 @@ Set up (once, on the Cloudflare account that has optumssc.com):
     npx wrangler deploy                             # the Worker on telemetry.optumssc.com
 
 Read it: `npx wrangler d1 execute optum-telemetry --remote --command "SELECT event, count(*) FROM events GROUP BY event"`.
+
+**Status (2026-12-02):** deployed on telemetry.optumssc.com (database `optum-telemetry`) with the daily
+90-day clean-up scheduled (03:17 UTC). Tested live: an event from the app's address stored, another
+site's refused, an amount refused; the test event deleted.

@@ -8,7 +8,7 @@ routes = [{ pattern = "telemetry.optumssc.com", custom_domain = true }]
 [[d1_databases]]
 binding = "DB"
 database_name = "optum-telemetry"
-database_id = "SET_WHEN_CREATED"   # wrangler d1 create optum-telemetry
+database_id = "4bf37304-5b28-4e17-b73a-304f9e5452af"
 
 [triggers]
 crons = ["17 3 * * *"]   # daily: delete events older than 90 days
