@@ -8,8 +8,11 @@ duplicate), /metrics counts both. A bad name, a bad --system and a folder that i
 refused.
 
     check_feature_service.py OPTUM_BINARY"""
+import hashlib
+import hmac
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -47,6 +50,20 @@ class Platform:
         return c
 '''
 
+FAKE_JS = '''
+const done = new Set();
+class ClaimLost extends Error {}
+class Platform {
+  constructor() {}
+  async migrate() { return 1; }
+  async transaction(actor, fn) { return fn({ execute: async () => ({ rows: [] }), audit: async () => null }); }
+  async claim(key) {
+    return { done: done.has(key), busy: false, finish: async () => { done.add(key); }, release: async () => null };
+  }
+}
+module.exports = { ClaimLost, Platform };
+'''
+
 
 def fetch(method, url, body=None):
     try:
@@ -73,33 +90,93 @@ with tempfile.TemporaryDirectory() as d:
         check(cs.get("plan") == cs.get("contracts") == cs.get("provenance") == "not run", f"{lang}: no plan: those not run: {cs}")
         check(all(cs.get(k) == "pass" for k in ("standards", "hooks", "secrets", "security", "syntax")), f"{lang}: the rest checked: {cs}")
 
-    # The Python template, run.
+    # The templates, run: events trusted one declared way, bodies limited.
     fake = os.path.join(d, "fake")
     os.makedirs(fake)
     open(os.path.join(fake, "optum_platform.py"), "w").write(FAKE_PY)
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    env = dict(os.environ, SERVICE_DSN="unused", PORT=str(port), OPTUM_PLATFORM=fake)
-    p = subprocess.Popen([sys.executable, "service.py"], cwd=os.path.join(d, "python"), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
+    open(os.path.join(fake, "optum_platform.js"), "w").write(FAKE_JS)
+    os.makedirs(os.path.join(d, "js", "node_modules", "pg"))
+    open(os.path.join(d, "js", "node_modules", "pg", "index.js"), "w").write("class Pool {}\nmodule.exports = { Pool };\n")
+    SECRET = "s" * 40
+    langs = [("python", [sys.executable, "service.py"])] + ([("js", ["node", "service.js"])] if shutil.which("node") else [])
+
+    def free_port():
+        s_ = socket.socket()
+        s_.bind(("127.0.0.1", 0))
+        port_ = s_.getsockname()[1]
+        s_.close()
+        return port_
+
+    def start(lang, cmd, **extra):
+        port_ = free_port()
+        env = dict(os.environ, SERVICE_DSN="unused", PORT=str(port_), OPTUM_PLATFORM=fake,
+                   OPTUM_PLATFORM_JS=os.path.join(fake, "optum_platform.js"), MAX_EVENT_BYTES="2000", **extra)
+        for k in ("EVENT_AUTH", "EVENT_SECRET", "GATEWAY_ADDRESSES"):
+            if k not in extra:
+                env.pop(k, None)
+        p_ = subprocess.Popen(cmd, cwd=os.path.join(d, lang), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         for _ in range(100):
+            if p_.poll() is not None:
+                break
             try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                socket.create_connection(("127.0.0.1", port_), timeout=0.2).close()
                 break
             except OSError:
                 time.sleep(0.1)
-        base = f"http://127.0.0.1:{port}"
-        st, body = fetch("GET", base + "/health")
-        check(st == 200 and json.loads(body)["service"] == "monthly-report", f"/health: {st} {body}")
-        ev = json.dumps({"id": "e1", "type": "month_end"}).encode()
-        check(fetch("POST", base + "/events", ev)[0] == 200 and fetch("POST", base + "/events", ev)[0] == 200, "an event handled, twice answered")
-        _, metrics = fetch("GET", base + "/metrics")
-        check('outcome="handled"} 1' in metrics and 'outcome="duplicate"} 1' in metrics, f"/metrics: once handled, once a duplicate: {metrics}")
-    finally:
-        p.terminate()
+        return p_, f"http://127.0.0.1:{port_}"
+
+    def post(url, body, headers=None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers=headers or {}), timeout=10) as r_:
+                return r_.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except (urllib.error.URLError, ConnectionError):
+            return "reset"
+
+    def signed(body, at=None, secret=SECRET):
+        at = str(int(time.time()) if at is None else at)
+        return {"X-Signature-Time": at, "X-Signature": "sha256=" + hmac.new(secret.encode(), at.encode() + b"." + body, hashlib.sha256).hexdigest()}
+
+    for lang, cmd in langs:
+        p, _ = start(lang, cmd)
         p.wait(timeout=10)
+        check(p.returncode != 0 and "EVENT_AUTH" in p.stderr.read(), f"{lang}: without a declared way to trust events, it doesn't start")
+        p, base = start(lang, cmd, EVENT_AUTH="hmac", EVENT_SECRET=SECRET)
+        try:
+            st, body = fetch("GET", base + "/health")
+            check(st == 200 and json.loads(body)["service"] == "monthly-report", f"{lang}: /health: {st} {body}")
+            ev = json.dumps({"id": "e1", "type": "month_end"}).encode()
+            check(post(base + "/events", ev) == 401, f"{lang}: an unsigned event is refused")
+            check(post(base + "/events", ev, signed(ev, secret="x" * 40)) == 401, f"{lang}: a wrong signature is refused")
+            check(post(base + "/events", ev, signed(ev, at=int(time.time()) - 3600)) == 401, f"{lang}: an old signed event (a replay) is refused")
+            other = json.dumps({"id": "e2", "type": "month_end"}).encode()
+            check(post(base + "/events", other, signed(ev)) == 401, f"{lang}: a signature for another body is refused")
+            check(post(base + "/events", ev, signed(ev)) == 200 and post(base + "/events", ev, signed(ev)) == 200, f"{lang}: a signed event handled, twice answered")
+            big = json.dumps({"id": "e3", "pad": "x" * 5000}).encode()
+            check(post(base + "/events", big, signed(big)) in (413, "reset"), f"{lang}: a body over the limit is refused")
+            _, metrics = fetch("GET", base + "/metrics")
+            check('outcome="handled"} 1' in metrics and 'outcome="duplicate"} 1' in metrics, f"{lang}: /metrics: once handled, once a duplicate: {metrics}")
+        finally:
+            p.terminate()
+            p.wait(timeout=10)
+        for addrs, want in (("127.0.0.1", 200), ("10.9.9.9", 401)):
+            p, base = start(lang, cmd, EVENT_AUTH="gateway", GATEWAY_ADDRESSES=addrs)
+            try:
+                ev = json.dumps({"id": "g-" + addrs, "type": "month_end"}).encode()
+                check(post(base + "/events", ev) == want, f"{lang}: gateway {addrs}: an unsigned event from 127.0.0.1 answered {want}")
+            finally:
+                p.terminate()
+                p.wait(timeout=10)
+
+    # --why goes into comments: a line break in it can't start a line of code.
+    for lang, ext in (("python", "py"), ("js", "js")):
+        out = os.path.join(d, "why-" + lang)
+        evil = "a report\nimport os; os.system('touch PWNED')\r\u2028process.exit(9)"
+        r = run("feature-service", "why-" + lang, "--language", lang, "--why", evil, "-o", out)
+        code = open(os.path.join(out, "service." + ext)).read()
+        check(r.returncode == 0 and not any(l.startswith(("import os; os.system", "process.exit")) for l in code.splitlines())
+              and "\u2028" not in code, f"{lang}: --why stays in its comment")
 
     check(run("feature-service", "Monthly Report", "-o", os.path.join(d, "x")).returncode != 0, "a bad name is refused")
     check(run("feature-service", "r", "--system", "shop", "-o", os.path.join(d, "y")).returncode != 0, "a bad --system is refused")

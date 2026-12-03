@@ -156,6 +156,11 @@ with tempfile.TemporaryDirectory() as d:
             check(st == 404, f"{lang}: an unknown path: {st}")
             st, _ = fetch("POST", base + "/e", b"{not json")
             check(st == 400, f"{lang}: a malformed event: {st}")
+            try:
+                st, _ = fetch("POST", base + "/e", json.dumps({"type": "paid", "id": 8, "pad": "x" * 2_000_000}).encode())
+            except (urllib.error.URLError, ConnectionError):
+                st = "reset"
+            check(st in (413, "reset"), f"{lang}: an event over the size limit is refused: {st}")
             st, metrics = fetch("GET", base + "/metrics")
             check(st == 200 and 'optum_cases_total{service="sync",outcome="handled"} 1' in metrics, f"{lang}: /metrics counts the case: {metrics}")
             check('optum_calls_total{service="sync",operation="shop GET"} 1' in metrics, f"{lang}: and the call to the shop: {metrics}")
@@ -165,7 +170,7 @@ with tempfile.TemporaryDirectory() as d:
         err = open(err_path).read()
         lines = [json.loads(x) for x in err.splitlines() if x.startswith("{")]
         sec = [x.get("event") for x in lines if x.get("kind") == "security"]
-        check("unknown_path" in sec and "malformed_event" in sec, f"{lang}: security events: {sec} (stderr: {err[-400:]})")
+        check("unknown_path" in sec and "malformed_event" in sec and "oversized_event" in sec, f"{lang}: security events: {sec} (stderr: {err[-400:]})")
         check(any(x.get("kind") == "case_handled" and x.get("case") == "7" for x in lines), f"{lang}: the case logged: {lines}")
         check(EMAIL not in err, f"{lang}: no value from a record in the logs")
 shop.shutdown()
