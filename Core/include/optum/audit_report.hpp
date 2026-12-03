@@ -17,6 +17,9 @@ struct AuditReportInputs {
   nlohmann::json ledger;     // optum ledger -f json (optional: baselines from invoices)
   std::string company;       // a name for the title
   int renewals_days = 90;    // renewals shown in the calendar: within this many days
+  // The activity logs attached beside the brief (activity_log.hpp), for it to point to: {"apps": {"file",
+  // "rows"}, "calls": {"file", "rows"}}. Not printed in any report.
+  nlohmann::json logs;
 };
 
 nlohmann::ordered_json audit_report(const AuditReportInputs& in);

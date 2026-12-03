@@ -248,6 +248,7 @@ ojson audit_report(const AuditReportInputs& in) {
     }
   }
   out["workflows"] = wf;
+  if (in.logs.is_object() && !in.logs.empty()) out["logs"] = ojson::parse(in.logs.dump());
   return out;
 }
 
@@ -463,8 +464,32 @@ std::string audit_handoff_markdown(const ojson& r) {
   }
 
   s << "## 8. The work Optum saw\n\n";
+  if (r.contains("logs")) {
+    const auto& lg = r["logs"];
+    s << "### The activity logs (attached, not printed here)\n\n"
+      << "Two timestamped logs come with this brief, as CSV files beside it. Read both before planning: the summary below only counts "
+         "what they show event by event. Times are UTC (ISO 8601).\n\n";
+    if (lg.contains("apps"))
+      s << "- **`" << lg["apps"]["file"].get<std::string>() << "`** (" << lg["apps"]["rows"].dump() << " rows): **the high-level log**, "
+           "which application was used, when, and for how long. Columns: `app`, `source` (`recordings`: a session of calls, a gap of "
+           "more than 30 minutes starting a new one; `sign-ins`: a sign-in, its duration unknown), `who` (the client that made the calls, "
+           "or \"person N\" from the sign-ins: people are never named), `start`, `end`, `duration_s`, `events` (calls in the session). Use it "
+           "for when and how long each tool is used: the busy days, the tools opened every day and those opened once a month, and which "
+           "tools are used together in one sitting (they belong on the same screen of the new app).\n";
+    if (lg.contains("calls"))
+      s << "- **`" << lg["calls"]["file"].get<std::string>() << "`** (" << lg["calls"]["rows"].dump() << " rows): **the low-level log**, "
+           "every call to every tool. Columns: `at`, `app`, `client`, `method`, `operation` (the path with ids templated as `{}`, so "
+           "no record's id or value is in it), `status`, `duration_ms`, `process` (the program that made the call, when the kernel "
+           "observer saw it). Use it for exactly which operations of each tool are used, how often, in what order, and how slow they "
+           "are: every operation in it that the new app takes over must exist in the new app, and an operation never called is a "
+           "feature the person doesn't need rebuilt.\n";
+    s << "\n";
+  }
   if (r["workflows"].empty()) {
-    s << "No recordings of the person's work were given, so no workflows were measured: ask the person to walk you through a normal week in "
+    s << (r.contains("logs") ? "No workflow model was given, so the cases aren't summarised here: the activity logs above hold the "
+                               "activity itself. Still, ask"
+                             : "No recordings of the person's work were given, so no workflows were measured: ask")
+      << " the person to walk you through a normal week in "
          "each tool before building its area, and write each step down as a checklist the app must support.\n\n";
   }
   for (const auto& w : r["workflows"]) {
