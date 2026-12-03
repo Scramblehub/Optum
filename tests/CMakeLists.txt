@@ -279,6 +279,8 @@ if(Python3_FOUND)
   # optum detect: browser history and installed apps, read locally; app use against website visits; nothing unknown kept.
   # optum app: the audit in the browser, local only: host and token checks, choices kept, nothing unknown in the files.
   add_test(NAME audit_app COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_app.py $<TARGET_FILE:optum>)
+  # The vendor catalog holds together: one owner per domain, app hosts under their domains, every category's path.
+  add_test(NAME catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_catalog.py)
   add_test(NAME detect COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_detect.py $<TARGET_FILE:optum>)
   add_test(NAME audit_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_audit_report.py $<TARGET_FILE:optum>)
   add_test(NAME service_security_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_service_security.py $<TARGET_FILE:optum>)
