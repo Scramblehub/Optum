@@ -46,6 +46,7 @@ add_library(optum_core
   src/made_by.cpp
   src/ledger.cpp
   src/discover.cpp
+  src/activity_log.cpp
   src/audit_report.cpp
   src/check_service.cpp
   src/request_check.cpp
