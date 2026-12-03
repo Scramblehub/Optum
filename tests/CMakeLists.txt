@@ -280,6 +280,8 @@ if(Python3_FOUND)
   # optum app: the audit in the browser, local only: host and token checks, choices kept, nothing unknown in the files.
   add_test(NAME audit_app COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_app.py $<TARGET_FILE:optum>)
   # The vendor catalog holds together: one owner per domain, app hosts under their domains, every category's path.
+  # optum-audit, the download: starts, serves its page safely, runs the audit through (tools/release/smoke.py).
+  add_test(NAME audit_download COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/release/smoke.py $<TARGET_FILE:optum-audit>)
   add_test(NAME catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_catalog.py)
   add_test(NAME detect COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_detect.py $<TARGET_FILE:optum>)
   add_test(NAME audit_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_audit_report.py $<TARGET_FILE:optum>)

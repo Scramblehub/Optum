@@ -1,0 +1,74 @@
+// optum-audit: Optum Audit, the app people download. Starting it opens their browser at the audit,
+// served by this computer only (optum/app.hpp). The same as `optum app`, without the rest of optum.
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <iostream>
+#include <string>
+
+#include "optum/app.hpp"
+#include "optum/ir.hpp"
+
+namespace {
+
+const char* kHelp =
+    "Optum Audit: find the software you pay for, choose what counts, and get your report.\n"
+    "\n"
+    "Usage: optum-audit [--port N] [--no-open] [--data FOLDER]\n"
+    "\n"
+    "Starting it opens your browser at a page this computer serves (127.0.0.1 only). It reads your\n"
+    "browser history and installed apps here, asks which tools to include, and makes your report, the\n"
+    "brief for your AI and the applications log. Nothing is sent anywhere. Stop it with Ctrl+C.\n"
+    "\n"
+    "  --port N        listen on port N (default: any free port)\n"
+    "  --no-open       don't open the browser; print the address instead\n"
+    "  --data FOLDER   keep your choices, statements and reports here (default: your user data folder)\n"
+    "  --version       print the version\n";
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  optum::AppOptions opt;
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    auto value = [&](const char* name) -> std::string {
+      if (i + 1 >= argc) {
+        std::cerr << "optum-audit: " << name << " needs a value\n";
+        std::exit(2);
+      }
+      return argv[++i];
+    };
+    if (a == "-h" || a == "--help") {
+      std::cout << kHelp;
+      return 0;
+    } else if (a == "--version") {
+      std::cout << "optum-audit " << OPTUM_AUDIT_VERSION << "\n";
+      return 0;
+    } else if (a == "--no-open") {
+      opt.open_browser = false;
+    } else if (a == "--port") {
+      opt.port = std::atoi(value("--port").c_str());
+    } else if (a == "--data") {
+      opt.data = value("--data");
+    } else if (a == "--test-history") {  // tests only: sample files instead of the usual places
+      opt.history_files.push_back(value("--test-history"));
+    } else if (a == "--test-apps-dir") {
+      opt.app_dirs.push_back(value("--test-apps-dir"));
+    } else if (a == "--test-as-of") {
+      opt.as_of = value("--test-as-of");
+    } else {
+      std::cerr << "optum-audit: unknown option " << a << " (see --help)\n";
+      return 2;
+    }
+  }
+  try {
+    return optum::run_app(opt);
+  } catch (const std::exception& e) {
+    std::cerr << "optum-audit: " << e.what() << "\n";
+#ifdef _WIN32
+    std::cerr << "Press Enter to close.\n";
+    std::cin.get();  // started by a double-click: leave the message on screen
+#endif
+    return 1;
+  }
+}

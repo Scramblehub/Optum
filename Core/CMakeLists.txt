@@ -28,13 +28,46 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/app/app.js OPTUM_APP_JS)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/catalog/vendors.json OPTUM_CATALOG_JSON)
 configure_file(src/app_assets.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp @ONLY)
 
+# Optum Audit's app, alone: what optum-audit (the download) and optum app run. Portable: Linux and Windows.
+add_library(optum_audit_lib STATIC
+  ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp
+  src/app.cpp
+  src/detect.cpp
+  src/discover.cpp
+  src/audit_report.cpp
+  src/activity_log.cpp
+  src/path_template.cpp
+)
+target_include_directories(optum_audit_lib PUBLIC include PRIVATE src)
+target_include_directories(optum_audit_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
+find_package(Threads REQUIRED)
+target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_sqlite Threads::Threads)
+target_compile_options(optum_audit_lib PRIVATE ${OPTUM_WARNINGS})
+if(WIN32)
+  target_compile_definitions(optum_audit_lib PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(optum_audit_lib PRIVATE ws2_32 shell32 advapi32)
+endif()
+
+add_executable(optum-audit cli/audit_main.cpp)
+target_link_libraries(optum-audit PRIVATE optum_audit_lib)
+set(OPTUM_AUDIT_VERSION 0.1.0)  # the download's own version, apart from the engine's
+target_compile_definitions(optum-audit PRIVATE OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
+target_compile_options(optum-audit PRIVATE ${OPTUM_WARNINGS})
+if(WIN32)
+  target_link_options(optum-audit PRIVATE -static -static-libgcc -static-libstdc++)
+elseif(OPTUM_AUDIT_ONLY)
+  target_link_options(optum-audit PRIVATE -static-libgcc -static-libstdc++)
+endif()
+if(OPTUM_AUDIT_ONLY)
+  return()
+endif()
+
 # The core library: everything except the command-line front door.
 add_library(optum_core
   ${CMAKE_CURRENT_BINARY_DIR}/version.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/console_html.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/replay_runner.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/suite_html.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp
   src/ir.cpp
   src/ir_json.cpp
   src/score.cpp
@@ -56,11 +89,6 @@ add_library(optum_core
   src/link.cpp
   src/made_by.cpp
   src/ledger.cpp
-  src/discover.cpp
-  src/activity_log.cpp
-  src/app.cpp
-  src/audit_report.cpp
-  src/detect.cpp
   src/check_service.cpp
   src/request_check.cpp
   src/mcp.cpp
@@ -102,7 +130,8 @@ find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # compressed debug sections (Go's)
 target_link_libraries(optum_core PUBLIC nlohmann_json::nlohmann_json
                       PRIVATE ZLIB::ZLIB tree_sitter tree_sitter_python tree_sitter_javascript
-                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto optum_sqlite)
+                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto optum_sqlite
+                      PUBLIC optum_audit_lib)
 target_compile_options(optum_core PRIVATE ${OPTUM_WARNINGS})
 
 add_executable(optum cli/main.cpp)

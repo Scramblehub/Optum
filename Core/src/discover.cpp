@@ -37,7 +37,7 @@ std::string date_of(long days) {
   const long era = (days >= 0 ? days : days - 146096) / 146097, doe = days - era * 146097;
   const long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
   const long mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp + (mp < 10 ? 3 : -9), y = yoe + era * 400 + (m <= 2);
-  char b[16];
+  char b[64];
   std::snprintf(b, sizeof b, "%04ld-%02ld-%02ld", y, m, d);
   return b;
 }
