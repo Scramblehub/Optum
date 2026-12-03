@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""optum detect: the software a person uses, from their own computer. On a Chrome-style History file and
+a Firefox places.sqlite built here, and a folder of .desktop files: each catalog vendor's visits, days,
+last use and time (Chromium's durations, an hour at most per visit), split into the app (its app
+hosts) and its website (only visited: "never signed in to the app"); a visit older than the window
+left out; sessions split at a 30-minute gap; installed apps matched by name. What must not happen: a
+site that isn't a catalog vendor, or any address's path or query, in the output; the temporary copy
+left behind; the original file changed. A file that isn't a history file is reported, not a crash.
+Then optum discover --detected counts it: the app's use as browser history, one person, active.
+
+    check_detect.py OPTUM_BINARY"""
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+OPTUM = sys.argv[1]
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+CATALOG = os.path.join(ROOT, "Core", "catalog", "vendors.json")
+fails = []
+check = lambda cond, what: cond or fails.append(what)  # noqa: E731
+
+DAY = 86400
+AS_OF = "2026-11-30"
+END = 1796083199  # 2026-11-30T23:59:59Z
+
+
+def chrome_us(t):  # microseconds since 1601
+    return int((t + 11644473600) * 1e6)
+
+
+with tempfile.TemporaryDirectory() as d:
+    prof = os.path.join(d, "google-chrome", "Default")
+    os.makedirs(prof)
+    hist = os.path.join(prof, "History")
+    db = sqlite3.connect(hist)
+    db.executescript("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, visit_duration INTEGER);")
+    urls = {1: "https://app.hubspot.com/contacts/123/record/0-1/987?token=secret-token-123",
+            2: "https://www.hubspot.com/pricing",
+            3: "https://chatgpt.com/c/abc",
+            4: "https://www.salesforce.com/products/",
+            5: "https://mybank.example/accounts/42",
+            6: "file:///home/someone/notes.txt"}
+    db.executemany("INSERT INTO urls VALUES (?, ?)", urls.items())
+    t0 = END - 3 * DAY - 12 * 3600  # midday on the 27th
+    visits = [(1, t0, 600), (1, t0 + 900, 7200 * 3), (1, t0 + 3 * 3600, 60),  # two sittings; one visit capped at an hour
+              (1, t0 - 200 * DAY, 60),                                         # outside the 90-day window
+              (2, t0, 30), (4, t0, 30), (4, t0 + 60, 30), (5, t0, 30), (6, t0, 30), (3, END - 10 * DAY, 120)]
+    db.executemany("INSERT INTO visits (url, visit_time, visit_duration) VALUES (?, ?, ?)",
+                   [(u, chrome_us(t), int(s * 1e6)) for u, t, s in visits])
+    db.commit()
+    db.close()
+    fx = os.path.join(d, "firefox", "abc.default-release")
+    os.makedirs(fx)
+    places = os.path.join(fx, "places.sqlite")
+    db = sqlite3.connect(places)
+    db.executescript("CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);")
+    db.execute("INSERT INTO moz_places VALUES (1, 'https://app.slack.com/client/T1/C2')")
+    db.executemany("INSERT INTO moz_historyvisits (place_id, visit_date) VALUES (1, ?)", [(int((END - k * DAY) * 1e6),) for k in (1, 2, 5)])
+    db.commit()
+    db.close()
+    apps = os.path.join(d, "applications")
+    os.makedirs(apps)
+    for name, entry in (("slack.desktop", "Slack"), ("notion.desktop", "Notion Desktop"), ("game.desktop", "Square Puzzle Deluxe"), ("vim.desktop", "Vim")):
+        open(os.path.join(apps, name), "w").write(f"[Desktop Entry]\nType=Application\nName={entry}\nExec=x\n")
+    bad = os.path.join(d, "broken", "History")
+    os.makedirs(os.path.dirname(bad))
+    open(bad, "w").write("not a database")
+    before = hashlib.sha256(open(hist, "rb").read()).hexdigest()
+
+    tmp = os.path.join(d, "tmp")
+    os.makedirs(tmp)
+    env = dict(os.environ, TMPDIR=tmp, TMP=tmp, TEMP=tmp)
+    out = os.path.join(d, "detected.json")
+    r = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--history", hist, "--history", places, "--history", bad, "--apps-dir", apps,
+                        "--as-of", AS_OF, "-f", "json", "-o", out], capture_output=True, text=True, env=env)
+    check(r.returncode == 0, f"optum detect: {r.stderr[-300:]}")
+    text = open(out).read() if r.returncode == 0 else "{}"
+    rep = json.loads(text)
+    det = {x["vendor"]: x for x in rep.get("detected", [])}
+
+    hb = det.get("HubSpot", {}).get("browser", {})
+    check(hb.get("visits") == 3 and hb.get("website_visits") == 1 and hb.get("days") == 1 and hb.get("last_seen") == "2026-11-27",
+          f"HubSpot: 3 app visits in the window, 1 to its website: {hb}")
+    check(hb.get("seconds") == 600 + 3600 + 60, f"time on it, a visit counting an hour at most: {hb.get('seconds')}")
+    check(det.get("HubSpot", {}).get("used") is True, "HubSpot: used")
+    sf = det.get("Salesforce", {})
+    check(sf.get("used") is False and sf.get("browser", {}).get("website_visits") == 2 and "never signed in" in sf.get("evidence", ""),
+          f"Salesforce: only its website, never the app: {sf}")
+    oa = det.get("OpenAI", {}).get("browser", {})
+    check(oa.get("visits") == 1, f"OpenAI: chatgpt.com is the app: {oa}")
+    sl = det.get("Slack", {})
+    check(sl.get("browser", {}).get("visits") == 3 and sl["browser"].get("browsers") == ["Firefox"] and "Slack" in sl.get("installed", []),
+          f"Slack: Firefox history (no durations) and installed: {sl}")
+    check("Notion Desktop" in det.get("Notion", {}).get("installed", []), f"Notion: installed, matched by name: {det.get('Notion')}")
+    check("Square" not in det, f"a game named 'Square ...' isn't Square the payments company: {det.get('Square')}")
+    sess = [s for s in rep.get("sessions", []) if s["vendor"] == "HubSpot"]
+    check(len(sess) == 2 and sess[0]["visits"] == 2, f"HubSpot: two sittings (a 30-minute gap): {sess}")
+    check("mybank" not in text and "secret-token" not in text and "/contacts/" not in text and "notes.txt" not in text and "/pricing" not in text,
+          "no unknown site, no path or query, no local file in the output")
+    check(rep.get("unmatched_visits") == 1, f"the unknown site only counted: {rep.get('unmatched_visits')}")
+    srcs = rep.get("sources", [])
+    check(any(s.get("browser") == "Chrome" and s.get("matched") == 7 for s in srcs), f"the Chrome file read: {srcs}")
+    check(any("error" in s and s.get("profile") == "broken" for s in srcs), f"a file that isn't a history file: reported: {srcs}")
+    check(os.listdir(tmp) == [], f"the temporary copies are gone: {os.listdir(tmp)}")
+    check(hashlib.sha256(open(hist, "rb").read()).hexdigest() == before, "the original history file is unchanged")
+
+    md = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--history", hist, "--no-apps", "--as-of", AS_OF], capture_output=True, text=True, env=env).stdout
+    check("# Software found on this computer" in md and "nothing was sent anywhere" in md, "the readable list")
+
+    r = subprocess.run([OPTUM, "discover", "--catalog", CATALOG, "--detected", out, "--as-of", AS_OF, "-f", "json"], capture_output=True, text=True)
+    check(r.returncode == 0, f"discover --detected: {r.stderr[-300:]}")
+    ds = {t["vendor"]: t for t in json.loads(r.stdout or "{}").get("tools", [])}
+    h = ds.get("HubSpot", {})
+    check("browser history" in h.get("seen_in", []) and h.get("users", {}).get("seen") == 1 and h["users"].get("active") == 1,
+          f"discover: HubSpot used, one person, active: {h}")
+    check("its website, in browser history" in ds.get("Salesforce", {}).get("seen_in", []) and ds["Salesforce"].get("users", {}).get("active", 0) == 0,
+          f"discover: Salesforce's website only, not use: {ds.get('Salesforce')}")
+    check("installed apps" in ds.get("Notion", {}).get("seen_in", []), "discover: Notion installed")
+
+print("detect: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
+sys.exit(1 if fails else 0)

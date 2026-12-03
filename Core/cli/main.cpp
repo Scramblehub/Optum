@@ -32,6 +32,7 @@
 #include "optum/scorecard.hpp"
 #include "optum/http.hpp"
 #include "optum/audit_report.hpp"
+#include "optum/detect.hpp"
 #include "optum/check_service.hpp"
 #include "optum/request_check.hpp"
 #include "optum/mcp.hpp"
@@ -934,6 +935,25 @@ int main(int argc, char** argv) {
   cs_cmd->add_option("-f,--format", cs_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
   cs_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
+  std::string dt_catalog, dt_format = "md", dt_as_of;
+  std::vector<std::string> dt_history, dt_app_dirs;
+  int dt_days = 90;
+  bool dt_no_browsers = false, dt_no_apps = false;
+  auto* dt_cmd = app.add_subcommand("detect", "The software this computer's person uses: browser history and installed apps, read here, sent nowhere");
+  dt_cmd->footer(
+      "Example: optum detect --catalog Core/catalog/vendors.json -f json -o detected.json\n"
+      "Reads Chrome, Chromium, Brave, Edge, Vivaldi and Firefox history (a copy, deleted after; hosts and times only) and the\n"
+      "installed apps, and matches them to the catalog. Sites that aren't a known tool are counted, never kept.");
+  dt_cmd->add_option("--catalog", dt_catalog, "The vendor catalog (Core/catalog/vendors.json)")->required();
+  dt_cmd->add_option("--history", dt_history, "A browser history file to read instead of the usual places (History or places.sqlite; repeatable)");
+  dt_cmd->add_option("--apps-dir", dt_app_dirs, "A folder of .desktop files to read instead of the usual places (repeatable)");
+  dt_cmd->add_flag("--no-browsers", dt_no_browsers, "Don't read browser history");
+  dt_cmd->add_flag("--no-apps", dt_no_apps, "Don't read the installed apps");
+  dt_cmd->add_option("--days", dt_days, "How far back to read history (default 90)");
+  dt_cmd->add_option("--as-of", dt_as_of, "YYYY-MM-DD: the window's last day (default today)");
+  dt_cmd->add_option("-f,--format", dt_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
+  dt_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
+
   std::string ar_discovery, ar_model, ar_ledger, ar_company, ar_format = "md";
   int ar_days = 90;
   auto* ar_cmd = app.add_subcommand("audit-report", "Optum Audit as one document: tools, seats, usage, overlap, renewals, stages and their savings");
@@ -950,7 +970,7 @@ int main(int argc, char** argv) {
   ar_cmd->add_option("-o,--out", out_path, "Output file (default: stdout)");
 
   std::vector<std::string> disc_sign_ins, disc_expenses, disc_hosts;
-  std::string disc_catalog = "Core/catalog/vendors.json", disc_seats, disc_people, disc_dep, disc_as_of, disc_format = "md";
+  std::string disc_catalog = "Core/catalog/vendors.json", disc_seats, disc_people, disc_dep, disc_as_of, disc_format = "md", disc_detected;
   int disc_days = 30;
   auto* disc_cmd = app.add_subcommand("discover", "The SaaS a company pays for and uses, declared or not: cost, renewals, users, unused seats");
   disc_cmd->footer(
@@ -964,6 +984,7 @@ int main(int argc, char** argv) {
   disc_cmd->add_option("--seats", disc_seats, "Seats paid per tool (JSON: {\"Slack\": {\"paid\": 40, \"basis\": \"admin API\"}})");
   disc_cmd->add_option("--people", disc_people, "Each user's team (JSON: {\"user\": \"team\"}): users counted by team");
   disc_cmd->add_option("--deployment", disc_dep, "The deployment file: what is declared");
+  disc_cmd->add_option("--detected", disc_detected, "optum detect -f json: the tools found on this computer (their use, and installed apps)");
   disc_cmd->add_option("--as-of", disc_as_of, "YYYY-MM-DD: today, for activity and renewals (default: the latest date seen)");
   disc_cmd->add_option("--active-days", disc_days, "A user is active if seen within this many days (default 30)");
   disc_cmd->add_option("-f,--format", disc_format, "json or md")->check(CLI::IsMember({"json", "md"}))->capture_default_str();
@@ -1681,6 +1702,18 @@ int main(int argc, char** argv) {
       const int rc = write_text(cs_format == "json" ? r.dump(1) + "\n" : optum::check_service_markdown(r), out_path);
       return rc ? rc : (r["passed"].get<bool>() ? 0 : 1);
     }
+    if (*dt_cmd) {
+      std::ifstream cf(dt_catalog);
+      if (!cf) throw optum::IrError(dt_catalog + ": cannot open");
+      optum::DetectInputs di;
+      di.catalog = nlohmann::json::parse(cf);
+      di.browsers = !dt_no_browsers, di.apps = !dt_no_apps;
+      for (const auto& h : dt_history) di.history_files.push_back(h);
+      for (const auto& a : dt_app_dirs) di.app_dirs.push_back(a);
+      di.as_of = dt_as_of, di.days = dt_days;
+      const auto r = optum::detect(di);
+      return write_text(dt_format == "json" ? r.dump(1) + "\n" : optum::detect_markdown(r), out_path);
+    }
     if (*ar_cmd) {
       auto read = [](const std::string& f) {
         std::ifstream in(f);
@@ -1710,6 +1743,7 @@ int main(int argc, char** argv) {
       if (!disc_seats.empty()) di.seats = read(disc_seats);
       if (!disc_people.empty()) di.people = read(disc_people);
       if (!disc_dep.empty()) di.deployment = read(disc_dep);
+      if (!disc_detected.empty()) di.detected = read(disc_detected);
       di.as_of = disc_as_of, di.active_days = disc_days;
       const auto r = optum::discover(di);
       if (disc_format == "json") return write_text(r.dump(1) + "\n", out_path);

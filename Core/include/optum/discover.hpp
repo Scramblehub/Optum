@@ -22,6 +22,7 @@ struct DiscoverInputs {
   nlohmann::json seats;                            // {"Slack": {"paid": 40, "basis": "admin API"}}
   nlohmann::json people;                           // {"<user>": "<team>"} (an HR export), optional
   nlohmann::json deployment;                       // what is declared (systems' vendor or name)
+  nlohmann::json detected;                         // optum detect -f json (the tools the person chose): their use, from this computer
   std::string as_of;                               // YYYY-MM-DD: "now" for activity and renewals (default: the latest date seen)
   int active_days = 30;                            // a user is active if seen in this many days before as_of
 };

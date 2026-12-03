@@ -161,6 +161,23 @@ ojson discover(const DiscoverInputs& in) {
     for (const auto& h : list)
       if (const Vendor* v = by_host(h)) found[v->name].seen_in.insert("egress"), found[v->name].hosts.insert(lower(h));
   }
+  // What optum detect found on the person's computer: each tool's last use (its app, not its website)
+  // and whether it's installed. One person: "you", counted like a sign-in.
+  for (const auto& d : in.detected.is_object() ? in.detected.value("detected", json::array()) : json::array()) {
+    const Vendor* v = nullptr;
+    for (const auto& x : vendors)
+      if (x.name == d.value("vendor", "")) v = &x;
+    if (!v) continue;
+    auto& fd = found[v->name];
+    if (d.contains("browser") && d["browser"].value("visits", 0) > 0) {
+      fd.seen_in.insert("browser history");
+      const long day = day_of(d["browser"].value("last_seen", ""));
+      if (day >= 0) fd.last_seen["you"] = std::max(fd.last_seen.count("you") ? fd.last_seen["you"] : -1L, day), latest = std::max(latest, day);
+    } else if (d.contains("browser")) {
+      fd.seen_in.insert("its website, in browser history");
+    }
+    if (d.contains("installed")) fd.seen_in.insert("installed apps");
+  }
   if (currencies.size() > 1) throw IrError("discover: expenses in more than one currency: convert them first, with the rate and its date");
   const long now = !in.as_of.empty() ? day_of(in.as_of) : latest;
 
