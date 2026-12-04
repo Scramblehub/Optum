@@ -24,3 +24,6 @@ out/
 # SaaS sandbox credentials for the SaaS plateau loop (docs/plans/saas-plateau.md): never committed
 testco/secrets/
 .wrangler/
+docs/images/Optum Orbit Consulting Logo.png
+docs/notes/.Rhistory
+docs/images/Optum Tech Orbit Logo.png
