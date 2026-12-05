@@ -1,0 +1,4 @@
+Optum is now one app with a sidebar: a Dashboard, the Workshop (your Audit) and the Suite, with Settings in one place.
+The Dashboard shows what you pay a month and what you could save, from your last audit.
+Settings holds the new-version check, usage data, linking your AI, and Forget everything.
+Fixed: an empty "Get the new version" banner showed when there was no new version.
