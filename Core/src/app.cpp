@@ -352,6 +352,118 @@ json tool_text(const json& v, bool error) {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------- AI connections
+// Optum's three MCP servers, kept apart (each its own command, tools and permissions), managed in one place:
+// Settings, AI connections. Solo runs the Audit's intake; the Workshop's two need a company engagement.
+
+namespace {
+
+// What the person allows each of the Audit intake's tools to do. Unset: allowed, as before there was a
+// switch (linking it is already the person's own act). Kept in state.json; the MCP server reads it each call.
+const char* const kAuditTools[] = {"list_tools", "propose_decision"};
+
+bool ai_allowed(const json& state, const std::string& tool) {
+  const json& a = state.value("ai", json::object());
+  const json& audit = a.is_object() ? a.value("audit", json::object()) : json::object();
+  return !audit.is_object() || audit.value(tool, true);
+}
+
+// This program's own path, so a link command works without it being on the PATH (Windows rarely has it).
+fs::path self_exe() {
+#ifdef _WIN32
+  std::wstring buf(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+  buf.resize(n);
+  return fs::path(buf);
+#else
+  std::error_code ec;
+  return fs::read_symlink("/proc/self/exe", ec);
+#endif
+}
+
+// The Audit intake's server command: optum-audit itself, or the optum-audit beside `optum app`.
+std::vector<std::string> audit_mcp_command(const AppOptions& opt) {
+  fs::path exe = self_exe();
+  if (exe.empty() || exe.stem().string() != "optum-audit") {
+    const fs::path sib = exe.empty() ? fs::path() : exe.parent_path() / ("optum-audit" + exe.extension().string());
+    std::error_code ec;
+    exe = !sib.empty() && fs::exists(sib, ec) ? sib : fs::path("optum-audit");
+  }
+  std::vector<std::string> cmd = {exe.string(), "mcp"};
+  if (!opt.data.empty()) {
+    cmd.push_back("--data");
+    cmd.push_back(opt.data.string());
+  }
+  return cmd;
+}
+
+std::string shell_quote(const std::string& a) {
+  if (!a.empty() && a.find_first_of(" \t\"'\\$`&|;<>()*?!#~%") == std::string::npos) return a;
+#ifdef _WIN32
+  return "\"" + a + "\"";
+#else
+  std::string q = "'";
+  for (char c : a) q += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return q + "'";
+#endif
+}
+
+json ai_connections(const AppOptions& opt, const fs::path& data, const json& state) {
+  const std::vector<std::string> cmd = audit_mcp_command(opt);
+  std::string line = "claude mcp add optum-audit --";
+  for (const auto& a : cmd) line += " " + shell_quote(a);
+  json args = json::array();
+  for (std::size_t i = 1; i < cmd.size(); ++i) args.push_back(cmd[i]);
+  const json config = {{"mcpServers", {{"optum-audit", {{"command", cmd[0]}, {"args", args}}}}}};
+  json audit_tools = json::array({
+      {{"name", "list_tools"}, {"what", "See the tools Optum found, as counts: visits, days, last use. Never your history or other sites."},
+       {"allowed", ai_allowed(state, "list_tools")}},
+      {{"name", "propose_decision"}, {"what", "Suggest include, skip or personal for a tool, with a reason. You accept it or not, in the Audit."},
+       {"allowed", ai_allowed(state, "propose_decision")}}});
+  bool on = false;
+  for (const auto& t : audit_tools) on = on || t["allowed"].get<bool>();
+  const json servers = json::array({
+      {{"id", "audit"}, {"name", "Audit intake"}, {"available", true}, {"on", on}, {"where", "Optum Solo, on this computer"},
+       {"what", "Helps you decide which of the tools found count as work tools."}, {"tools", audit_tools},
+       {"claude_code", line}, {"config", config.dump(2)}, {"log", (data / "ai-log.jsonl").string()}},
+      {{"id", "setup"}, {"name", "Workshop set-up"}, {"available", false}, {"on", false},
+       {"where", "For company engagements: the Workshop's command line, on Linux. Not part of Optum Solo yet."},
+       {"what", "Helps map a company's work: proposes edits to its answers file, which a person confirms."},
+       {"tools", json::array({{{"name", "bridge"}, {"what", "Propose a link between two steps of a workflow."}},
+                              {{"name", "join"}, {"what", "Propose joining two steps into one."}},
+                              {{"name", "divide"}, {"what", "Propose dividing a step in two."}},
+                              {{"name", "merge"}, {"what", "Propose merging tools that do the same job."}},
+                              {{"name", "preview"}, {"what", "Show what the proposed edits would change."}}})},
+       {"claude_code", "optum mcp setup --answers company-answers.json --recordings recordings/ --audit audit.jsonl --as \"Optum engineer\""},
+       {"log", "the engagement's audit chain (--audit)"}},
+      {{"id", "polish"}, {"name", "Workshop polish"}, {"available", false}, {"on", false},
+       {"where", "For company engagements: the Workshop's command line, on Linux. Not part of Optum Solo yet."},
+       {"what", "Helps finish a generated service: reads, tests and edits it on a working branch, never the main one."},
+       {"tools", json::array({{{"name", "files"}, {"what", "List the service's files."}},
+                              {{"name", "read"}, {"what", "Read a file. Never secrets or the access policy."}},
+                              {{"name", "gate"}, {"what", "Run Optum's checks on the service."}},
+                              {{"name", "test"}, {"what", "Run the service's tests."}},
+                              {{"name", "write"}, {"what", "Change a file on the working branch, committed with its reason."}},
+                              {{"name", "changes"}, {"what", "List the changes made so far."}}})},
+       {"claude_code", "optum mcp polish --stack stack/ --branch polish/session --audit audit.jsonl --as \"Optum engineer\""},
+       {"log", "the engagement's audit chain (--audit)"}},
+  });
+  // What the person's AI did, newest first: the Audit intake's log, kept with their data.
+  std::vector<json> lines;
+  std::ifstream f(data / "ai-log.jsonl");
+  for (std::string l; std::getline(f, l);) {
+    json e = json::parse(l, nullptr, false);
+    if (!e.is_object()) continue;
+    e["server"] = "audit";
+    lines.push_back(std::move(e));
+  }
+  json activity = json::array();
+  for (auto it = lines.rbegin(); it != lines.rend() && activity.size() < 50; ++it) activity.push_back(*it);
+  return {{"servers", servers}, {"activity", activity}, {"calls", lines.size()}};
+}
+
+}  // namespace
+
 int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
   const json catalog = load_catalog(opt);
   const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
@@ -374,9 +486,11 @@ int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
            {"reason", {{"type", "string"}, {"description", "why, in a sentence the person will read"}}}}},
          {"required", {"vendor", "decision", "reason"}}}}},
   });
-  auto log = [&](const std::string& tool, const json& args, bool failed) {
+  auto log = [&](const std::string& tool, const json& args, bool failed, bool refused = false) {
     std::ofstream f(data / "ai-log.jsonl", std::ios::app);  // what the person's AI did, kept with their data
-    f << json{{"at", now_iso()}, {"tool", tool}, {"arguments", args}, {"failed", failed}}.dump() << "\n";
+    json e = {{"at", now_iso()}, {"tool", tool}, {"arguments", args}, {"failed", failed}};
+    if (refused) e["refused"] = true;  // switched off by the person
+    f << e.dump() << "\n";
   };
   auto call = [&](const std::string& name, const json& args) -> json {
     if (!fs::exists(data)) throw IrError("Optum Audit has no data here yet: open the app and look for your tools first");
@@ -419,12 +533,22 @@ int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
                               "Optum Audit's intake: help the person decide which of the tools found on their computer count as work tools. "
                               "You see counts, never their history. You suggest; they decide in the app."}});
     else if (method == "ping") reply = rpc_reply(id, json::object());
-    else if (method == "tools/list") reply = rpc_reply(id, {{"tools", tools}});
+    else if (method == "tools/list") {
+      // Only what the person allows, read now: switching a tool off in Settings takes effect at once.
+      const json st = read_json_file(data / "state.json", json::object());
+      json allowed = json::array();
+      for (const auto& t : tools)
+        if (ai_allowed(st, t["name"].get<std::string>())) allowed.push_back(t);
+      reply = rpc_reply(id, {{"tools", allowed}});
+    }
     else if (method == "tools/call") {
       const std::string name = params.value("name", "");
       const json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : json::object();
       if (name != "list_tools" && name != "propose_decision") reply = rpc_fail(id, -32602, "no tool named \"" + name + "\"");
-      else {
+      else if (!ai_allowed(read_json_file(data / "state.json", json::object()), name)) {
+        reply = rpc_reply(id, tool_text("The person has switched " + name + " off in Optum's Settings (AI connections). Ask them, if you need it.", true));
+        log(name, args, true, true);
+      } else {
         try {
           reply = rpc_reply(id, tool_text(call(name, args), false));
           log(name, args, false);
@@ -598,6 +722,28 @@ int run_app(const AppOptions& opt) {
     store.state()["decisions"][v] = "include";
     store.save();
     send_json(res, store.view());
+  });
+
+  // AI connections: the three servers, what each may do, how to link them, and what the person's AI did.
+  svr.Get("/api/ai", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    send_json(res, ai_connections(opt, store.dir(), store.state()));
+  });
+  svr.Post("/api/ai", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    if (!b.is_object() || b.value("server", "") != "audit" || !b.contains("allow") || !b["allow"].is_boolean())
+      return send_json(res, {{"error", "server: \"audit\" (the only one in Optum Solo), allow: true or false, and optionally tool"}}, 400);
+    const std::string tool = b.value("tool", "");
+    bool known = tool.empty();
+    for (const char* t : kAuditTools) known = known || tool == t;
+    if (!known) return send_json(res, {{"error", "no tool named \"" + tool + "\""}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    json& a = store.state()["ai"]["audit"];
+    if (!a.is_object()) a = json::object();
+    for (const char* t : kAuditTools)
+      if (tool.empty() || tool == t) a[t] = b["allow"].get<bool>();
+    store.save();
+    send_json(res, ai_connections(opt, store.dir(), store.state()));
   });
 
   // The Dashboard: use from the scan, prices and verdicts from the last report, joined in dashboard().

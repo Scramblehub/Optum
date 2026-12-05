@@ -167,3 +167,34 @@ button:disabled { opacity: .55; cursor: wait; }
   .table-wrap { max-height: 60vh; }
   .tile.hero { grid-column: auto; }
 }
+
+/* AI connections: a card per server, apart; one activity list for all. */
+.ai h3 { font-size: 1rem; margin: 0; color: var(--navy); }
+.ai > h3 { margin: 22px 0 4px; }
+.ai-server { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+.ai-server.on { border-left-color: var(--good); }
+.ai-server.off { border-left-color: #b8c0cf; }
+.ai-server.elsewhere { background: var(--mist); }
+.ai-server p { margin: 6px 0; }
+.ai-server .label { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-top: 12px; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--navy); cursor: pointer; }
+.switch input { width: 18px; height: 18px; }
+.badge { font-size: .75rem; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: var(--paper); }
+.ai-tools { list-style: none; margin: 4px 0; padding: 0; font-size: .92rem; }
+.ai-tools li { padding: 4px 0; }
+.ai-tools label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.ai-tools code, .ai-activity code { background: var(--mist); padding: 1px 6px; border-radius: 4px; font-size: .85rem; }
+.ai-tools li > code { margin-right: 8px; }
+.elsewhere .ai-tools code { background: var(--paper); }
+.code-row { display: flex; gap: 8px; align-items: stretch; }
+.code-row pre { flex: 1; margin: 0; background: var(--mist); border-radius: 8px; padding: 8px 10px; overflow-x: auto; font-size: .85rem; }
+.elsewhere .code-row pre { background: var(--paper); }
+.code-row .copy { flex: none; padding: 4px 12px; font-size: .85rem; }
+.other-clients { margin-top: 8px; }
+.other-clients summary { cursor: pointer; color: var(--blue); font-size: .9rem; margin-bottom: 6px; }
+.ai-activity-wrap { max-height: 280px; }
+.ai-activity { border-collapse: collapse; width: 100%; font-size: .88rem; }
+.ai-activity th, .ai-activity td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.ai-activity th { position: sticky; top: 0; background: var(--paper); font-size: .78rem; color: var(--muted); }
+.ai-activity .warn { color: var(--warn); font-weight: 600; }
