@@ -14,6 +14,9 @@
 #include <set>
 #include <sstream>
 
+#ifndef _WIN32
+#include <stdlib.h>  // mkdtemp
+#endif
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -48,7 +51,7 @@ std::string iso(double secs, bool date_only = false) {
   const long long era = (days >= 0 ? days : days - 146096) / 146097, doe = days - era * 146097;
   const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
   const long long mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9, y = yoe + era * 400 + (m <= 2);
-  char buf[64];
+  char buf[128];
   if (date_only) std::snprintf(buf, sizeof buf, "%04lld-%02lld-%02lld", y, m, d);
   else std::snprintf(buf, sizeof buf, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lldZ", y, m, d, s / 3600, s / 60 % 60, s % 60);
   return buf;
@@ -148,17 +151,36 @@ struct Visit {
 };
 
 // Reads one history file's visits since `since` (seconds since 1970): a copy, read and deleted.
+// A new, private folder for the copy: created exclusively, never an existing path (a symlink planted
+// under the name is refused, not followed). Linux: mkdtemp (owner-only). Windows: a directory create that
+// fails if the name exists, in the user's own temporary folder. Empty path if none could be made.
+fs::path private_temp_dir() {
+  std::error_code ec;
+  const fs::path base = fs::temp_directory_path(ec);
+  if (ec) return {};
+#ifdef _WIN32
+  std::random_device rd;
+  for (int attempt = 0; attempt < 16; ++attempt) {
+    const fs::path p = base / ("optum-detect-" + std::to_string(rd()) + std::to_string(rd()));
+    if (CreateDirectoryW(p.wstring().c_str(), nullptr)) return p;
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return {};
+  }
+  return {};
+#else
+  std::string tmpl = (base / "optum-detect-XXXXXX").string();
+  if (!::mkdtemp(tmpl.data())) return {};
+  return tmpl;
+#endif
+}
+
 std::vector<Visit> read_history(const fs::path& file, double since, std::string& error) {
   std::vector<Visit> out;
   std::error_code ec;
-  std::random_device rd;
-  const fs::path tmp = fs::temp_directory_path(ec) / ("optum-detect-" + std::to_string(rd()) + std::to_string(rd()));
-  fs::create_directories(tmp, ec);
-  if (ec) {
-    error = "no temporary folder to copy it to";
+  const fs::path tmp = private_temp_dir();
+  if (tmp.empty()) {
+    error = "no private temporary folder to copy it to";
     return out;
   }
-  fs::permissions(tmp, fs::perms::owner_all, fs::perm_options::replace, ec);
   const fs::path copy = tmp / "history.sqlite";
   fs::copy_file(file, copy, fs::copy_options::overwrite_existing, ec);
   if (ec) {
@@ -166,9 +188,18 @@ std::vector<Visit> read_history(const fs::path& file, double since, std::string&
     fs::remove_all(tmp, ec);
     return out;
   }
+  // Recent visits can still be in the write-ahead log: a sidecar that's there but won't copy makes the read
+  // incomplete, so it's an error, not a quiet partial history.
   for (const char* side : {"-wal", "-journal"}) {
     const fs::path s = file.string() + side;
-    if (fs::exists(s, ec)) fs::copy_file(s, copy.string() + side, fs::copy_options::overwrite_existing, ec);
+    std::error_code side_ec;
+    if (!fs::exists(s, side_ec)) continue;
+    fs::copy_file(s, copy.string() + side, fs::copy_options::overwrite_existing, side_ec);
+    if (side_ec) {
+      error = std::string("couldn't copy its ") + side + " file (" + side_ec.message() + "): the history read would be missing recent visits";
+      fs::remove_all(tmp, ec);
+      return out;
+    }
   }
   sqlite3* db = nullptr;
   const bool firefox = file.filename() == "places.sqlite";
@@ -183,14 +214,22 @@ std::vector<Visit> read_history(const fs::path& file, double since, std::string&
     if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) != SQLITE_OK) {
       error = std::string("not a history file this version reads (") + sqlite3_errmsg(db) + ")";
     } else {
-      sqlite3_bind_int64(st, 1, static_cast<sqlite3_int64>((since + offset) * 1e6));
-      while (sqlite3_step(st) == SQLITE_ROW) {
+      int rc = sqlite3_bind_int64(st, 1, static_cast<sqlite3_int64>((since + offset) * 1e6));
+      while (rc == SQLITE_OK || rc == SQLITE_ROW) {
+        rc = sqlite3_step(st);
+        if (rc != SQLITE_ROW) break;
         const std::string host = host_of(reinterpret_cast<const char*>(sqlite3_column_text(st, 0)));
         if (host.empty()) continue;
         const double at = static_cast<double>(sqlite3_column_int64(st, 1)) / 1e6 - offset;
         // A tab left open isn't time on the tool: a visit counts for an hour at most.
         const double secs = std::min(3600.0, std::max(0.0, static_cast<double>(sqlite3_column_int64(st, 2)) / 1e6));
         out.push_back({at, secs, host});
+      }
+      // Only the end of the rows is the end: any other result (a damaged file, an I/O error) is reported,
+      // and what was read before it isn't passed off as the whole history.
+      if (rc != SQLITE_DONE) {
+        error = std::string("the history couldn't be read to the end (") + sqlite3_errmsg(db) + ")";
+        out.clear();
       }
       sqlite3_finalize(st);
     }

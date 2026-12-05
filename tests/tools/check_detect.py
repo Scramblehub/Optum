@@ -110,6 +110,42 @@ with tempfile.TemporaryDirectory() as d:
     check(os.listdir(tmp) == [], f"the temporary copies are gone: {os.listdir(tmp)}")
     check(hashlib.sha256(open(hist, "rb").read()).hexdigest() == before, "the original history file is unchanged")
 
+    # A write-ahead log that's there but can't be copied: recent visits would be missing, so it's an error.
+    wprof = os.path.join(d, "walbrowser", "Default")
+    os.makedirs(wprof)
+    whist = os.path.join(wprof, "History")
+    import shutil
+    shutil.copy(hist, whist)
+    wal = whist + "-wal"
+    open(wal, "wb").write(b"\0" * 64)
+    os.chmod(wal, 0)
+    r = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--history", whist, "--no-apps", "--as-of", AS_OF, "-f", "json"], capture_output=True, text=True, env=env)
+    os.chmod(wal, 0o600)
+    ws = json.loads(r.stdout or "{}")
+    wsrc = ws.get("sources", [])
+    check(os.geteuid() == 0 or (any("-wal" in s.get("error", "") for s in wsrc) and not ws.get("detected")),
+          f"a -wal file that can't be copied: an error, no partial history: {wsrc} {ws.get('detected')}")
+    os.remove(wal)
+
+    # A damaged database, readable at first and broken partway through the visits: an error, not the rows before it.
+    big = os.path.join(d, "bigbrowser", "Default", "History")
+    os.makedirs(os.path.dirname(big))
+    db = sqlite3.connect(big)
+    db.executescript("PRAGMA page_size=1024; CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, visit_duration INTEGER);")
+    db.execute("INSERT INTO urls VALUES (1, 'https://app.hubspot.com/x')")
+    db.executemany("INSERT INTO visits (url, visit_time, visit_duration) VALUES (1, ?, 1000000)", [(chrome_us(END - DAY - k),) for k in range(5000)])
+    db.commit()
+    db.close()
+    raw = bytearray(open(big, "rb").read())
+    for off in range(len(raw) * 2 // 3, len(raw), 1024):  # wreck the later pages of the visits table
+        raw[off:off + 1024] = b"\xff" * 1024
+    open(big, "wb").write(raw)
+    r = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--history", big, "--no-apps", "--as-of", AS_OF, "-f", "json"], capture_output=True, text=True, env=env)
+    bs = json.loads(r.stdout or "{}")
+    check(r.returncode == 0 and any("error" in s for s in bs.get("sources", [])) and not bs.get("detected"),
+          f"a database damaged partway: an error, not a partial count: {bs.get('sources')} {[(x['vendor'], x['browser']['visits']) for x in bs.get('detected', [])]}")
+    check(os.listdir(tmp) == [], f"no temporary copy left after the errors: {os.listdir(tmp)}")
+
     md = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--history", hist, "--no-apps", "--as-of", AS_OF], capture_output=True, text=True, env=env).stdout
     check("# Software found on this computer" in md and "nothing was sent anywhere" in md, "the readable list")
 
