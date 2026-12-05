@@ -1,4 +1,4 @@
-// optum-audit: Optum Audit, the app people download. Starting it opens their browser at the audit,
+// optum-audit: Optum Audit, the app people download. Starting it opens its window (or the browser) at the audit,
 // served by this computer only (optum/app.hpp). The same as `optum app`, without the rest of optum.
 #include <cstdlib>
 #include <cstring>
@@ -14,15 +14,17 @@ namespace {
 const char* kHelp =
     "Optum Audit: find the software you pay for, choose what counts, and get your report.\n"
     "\n"
-    "Usage: optum-audit [--port N] [--no-open] [--data FOLDER]\n"
+    "Usage: optum-audit [--port N] [--browser] [--no-open] [--data FOLDER]\n"
     "\n"
-    "Starting it opens your browser at a page this computer serves (127.0.0.1 only). It reads your\n"
+    "Starting it opens its window (or your browser, where there's no system web view) at a page this\n"
+    "computer serves (127.0.0.1 only). It reads your\n"
     "browser history and installed apps here, asks which tools to include, and makes your report, the\n"
     "brief for your AI and the applications log. Your history, statements and reports stay on this computer;\n"
-    "anonymous usage data is sent only if you agree when first asked (beta). Stop it with Ctrl+C.\n"
+    "anonymous usage data is sent only if you agree when first asked (beta). Close the window to stop it.\n"
     "\n"
     "  --port N        listen on port N (default: any free port)\n"
-    "  --no-open       don't open the browser; print the address instead\n"
+    "  --browser       use your browser instead of its own window\n"
+    "  --no-open       open neither; print the address instead\n"
     "  --data FOLDER   keep your choices, statements and reports here (default: your user data folder)\n"
     "  --version       print the version\n";
 
@@ -46,6 +48,8 @@ int main(int argc, char** argv) {
     } else if (a == "--version") {
       std::cout << "optum-audit " << OPTUM_AUDIT_VERSION << "\n";
       return 0;
+    } else if (a == "--browser") {
+      opt.use_browser = true;
     } else if (a == "--no-open") {
       opt.open_browser = false;
     } else if (a == "--port") {

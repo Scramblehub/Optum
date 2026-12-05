@@ -21,7 +21,8 @@ namespace optum {
 
 struct AppOptions {
   int port = 0;                                        // 0: any free port
-  bool open_browser = true;
+  bool open_browser = true;                            // false: neither a window nor the browser (tests)
+  bool use_browser = false;                            // the browser even where a window is possible
   std::filesystem::path data;                          // default: ~/.local/share/optum-audit, or %APPDATA%\Optum Audit
   std::filesystem::path catalog;                       // default: the catalog compiled in
   std::vector<std::filesystem::path> history_files;    // for tests: these instead of the usual places

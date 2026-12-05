@@ -2,11 +2,13 @@ Optum Audit (for Linux, x86-64)
 
 Find the software you pay for, choose what counts, and get your report.
 
-To start it:
-  1. Open a terminal in this folder.
-  2. Run:  ./optum-audit
-Your browser opens at the audit. Leave the terminal open while you use it; press Ctrl+C there when
-you're done.
+To start it: double-click optum-audit (or run ./optum-audit in a terminal here). It opens in its own
+window; close the window when you're done.
+
+The window needs WebKitGTK, which most desktops have (on others: sudo apt install libwebkit2gtk-4.1-0,
+or your system's package for it). Without it, Optum opens in your browser instead: then leave the
+terminal open while you use it, and press Ctrl+C there when you're done. ./optum-audit --browser
+always uses the browser.
 
 Optum reads your browser history (site names and times only) and the names of your installed apps,
 here, on this computer. Your history, statements and reports stay on it.
@@ -18,5 +20,5 @@ statements or anything about what you pay, your report, tools you mark personal,
 files. Say no and nothing is sent; you can change it at the bottom of the page. Your choices,
 statements and reports are kept in ~/.local/share/optum-audit; "Forget everything" in the app empties it.
 
-If the browser doesn't open, copy the address the terminal prints into it.
+If nothing opens, copy the address the terminal prints into your browser.
 Questions: https://optumssc.com
