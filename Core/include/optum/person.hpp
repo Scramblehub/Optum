@@ -17,6 +17,11 @@
 // fields), or keep (records the law says to keep). A regulated source is never deleted. A source
 // without a rule is "ask". Optum erases nothing itself: the plan is carried out by each system's
 // adapter, and `verify` checks the systems afterwards.
+//
+// Duplicate ids: a tool whose rows share an id names the later ones "<id>#<row>" (as optum link does), so
+// the export gives each its own row. The plan marks such records "duplicate_id": rows' positions move as
+// rows are deleted, so `verify` never reports one "ok" by its id; only a deletion with no row of that id
+// left is certain. The rest are checked by hand (the check says so).
 
 #include <map>
 #include <nlohmann/json.hpp>

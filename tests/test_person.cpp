@@ -174,3 +174,36 @@ TEST_CASE("person: a shared mailbox is asked about, never erased; link links not
   const auto linked = link_records(in.sources, in.link);
   CHECK(linked["clusters"].empty());  // three people sharing a mailbox are not one person
 }
+
+TEST_CASE("person: a duplicated id exports the person's own row, and is never verified by id alone", "[person]") {
+  PersonInputs in;
+  in.email = "ann@example.org";
+  in.sources = {{"crm", json::parse(R"({"tool": "crm", "records": [
+      {"id": "d1", "email": "bob@example.org", "name": "Bob"},
+      {"id": "d1", "email": "ann@example.org", "name": "Ann"}]})")}};
+  in.rules = json::parse(R"({"sources": {"crm": {"action": "delete"}}})");
+  const auto res = build_person_request(in);
+  // The export: Ann's own row, under the linker's name for it.
+  REQUIRE(res.exported["records"].size() == 1);
+  const auto& ex = res.exported["records"][0];
+  CHECK(ex["id"] == "d1#2");
+  REQUIRE(ex["record"].is_object());
+  CHECK(ex["record"]["name"] == "Ann");
+  // The plan marks it: the id is shared.
+  const auto r = rec(res.plan, "crm", "d1#2");
+  REQUIRE(r);
+  CHECK((*r)["duplicate_id"] == true);
+  // Ann's row deleted, Bob's left: by id alone, d1#2 looks gone; it mustn't be reported done.
+  auto after = in;
+  after.sources[0].data["records"] = json::parse(R"([{"id": "d1", "email": "bob@example.org", "name": "Bob"}])");
+  auto check = verify_person_request(res.plan, after);
+  REQUIRE(check["checks"].size() == 1);
+  CHECK(check["checks"][0]["result"] == "failed");
+  CHECK(check["checks"][0]["detail"].get<std::string>().find("by hand") != std::string::npos);
+  CHECK_FALSE(check["ok"].get<bool>());
+  // No row with that id left at all: the deletion is certain.
+  after.sources[0].data["records"] = json::array();
+  check = verify_person_request(res.plan, after);
+  CHECK(check["checks"][0]["result"] == "ok");
+  CHECK(check["ok"].get<bool>());
+}
