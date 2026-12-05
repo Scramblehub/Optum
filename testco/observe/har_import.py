@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from record import Pseudonymiser, har_to_records, load_key  # noqa: E402
+from recording_lock import append_line  # noqa: E402
 
 
 def main():
@@ -31,8 +32,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     counts = {}
     for r in records:
-        with open(os.path.join(a.out, r["tool"] + ".jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        append_line(os.path.join(a.out, r["tool"] + ".jsonl"), json.dumps(r, ensure_ascii=False))
         counts[r["tool"]] = counts.get(r["tool"], 0) + 1
     print(", ".join(f"{t}: {n}" for t, n in counts.items()) or "no requests to the named hosts")
 

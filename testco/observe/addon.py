@@ -23,6 +23,7 @@ import importlib  # noqa: E402
 import record  # noqa: E402
 importlib.reload(record)
 from record import Pseudonymiser, client_label, egress_tool, load_key, make_record  # noqa: E402
+from recording_lock import append_line  # noqa: E402
 
 DIR = os.environ.get("RECORDINGS_DIR", "/recordings")
 PSEUDO = Pseudonymiser(load_key(os.environ.get("PSEUDONYM_KEY_FILE", "/keys/pseudonym.key")))
@@ -50,8 +51,7 @@ class Recorder:
     def _write(tool, line):
         # Opened per write, not kept open: a recording deleted or moved while the proxy runs is
         # simply started again (a kept-open file would go on writing into the deleted one).
-        with open(os.path.join(DIR, f"{tool}.jsonl"), "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        append_line(os.path.join(DIR, f"{tool}.jsonl"), line)  # under the lock retention also takes
 
     def response(self, flow):
         req, resp = flow.request, flow.response
