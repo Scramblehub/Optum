@@ -10,6 +10,14 @@
 
 #include "optum/ir.hpp"
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+
 namespace optum {
 namespace {
 
@@ -167,6 +175,19 @@ AuditCheck audit_verify(const std::filesystem::path& log) {
 
 json audit_append(const std::filesystem::path& log, const std::string& actor, const std::string& action,
                   const std::string& subject, const json& detail, const std::string& at) {
+  if (log.has_parent_path()) std::filesystem::create_directories(log.parent_path());
+  // One writer at a time: the log is locked from verifying its head to the new entry being on disk, so two
+  // processes can't both append after the same head and fork the chain.
+  const int fd = ::open(log.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) throw IrError(log.string() + ": cannot open for writing (" + std::strerror(errno) + ")");
+  struct Closer {
+    int fd;
+    ~Closer() {
+      if (fd >= 0) ::close(fd);  // the lock goes with it
+    }
+  } closer{fd};
+  while (::flock(fd, LOCK_EX) != 0)
+    if (errno != EINTR) throw IrError(log.string() + ": cannot lock (" + std::strerror(errno) + ")");
   const AuditCheck c = audit_verify(log);
   if (!c.ok) throw IrError(log.string() + ": the audit log is broken (" + c.problem + "); not appending to it");
   json e = {{"seq", static_cast<long long>(c.entries + 1)},
@@ -177,10 +198,32 @@ json audit_append(const std::filesystem::path& log, const std::string& actor, co
             {"detail", detail},
             {"prev", c.head}};
   e["hash"] = entry_hash(e);
-  if (log.has_parent_path()) std::filesystem::create_directories(log.parent_path());
-  std::ofstream out(log, std::ios::app);
-  if (!out) throw IrError(log.string() + ": cannot write");
-  out << e.dump() << "\n";
+  // The whole line, then fsync: success is returned only once the entry is durable. A failure part-way
+  // (a full disk, a quota) is undone back to the old length, so the chain stays verifiable, and thrown.
+  struct stat st{};
+  if (::fstat(fd, &st) != 0) throw IrError(log.string() + ": cannot read its size (" + std::strerror(errno) + ")");
+  const off_t before = st.st_size;
+  const std::string text = e.dump() + "\n";
+  std::size_t done = 0;
+  std::string failed;
+  while (done < text.size()) {
+    const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      failed = n < 0 ? std::strerror(errno) : "nothing written";
+      break;
+    }
+    done += static_cast<std::size_t>(n);
+  }
+  if (failed.empty() && ::fsync(fd) != 0) failed = std::string("fsync: ") + std::strerror(errno);
+  if (!failed.empty()) {
+    if (::ftruncate(fd, before) != 0)
+      throw IrError(log.string() + ": the entry couldn't be written (" + failed + "), and cutting the partial line failed too: verify the log");
+    throw IrError(log.string() + ": the entry couldn't be written (" + failed + "); nothing was appended");
+  }
+  const int fdc = closer.fd;
+  closer.fd = -1;
+  if (::close(fdc) != 0) throw IrError(log.string() + ": closing after the write failed (" + std::strerror(errno) + ")");
   return e;
 }
 
