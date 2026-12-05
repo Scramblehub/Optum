@@ -61,6 +61,41 @@ async function relay() {
   } catch (e) { /* never in the way */ }
 }
 
+// "0.10.1" > "0.9.3": numbers compared part by part.
+function newer(a, b) {
+  const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+
+// New versions: asked once; when yes, the site's latest.json is read (a public file, nothing sent with it).
+async function renderUpdates() {
+  $("#version").textContent = state.version ? `Version ${state.version}.` : "";
+  const asked = state.updates === true || state.updates === false;
+  $("#updates-ask").hidden = !state.updates_possible || asked;
+  const s = $("#updates-setting");
+  s.replaceChildren();
+  if (state.updates_possible && asked) {
+    s.append(document.createTextNode(state.updates ? " New-version check: on. " : " New-version check: off. "));
+    const a = Object.assign(document.createElement("a"), { href: "#", textContent: state.updates ? "Turn it off" : "Turn it on" });
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      json("/api/updates", { method: "POST", body: { check: !state.updates } }).then((s2) => { state = s2; renderUpdates(); }, showError);
+    });
+    s.append(a);
+  }
+  $("#update").hidden = true;
+  if (!state.update_url) return;
+  try {
+    const r = await fetch(state.update_url, { cache: "no-store" });
+    const latest = await r.json();
+    if (!latest || !newer(latest.version, state.version)) return;
+    const notes = Array.isArray(latest.notes) && latest.notes.length ? " What's new: " + latest.notes.join(" ") : "";
+    $("#update-text").textContent = `Optum Audit ${latest.version} is out (you have ${state.version}).${notes}`;
+    $("#update").hidden = false;
+  } catch (e) { /* offline, or the site unreachable: say nothing */ }
+}
+
 function renderConsent() {
   const asked = state.telemetry !== null && state.telemetry !== undefined;
   $("#consent").hidden = asked;
@@ -250,7 +285,14 @@ addEventListener("DOMContentLoaded", async () => {
     return;
   }
   renderConsent();
+  renderUpdates();
   relay();
+  for (const [id, yes] of [["#updates-yes", true], ["#updates-no", false]])
+    $(id).addEventListener("click", (e) => busy(e.target, async () => {
+      state = await json("/api/updates", { method: "POST", body: { check: yes } });
+      renderUpdates();
+    }));
+  $("#update-get").addEventListener("click", (e) => busy(e.target, () => json("/api/open-download", { method: "POST", body: {} })));
   // Back to the window: your AI may have suggested something meanwhile.
   addEventListener("focus", async () => {
     if ($("#review") && !$("#review").hidden) {

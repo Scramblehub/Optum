@@ -1,0 +1,4 @@
+Optum Audit opens in its own window, not a browser tab (Linux and Windows).
+On Linux, ./install.sh puts it in your app launcher.
+Your own AI can help sort your tools (optum-audit mcp): it suggests, you decide.
+It can tell you when a new version is out, if you say yes.
