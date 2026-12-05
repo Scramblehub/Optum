@@ -35,11 +35,39 @@
     <p id="error" class="error" role="alert" hidden></p>
 
    <!-- Dashboard: the numbers so far, in one place -->
-   <section class="view" data-view="dashboard" hidden>
+   <section class="view dash" data-view="dashboard" hidden>
     <h1>Dashboard</h1>
     <p class="lead" id="dash-lead"></p>
     <div class="tiles" id="dash-tiles"></div>
-    <div class="next"><button type="button" class="primary" id="dash-go">Start your audit</button></div>
+    <div id="dash-body" hidden>
+     <div class="dash-row">
+      <div class="panel chart-panel">
+       <h2>Hours a week on your tools</h2>
+       <p class="small" id="dash-chart-note"></p>
+       <div class="chart" id="dash-chart"></div>
+       <details class="table-view">
+        <summary>Show as a table</summary>
+        <table id="dash-weeks"><thead><tr><th>Week starting</th><th class="num">Hours</th></tr></thead><tbody></tbody></table>
+       </details>
+      </div>
+      <div class="panel attention" id="dash-attention-panel" hidden>
+       <h2>Needs your attention</h2>
+       <ul id="dash-attention"></ul>
+      </div>
+     </div>
+     <div class="panel tools-panel">
+      <h2>Your tools <span class="small" id="dash-tools-note"></span></h2>
+      <div class="table-wrap">
+       <table class="dash-tools" id="dash-tools">
+        <thead><tr><th>Tool</th><th>Use, week by week</th><th class="num">Hours</th><th>Last used</th><th class="num price">A month</th>
+          <th class="num price">Per hour of use</th><th class="price">Optum says</th></tr></thead>
+        <tbody></tbody>
+       </table>
+      </div>
+     </div>
+    </div>
+    <div class="tooltip" id="dash-tip" role="status" hidden></div>
+    <div class="next" id="dash-start"><button type="button" class="primary" id="dash-go">Start your audit</button></div>
    </section>
 
    <!-- Workshop: Audit, the guided steps -->

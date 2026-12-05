@@ -56,35 +56,218 @@ function money(x, cur) {
   catch (e) { return String(Math.round(x)); }
 }
 
-// The numbers so far. Starts with the Audit's; fills in as the Workshop produces more.
-function renderDashboard() {
-  const tools = state.tools || [], included = tools.filter((t) => t.decision === "include");
-  const used = tools.filter((t) => t.used && !t.added).length, idle = tools.filter((t) => !t.used && !t.added).length;
-  const rep = state.report && typeof state.report === "object" ? state.report : null;
-  const tiles = [
-    ["Tools found", state.scanned ? String(tools.filter((t) => !t.added).length) : "–", state.scanned ? `${used} in use, ${idle} only visited or idle` : "not looked yet"],
-    ["In your audit", String(included.length), `${tools.filter((t) => t.decision === "exclude").length} skipped, ${tools.filter((t) => t.decision === "personal").length} personal`],
-    ["Statements", String((state.statements || []).length), (state.statements || []).length ? "prices from your own statements" : "add one for prices and savings"],
-  ];
-  const f = rep && rep.figures;
-  if (f && f.monthly_spend) tiles.push(["You pay a month", money(f.monthly_spend, f.currency), "for the tools in your audit, from your statements"]);
-  if (f && f.saving_monthly) tiles.push(["Save by cancelling or merging", money(f.saving_monthly, f.currency) + " a month", "each tool counted once"]);
-  if (f && f.build_saving_monthly) tiles.push(["Save by building", money(f.build_saving_monthly, f.currency) + " a month", "before your own hosting and time"]);
+// ---------------------------------------------------------------------------- the dashboard
+
+// What Optum knows so far. The joins and sums are made in C++ (/api/dashboard); this only draws them.
+const ACTION_WORDS = { cancel: "Cancel it", consolidate: "Merge it into another", build: "Build your own", keep: "Keep it", decide: "Your call" };
+const SVGNS = "http://www.w3.org/2000/svg";
+let dash = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function hoursText(h) {
+  if (!h) return "none";
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
+  return `${h < 10 ? h.toFixed(1) : Math.round(h).toLocaleString()} h`;
+}
+function day(iso, withYear) {
+  if (!iso) return "–";
+  const o = { day: "numeric", month: "short", timeZone: "UTC" };
+  if (withYear) o.year = "numeric";
+  return new Date(iso.slice(0, 10) + "T00:00:00Z").toLocaleDateString(undefined, o);
+}
+function moneyCents(x, cur) {
+  try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "GBP", maximumFractionDigits: x < 10 ? 2 : 0 }).format(x); }
+  catch (e) { return x.toFixed(2); }
+}
+// A round step for an axis reaching max: 1, 2 or 5 times a power of ten, about four ticks.
+function niceStep(max) {
+  const raw = Math.max(max, 0.5) / 4, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw);
+}
+// A bar: square on the baseline, 4px rounded at its end.
+function barPath(x, y, w, h) {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+async function renderDashboard() {
+  $("#dash-start").hidden = !!state.scanned;  // the sidebar's Audit does it once there's something to show
+  const body = $("#dash-body");
+  if (!state.scanned) {
+    $("#dash-lead").textContent = "Nothing here yet: start your audit, and what Optum finds will show up here.";
+    $("#dash-tiles").replaceChildren();
+    body.hidden = true;
+    return;
+  }
+  try { dash = await json("/api/dashboard"); } catch (e) { showError(e); return; }
+  const d = dash, m = d.money, cur = m && m.currency;
+  $("#dash-lead").textContent = m ? "Your use, what it costs, and what to do about it." : "Your use so far. Add a statement to your audit for costs and savings.";
+
+  // The figures. Savings lead when there's a report; time on your tools when there isn't.
+  const tiles = [];
+  if (m) {
+    const all = (m.saving_monthly || 0) + (m.build_saving_monthly || 0);
+    tiles.push(["You could save", money(all, cur) + " a month",
+      `${money(m.saving_monthly || 0, cur)} by cancelling or merging, ${money(m.build_saving_monthly || 0, cur)} more by building your own`, true]);
+    tiles.push(["You pay a month", money(m.monthly_spend, cur), `for the ${d.counts.included === 1 ? "tool" : d.counts.included + " tools"} in your audit`]);
+  }
+  tiles.push(["Time on your tools", hoursText(d.hours), `on ${d.active_days} days in the last ${d.weeks.length} weeks`, !m]);
+  tiles.push(["In your audit", d.counts.included === 1 ? "1 tool" : `${d.counts.included} tools`, `${d.counts.found} found · ${d.counts.skipped} skipped · ${d.counts.personal} personal`]);
   const box = $("#dash-tiles");
   box.replaceChildren();
-  for (const [label, value, sub] of tiles) {
-    const d = document.createElement("div");
-    d.className = "tile";
-    const v = document.createElement("strong"), l = document.createElement("span"), s = document.createElement("small");
-    v.textContent = value; l.textContent = label; s.textContent = sub;
-    d.append(l, v, s);
-    box.append(d);
+  for (const [label, value, sub, hero] of tiles) {
+    const t = el("div", hero ? "tile hero" : "tile");
+    t.append(el("span", "", label), el("strong", "", value), el("small", "", sub));
+    box.append(t);
   }
-  $("#dash-lead").textContent = state.scanned
-    ? "What Optum knows so far, from your audit. Findings, plans and savings measured after a change will join it here."
-    : "Nothing here yet: start your audit, and what Optum finds will show up here.";
-  $("#dash-go").textContent = state.scanned ? "Back to your audit" : "Start your audit";
+  body.hidden = false;
+  renderAttention(d);
+  renderWeekChart(d);
+  renderToolTable(d);
 }
+
+function renderAttention(d) {
+  const ul = $("#dash-attention"), cur = d.money && d.money.currency;
+  ul.replaceChildren();
+  const action = (label, step) => {
+    const b = el("button", "", label);
+    b.type = "button";
+    b.addEventListener("click", () => { go("audit"); if (step === "review") renderTools(); show(step); });
+    return b;
+  };
+  for (const a of d.attention) {
+    const li = el("li");
+    let text = "", btn = null;
+    if (a.kind === "cancel_before") {
+      text = `Cancel ${a.vendor} before ${day(a.date)}: it renews then, at ${money(a.monthly, cur)} a month, and you don't use it.`;
+      btn = action("Your report", "results");
+    } else if (a.kind === "cancel") {
+      text = `${a.vendor} isn't used: cancelling it saves ${money(a.monthly, cur)} a month.` + (a.date ? ` It renews ${day(a.date)}.` : "");
+      btn = action("Your report", "results");
+    } else if (a.kind === "paid_unused") {
+      text = `${a.vendor} costs ${money(a.monthly, cur)} a month, and you used it for under an hour in ${d.weeks.length} weeks.`;
+    } else if (a.kind === "undecided") {
+      text = a.count === 1 ? "1 tool is waiting for you to include it or not." : `${a.count} tools are waiting for you to include them or not.`;
+      btn = action("Decide", "review");
+    } else if (a.kind === "no_prices") {
+      text = "Add a bank or card statement to see what each tool costs, and what you'd save.";
+      btn = action("Add a statement", "costs");
+    } else continue;
+    li.append(el("span", "", text));
+    if (btn) li.append(btn);
+    ul.append(li);
+  }
+  $("#dash-attention-panel").hidden = !ul.children.length;
+}
+
+function renderWeekChart(d) {
+  const box = $("#dash-chart"), tip = $("#dash-tip");
+  box.replaceChildren();
+  const n = d.weeks.length, W = Math.max(280, box.clientWidth || 560), H = 170;
+  const pad = { l: 44, r: 8, t: 10, b: 28 }, pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const max = Math.max(...d.weekly_hours, 0), step = niceStep(max), top = Math.max(step, Math.ceil(max / step) * step);
+  const y = (v) => pad.t + ph - (v / top) * ph, band = pw / n, bw = Math.min(24, band - 2);
+  const s = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `Hours a week on your tools, ${n} weeks: ${hoursText(d.hours)} in all. The table below has each week.` });
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    s.append(svg("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "axis" : "grid" }));
+    const t = svg("text", { x: pad.l - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" });
+    t.textContent = Number.isInteger(v) ? `${v} h` : `${v.toFixed(1)} h`;
+    s.append(t);
+  }
+  const every = Math.ceil(n / Math.max(1, Math.floor(pw / 70)));  // as many dates as fit
+  const first = d.tools.filter((t) => t.hours > 0);
+  d.weekly_hours.forEach((h, i) => {
+    const x = pad.l + i * band + (band - bw) / 2;
+    const bar = svg("path", { d: barPath(x, y(h), bw, Math.max(0, y(0) - y(h))), class: "bar" });
+    s.append(bar);
+    if (i % every === 0) {
+      const t = svg("text", { x: x + bw / 2, y: H - 8, "text-anchor": "middle", class: "tick" });
+      t.textContent = day(d.weeks[i]);
+      s.append(t);
+    }
+    // The whole column is the target, bigger than the bar; the same readout on keyboard focus.
+    const hit = svg("rect", { x: pad.l + i * band, y: pad.t, width: band, height: ph, class: "hit", tabindex: 0 });
+    const showTip = () => {
+      bar.classList.add("on");
+      tip.replaceChildren(el("strong", "", hoursText(h)), el("span", "", ` in the week of ${day(d.weeks[i], true)}`));
+      const most = first.map((t) => [t.vendor, t.weekly_hours[i]]).filter((p) => p[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      for (const [v, hh] of most) tip.append(el("div", "tip-row", `${v}: ${hoursText(hh)}`));
+      tip.hidden = false;
+      const r = hit.getBoundingClientRect(), host = box.getBoundingClientRect();
+      tip.style.left = `${Math.min(window.innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2) + window.scrollX}px`;
+      tip.style.top = `${host.top + window.scrollY + y(h) - tip.offsetHeight - 10}px`;
+    };
+    const hideTip = () => { bar.classList.remove("on"); tip.hidden = true; };
+    hit.addEventListener("pointerenter", showTip);
+    hit.addEventListener("focus", showTip);
+    hit.addEventListener("pointerleave", hideTip);
+    hit.addEventListener("blur", hideTip);
+    s.append(hit);
+  });
+  box.append(s);
+  $("#dash-chart-note").textContent =
+    `From your browser history, ${day(d.weeks[0])} to ${day(d.as_of, true)}.`;
+  const tb = $("#dash-weeks tbody");
+  tb.replaceChildren();
+  d.weekly_hours.forEach((h, i) => {
+    const tr = el("tr");
+    tr.append(el("td", "", day(d.weeks[i], true)), el("td", "num", hoursText(h)));
+    tb.append(tr);
+  });
+}
+
+// Each tool's weeks on one scale, so a small bar means little use, not a small chart.
+function sparkline(t, top) {
+  const n = t.weekly_hours.length, W = 104, H = 26, band = W / n, bw = Math.max(2, band - 2);
+  const s = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: "spark", role: "img",
+    "aria-label": `${t.vendor}: ${hoursText(t.hours)} in ${n} weeks` });
+  s.append(svg("line", { x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5, class: "axis" }));
+  t.weekly_hours.forEach((h, i) => {
+    if (h <= 0) return;
+    const bh = Math.max(1.5, (h / top) * (H - 2));
+    s.append(svg("path", { d: barPath(i * band + (band - bw) / 2, H - bh, bw, bh), class: "bar" }));
+  });
+  return s;
+}
+
+function renderToolTable(d) {
+  const tb = $("#dash-tools tbody"), cur = d.money && d.money.currency;
+  tb.replaceChildren();
+  $("#dash-tools").classList.toggle("no-prices", !d.money);
+  const top = Math.max(0.5, ...d.tools.flatMap((t) => t.weekly_hours));
+  for (const t of d.tools) {
+    const tr = el("tr");
+    const name = el("td", "tool-name");
+    name.append(el("strong", "", t.vendor));
+    if (t.added) name.append(el("small", "", "added by you"));
+    else if (!t.decision) name.append(el("small", "", "not decided yet"));
+    const spark = el("td");
+    if (t.added) spark.append(el("span", "small", "not in your history"));
+    else spark.append(sparkline(t, top));
+    const per = t.per_hour != null ? moneyCents(t.per_hour, cur) : t.monthly && !t.added ? "barely used" : "";
+    tr.append(name, spark, el("td", "num", t.added ? "" : hoursText(t.hours)), el("td", "", t.last_used ? day(t.last_used) : ""),
+      el("td", "num price", t.monthly != null ? money(t.monthly, cur) : ""), el("td", "num price", per),
+      el("td", "price" + (t.action ? " verdict " + t.action : ""), t.action ? ACTION_WORDS[t.action] || t.action : ""));
+    tb.append(tr);
+  }
+  $("#dash-tools-note").textContent = d.money ? `· costs from your report of ${day(d.report_stamp, true)}` : "";
+}
+
+window.addEventListener("resize", () => {
+  clearTimeout(window.__dashResize);
+  window.__dashResize = setTimeout(() => { if (dash && !$("#dash-body").hidden && !document.querySelector('[data-view="dashboard"]').hidden) renderWeekChart(dash); }, 150);
+});
 
 function renderSettings() {
   $("#data-dir").textContent = state.data_dir || "";

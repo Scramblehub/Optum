@@ -187,6 +187,19 @@ with tempfile.TemporaryDirectory() as d:
             check(gone not in texts, f"{gone}: not in any file (unknown merchant, personal, or skipped)")
         check("not the limit" in texts and "applications-log.csv" in texts, "the brief, with its limits section and the log it points to")
         check(c.req("GET", "/api/file?name=../state.json")[0] == 404 and c.req("GET", "/api/file?name=state.json")[0] == 404, "only the report's files")
+
+        # The dashboard: use by week from the scan, joined with the report's prices; personal and skipped never shown.
+        check(c.req("GET", "/api/dashboard", token=False)[0] == 403, "the dashboard needs the token")
+        st, dash = c.j("GET", "/api/dashboard")
+        rows = {t["vendor"]: t for t in dash.get("tools", [])} if st == 200 else {}
+        check(st == 200 and len(dash.get("weeks", [])) == 13 == len(dash.get("weekly_hours", [])), f"the dashboard: 13 weeks: {str(dash)[:300]}")
+        check({"HubSpot", "Calendly", "QuickBooks"} <= set(rows) and "OpenAI" not in rows and "Salesforce" not in rows,
+              f"the tools shown, not the personal or skipped ones: {sorted(rows)}")
+        hs = rows.get("HubSpot", {})
+        check(hs.get("monthly") == 45 and hs.get("action") and abs(sum(hs.get("weekly_hours", [])) - hs.get("hours", -1)) < 0.05 and hs.get("hours", 0) > 0,
+              f"HubSpot: its price and verdict from the report, its weeks add up: {hs}")
+        check(dash.get("money", {}).get("monthly_spend", 0) > 0 and dash.get("report_stamp") == rep.get("stamp"), f"the report's figures: {dash.get('money')}")
+        check("hubspot.com" not in json.dumps(dash) and "chatgpt" not in json.dumps(dash), "no address in the dashboard")
     finally:
         p.terminate()
         p.wait(timeout=10)
