@@ -1,5 +1,7 @@
 #include "optum/person.hpp"
 
+#include <optional>
+
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -242,13 +244,49 @@ void check_rules(const json& rules) {
   }
 }
 
+// Each source record by the name the linker gives it (link.cpp): its id; "#<n>" for a record without
+// one; and "<id>#<n>" for a later record repeating an id already seen in the tool, n its position. The
+// same rule here, so a duplicate's export is its own row, never the last one with that id.
 std::map<std::string, const json*> records_by_ref(const std::vector<LinkSource>& sources) {
   std::map<std::string, const json*> out;
-  for (const auto& s : sources)
-    if (s.data.contains("records"))
-      for (const auto& r : s.data["records"])
-        if (r.contains("id")) out[ref(s.data["tool"].get<std::string>(), r["id"])] = &r;
+  for (const auto& s : sources) {
+    if (!s.data.contains("records")) continue;
+    const std::string tool = s.data["tool"].get<std::string>();
+    std::set<std::string> seen;
+    std::size_t n = 0;
+    for (const auto& r : s.data["records"]) {
+      ++n;
+      std::string name = r.contains("id") ? id_text(r["id"]) : std::string();
+      if (name.empty() || name == "null") name = "#" + std::to_string(n);
+      if (!seen.insert(name).second) name += "#" + std::to_string(n);
+      out[ref(tool, json(name))] = &r;
+      if (r.contains("id") && name == id_text(r["id"])) out[ref(tool, r["id"])] = &r;  // a numeric id by its own value too
+    }
+  }
   return out;
+}
+
+// How many records in each tool carry each raw id ("" for none): a duplicated id can't name one row.
+std::map<std::string, std::map<std::string, long long>> id_counts(const std::vector<LinkSource>& sources) {
+  std::map<std::string, std::map<std::string, long long>> out;
+  for (const auto& s : sources) {
+    if (!s.data.contains("records")) continue;
+    auto& c = out[s.data["tool"].get<std::string>()];
+    for (const auto& r : s.data["records"]) {
+      const std::string t = r.contains("id") ? id_text(r["id"]) : std::string();
+      ++c[t == "null" ? std::string() : t];
+    }
+  }
+  return out;
+}
+
+// "<base>#<digits>": the base, if the name has that shape.
+std::optional<std::string> positional_base(const std::string& name) {
+  const auto h = name.rfind('#');
+  if (h == std::string::npos || h + 1 >= name.size()) return std::nullopt;
+  for (std::size_t i = h + 1; i < name.size(); ++i)
+    if (!std::isdigit(static_cast<unsigned char>(name[i]))) return std::nullopt;
+  return name.substr(0, h);
 }
 
 }  // namespace
@@ -258,6 +296,7 @@ PersonResult build_person_request(const PersonInputs& in) {
   const auto wanted = request_keys(in);
   const auto found = find_person(in, wanted);
   const auto by_ref = records_by_ref(in.sources);
+  const auto counts = id_counts(in.sources);
 
   ojson records = ojson::array(), warnings = ojson::array(), exported = ojson::array(), asked = ojson::array();
   ojson not_theirs = ojson::array(), ids = ojson::object();
@@ -278,6 +317,15 @@ PersonResult build_person_request(const PersonInputs& in) {
       f.how += "; a person decided it's theirs";
     }
     ojson r = {{"tool", f.tool}, {"id", plan_id_of(f.id)}, {"found", f.how}};
+    {
+      // Its id is shared with another row in the tool (or it has none): rows can't be told apart by id,
+      // so verifying it later is by hand (the rows' positions move as rows are deleted).
+      const std::string name = id_text(f.id);
+      const auto base = positional_base(name);
+      const auto& c = counts.count(f.tool) ? counts.at(f.tool) : std::map<std::string, long long>{};
+      auto count_of = [&](const std::string& k) { return c.count(k) ? c.at(k) : 0LL; };
+      if (count_of(name) > 1 || (base && count_of(*base) >= 1 && count_of(name) == 0)) r["duplicate_id"] = true;
+    }
     const json& rule = rule_for(in.rules, f.tool);
     if (f.ask) {
       r["action"] = "ask";
@@ -355,6 +403,7 @@ ojson verify_person_request(const ojson& plan_in, const PersonInputs& in, const 
     for (auto& r : plan["decided_not_theirs"]) untoken(r);
   const auto wanted = request_keys(in);
   const auto by_ref = records_by_ref(in.sources);
+  const auto counts = id_counts(in.sources);
   std::set<std::string> tools;
   for (const auto& s : in.sources) tools.insert(s.data["tool"].get<std::string>());
   ojson checks = ojson::array();
@@ -369,9 +418,23 @@ ojson verify_person_request(const ojson& plan_in, const PersonInputs& in, const 
     const auto it = by_ref.find(rr);
     const bool present = it != by_ref.end();
     std::string result, detail;
+    // An id that names more than one row, then or now, can't say which row is which: "ok" only when no row
+    // with it is left (a deletion done); anything else is checked by hand, never assumed.
+    const std::string name = id_text(r["id"]);
+    const auto base = positional_base(name);
+    const auto& tc = counts.count(tool) ? counts.at(tool) : std::map<std::string, long long>{};
+    auto count_of = [&](const std::string& k) { return tc.count(k) ? tc.at(k) : 0LL; };
+    const long long same_id = count_of(name) + (base ? count_of(*base) : 0);
+    const bool ambiguous = r.value("duplicate_id", false) || count_of(name) > 1 || (base && count_of(*base) >= 1 && count_of(name) == 0);
     if (!tools.count(tool)) {
       result = "not checked";
       detail = "no export of " + tool + " given";
+    } else if (action != "ask" && ambiguous && !(action == "delete" && same_id == 0)) {
+      result = "failed";
+      detail = "its id is shared with other rows in " + tool + ", so they can't be told apart by id: check this record by hand";
+    } else if (action == "delete" && ambiguous && same_id == 0) {
+      result = "ok";
+      detail = "gone: no row with its id is left";
     } else if (action == "ask") {
       result = "undecided";
       detail = "a person has yet to decide";
