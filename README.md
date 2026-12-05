@@ -14,7 +14,7 @@ Optum is offered as Solo (one person or a small business), Teams, Overhaul (the 
 
 ## Where it stands (December 2026)
 
-- **Optum Audit 0.3.0 is in beta** for Windows and Linux; macOS comes next. It opens as one app with a sidebar: a Dashboard, the Workshop (the Audit) and the Suite.
+- **Optum Audit 0.3.1 is in beta** for Windows and Linux; macOS comes next. It opens as one app with a sidebar: a Dashboard, the Workshop (the Audit) and the Suite.
   - Downloads are on [optumssc.com](https://optumssc.com#download). They're unsigned for now, and each README says how to open them.
   - Usage data is opt-in, and anonymous. See [telemetry/README.md](telemetry/README.md) for exactly what's sent.
 - **Optum is becoming a desktop application,** in two parts: Workshop and Suite. The Audit already opens in its own window instead of a browser tab. The plan, phase by phase, is in [docs/plans/desktop-app.md](docs/plans/desktop-app.md).

@@ -33,6 +33,20 @@
   <div class="content">
   <main class="wrap">
     <p id="error" class="error" role="alert" hidden></p>
+    <!-- New versions: above every view, so it's seen wherever Optum opens -->
+      <div id="update" class="panel update" hidden>
+        <p id="update-text"></p>
+        <button type="button" id="update-get">Get the new version</button>
+      </div>
+      <div id="updates-ask" class="panel consent" hidden>
+        <h2>Tell you when there's a new version?</h2>
+        <p>Optum is in beta and gets fixes often. If you agree, each time it starts it checks optumssc.com for a newer version and tells
+          you. Nothing about you or this computer is sent: it only reads a public file.</p>
+        <div class="row">
+          <button type="button" id="updates-yes">Yes, tell me</button>
+          <button type="button" id="updates-no">No thanks</button>
+        </div>
+      </div>
 
    <!-- Dashboard: the numbers so far, in one place -->
    <section class="view dash" data-view="dashboard" hidden>
@@ -84,19 +98,6 @@
       <h1>Find the software you pay for</h1>
       <p class="lead">Optum looks at this computer to find the tools you use, so you don't have to remember them all. You decide what
         goes into your audit. Your history, statements and reports stay on this computer.</p>
-      <div id="update" class="panel update" hidden>
-        <p id="update-text"></p>
-        <button type="button" id="update-get">Get the new version</button>
-      </div>
-      <div id="updates-ask" class="panel consent" hidden>
-        <h2>Tell you when there's a new version?</h2>
-        <p>Optum is in beta and gets fixes often. If you agree, each time it starts it checks optumssc.com for a newer version and tells
-          you. Nothing about you or this computer is sent: it only reads a public file.</p>
-        <div class="row">
-          <button type="button" id="updates-yes">Yes, tell me</button>
-          <button type="button" id="updates-no">No thanks</button>
-        </div>
-      </div>
       <div id="consent" class="panel consent" hidden>
         <h2>Help us improve the beta?</h2>
         <p>This is a test version. If you agree, Optum sends us anonymous usage data, only to fix problems and improve it:</p>
