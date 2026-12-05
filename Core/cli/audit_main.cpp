@@ -6,6 +6,13 @@
 #include <iostream>
 #include <string>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "optum/app.hpp"
 #include "optum/ir.hpp"
 
@@ -72,8 +79,11 @@ int main(int argc, char** argv) {
   } catch (const std::exception& e) {
     std::cerr << "optum-audit: " << e.what() << "\n";
 #ifdef _WIN32
-    std::cerr << "Press Enter to close.\n";
-    std::cin.get();  // started by a double-click: leave the message on screen
+    // A windowed program: started by a double-click there's no console to read it in, so a message box.
+    if (!GetStdHandle(STD_ERROR_HANDLE)) {
+      const std::string text = std::string("Optum Audit couldn't start:\n\n") + e.what();
+      MessageBoxA(nullptr, text.c_str(), "Optum Audit", MB_OK | MB_ICONERROR);
+    }
 #endif
     return 1;
   }

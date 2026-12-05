@@ -54,3 +54,7 @@
 	path = External_Libraries/cpp-httplib
 	url = https://github.com/yhirose/cpp-httplib.git
 	shallow = true
+[submodule "External_Libraries/webview"]
+	path = External_Libraries/webview
+	url = https://github.com/webview/webview.git
+	shallow = true
