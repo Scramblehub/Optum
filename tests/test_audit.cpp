@@ -104,3 +104,68 @@ TEST_CASE("audit: the test bench's approver works only on a declared test-bench 
   CHECK(audit_use_approval(bench, "stage1", "switch", 2, "h", "", true).granted);
   CHECK(audit_verify(bench).ok);
 }
+
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <csignal>
+#include <unistd.h>
+
+using nlohmann::json;
+
+TEST_CASE("audit: concurrent appends from several processes keep one chain", "[audit]") {
+  const fs::path log = fresh("concurrent");
+  audit_append(log, "setup", "start", "s", json::object());
+  constexpr int kProcs = 4, kEach = 25;
+  std::vector<pid_t> kids;
+  for (int p = 0; p < kProcs; ++p) {
+    const pid_t pid = fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+      int bad = 0;
+      for (int i = 0; i < kEach; ++i) {
+        try {
+          audit_append(log, "writer " + std::to_string(p), "write", "s", json{{"i", i}});
+        } catch (...) {
+          ++bad;
+        }
+      }
+      _exit(bad);
+    }
+    kids.push_back(pid);
+  }
+  for (const pid_t k : kids) {
+    int st = 0;
+    waitpid(k, &st, 0);
+    CHECK((WIFEXITED(st) && WEXITSTATUS(st) == 0));
+  }
+  const AuditCheck c = audit_verify(log);
+  CHECK(c.ok);
+  CHECK(c.entries == 1 + kProcs * kEach);
+}
+
+TEST_CASE("audit: a write that fails part-way throws and leaves the chain as it was", "[audit]") {
+  const fs::path log = fresh("failed_write");
+  audit_append(log, "setup", "start", "s", json::object());
+  const auto size_before = fs::file_size(log);
+  const pid_t pid = fork();
+  REQUIRE(pid >= 0);
+  if (pid == 0) {
+    // The disk "fills" a few bytes into the next entry.
+    std::signal(SIGXFSZ, SIG_IGN);
+    rlimit rl{static_cast<rlim_t>(size_before + 16), static_cast<rlim_t>(size_before + 16)};
+    setrlimit(RLIMIT_FSIZE, &rl);
+    try {
+      audit_append(log, "writer", "write", "s", json{{"big", std::string(4096, 'x')}});
+      _exit(1);  // it claimed success
+    } catch (const std::exception& e) {
+      _exit(std::string(e.what()).find("nothing was appended") != std::string::npos ? 0 : 2);
+    }
+  }
+  int st = 0;
+  waitpid(pid, &st, 0);
+  CHECK((WIFEXITED(st) && WEXITSTATUS(st) == 0));
+  const AuditCheck c = audit_verify(log);
+  CHECK(c.ok);
+  CHECK(c.entries == 1);
+  CHECK(fs::file_size(log) == size_before);
+}
