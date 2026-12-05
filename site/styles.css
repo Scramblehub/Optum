@@ -155,3 +155,13 @@ table.data th:first-child, table.data td:first-child { text-align: left; }
   .privacy img { width: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* The roadmap: one card a stage, the current one marked. */
+.roadmap { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.stage { background: var(--paper); border: 1px solid var(--line); border-left: 5px solid #b8c0cf; border-radius: var(--radius); padding: 22px 26px; }
+.stage.done { border-left-color: #13734a; }
+.stage.now { border-left-color: var(--blue); }
+.stage h2 { margin: 6px 0 10px; }
+.stage-tag { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.stage.done .stage-tag { color: #13734a; }
+.stage.now .stage-tag { color: var(--blue); }
