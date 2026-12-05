@@ -23,7 +23,7 @@ linux() {
     strip build/release-linux/Core/optum-audit'
   python3 tools/release/smoke.py build/release-linux/Core/optum-audit
   local d; d=$(mktemp -d)/optum-audit-$VERSION
-  mkdir -p "$d" && cp build/release-linux/Core/optum-audit "$d/" && cp tools/release/README-linux.txt "$d/README.txt"
+  mkdir -p "$d" && cp build/release-linux/Core/optum-audit "$d/" && cp tools/release/README-linux.txt "$d/README.txt" && cp tools/release/linux/install.sh tools/release/linux/optum-audit.png "$d/"
   tar -C "$(dirname "$d")" -czf "dist/optum-audit-$VERSION-linux-x86_64.tar.gz" "$(basename "$d")"
 }
 
