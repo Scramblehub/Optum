@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """optum serve: the builder's suite as a web app. Nothing without signing in; a wrong password
-refused, and too many of them lock the name out; a change only as JSON; the suite and its files; the
+refused, and too many of them lock the name out; a name no account can have refused without being
+logged; one address trying many names cut off, while others still sign in; a change only as JSON; the suite and its files; the
 mock back end enforcing the learned lifecycle; viewers can't do an admin's things; a change to the
 recordings rebuilds the suite (hot reload); signing out ends the session; the users file is 0600 and
 never holds a password.
@@ -36,9 +37,9 @@ class Client:
     def __init__(self, base):
         self.base, self.cookie = base, None
 
-    def call(self, method, path, body=None, content_type="application/json"):
+    def call(self, method, path, body=None, content_type="application/json", headers=None):
         data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
-        req = urllib.request.Request(self.base + path, method=method, data=data)
+        req = urllib.request.Request(self.base + path, method=method, data=data, headers=headers or {})
         if data is not None:
             req.add_header("Content-Type", content_type)
         if self.cookie:
@@ -123,6 +124,22 @@ with tempfile.TemporaryDirectory() as d:
             lock.call("POST", "/api/login", {"user": "vee", "password": "wrong"})
         assert lock.call("POST", "/api/login", {"user": "vee", "password": "viewer-password-123"})[0] == 429
 
+        # A name no account can have: refused, not hashed, never written to the log.
+        assert anon.call("POST", "/api/login", {"user": "x\nsigned in: admin (admin)", "password": "p"})[0] == 401
+        assert anon.call("POST", "/api/login", {"user": ["admin"], "password": "p"})[0] == 400
+        assert anon.call("POST", "/api/login", {"user": "admin", "password": "p" * 5000})[0] == 413, "a sign-in body is small"
+        assert anon.call("POST", "/api/login", {"user": "admin", "password": "p" * 2000})[0] == 400, "a password has a limit"
+
+        # One address trying many names is cut off, even for a real name and password; others still sign in.
+        spray = Client(base)
+        far = {"CF-Connecting-IP": "203.0.113.9"}
+        codes = [spray.call("POST", "/api/login", {"user": f"bad name {i}", "password": "p"}, headers=far)[0] for i in range(20)]
+        assert codes == [401] * 20, codes
+        assert spray.call("POST", "/api/login", {"user": "admin", "password": "admin-password-123"}, headers=far)[0] == 429
+        near = Client(base)
+        assert near.call("POST", "/api/login", {"user": "admin", "password": "admin-password-123"},
+                         headers={"CF-Connecting-IP": "198.51.100.4"})[0] == 200, "another address isn't held up"
+
         admin = Client(base)
         status, me, headers = admin.call("POST", "/api/login", {"user": "admin", "password": "admin-password-123"})
         assert status == 200 and me["role"] == "admin", me
@@ -175,4 +192,7 @@ with tempfile.TemporaryDirectory() as d:
     finally:
         server.terminate()
         server.wait(timeout=10)
+    log = server.stderr.read()
+    assert "sign-in failed for 'admin'" in log, f"a real name's failure is logged: {log[-500:]}"
+    assert "bad name" not in log and "for 'x" not in log, f"names no account can have aren't logged: {log[-500:]}"
 print("serve ok")
