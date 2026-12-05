@@ -48,6 +48,12 @@ Build outputs:
 ./build/debug/Core/optum-audit --no-open   # neither: prints the address
 ```
 
+`optum-audit mcp` lets the person's own AI (Claude Code, Claude Desktop or any MCP client) help with the intake. It sees the tools found as counts, never the history, and suggests include, skip or personal with a reason. The person accepts each suggestion in the app. Its calls are logged in the data folder.
+
+```sh
+claude mcp add optum-audit -- ~/.local/bin/optum-audit mcp
+```
+
 Its data lives in `~/.local/share/optum-audit` (or `%APPDATA%\Optum Audit` on Windows). Nothing leaves the computer unless the person agrees to send anonymous usage data.
 
 **Release builds** come from `tools/release/build.sh all`, run in the lab VM ([tools/lab/lab.sh](tools/lab/lab.sh)):

@@ -123,6 +123,28 @@ function renderTools() {
       ask.append(b);
     }
     li.append(h, ask, meta);
+    // The person's own AI's suggestion (optum-audit mcp): shown with its reason; only the person decides.
+    const p = t.proposal;
+    if (p && p.decision !== t.decision) {
+      const words = { include: "include it", exclude: "skip it", personal: "mark it personal" };
+      const ai = document.createElement("div");
+      ai.className = "ai-suggestion";
+      ai.textContent = `Your AI suggests: ${words[p.decision] || p.decision}. ${p.reason || ""}` + (t.sensitive ? " (This one involves money, people or security: worth a second look.)" : "");
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.textContent = "Accept";
+      ok.addEventListener("click", () => busy(ok, async () => {
+        state = await json("/api/decide", { method: "POST", body: { vendor: t.vendor, decision: p.decision, by: "ai" } });
+        renderTools();
+      }));
+      ai.append(" ", ok);
+      li.append(ai);
+    } else if (t.decided_by) {
+      const by = document.createElement("div");
+      by.className = "ai-suggestion done";
+      by.textContent = "Decided by " + t.decided_by + ".";
+      li.append(by);
+    }
     list.append(li);
   }
   const decided = tools.filter((t) => t.decision).length, included = tools.filter((t) => t.decision === "include").length;
@@ -229,6 +251,13 @@ addEventListener("DOMContentLoaded", async () => {
   }
   renderConsent();
   relay();
+  // Back to the window: your AI may have suggested something meanwhile.
+  addEventListener("focus", async () => {
+    if ($("#review") && !$("#review").hidden) {
+      state = await json("/api/state").catch(() => state);
+      renderTools();
+    }
+  });
   for (const [id, yes] of [["#consent-yes", true], ["#consent-no", false]])
     $(id).addEventListener("click", (e) => busy(e.target, async () => {
       state = await json("/api/telemetry", { method: "POST", body: { consent: yes } });

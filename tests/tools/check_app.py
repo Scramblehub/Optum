@@ -6,6 +6,9 @@ apps, and driven as its page drives it:
 - the page and its script are served, with a strict content security policy;
 - scan finds the tools; include, skip and personal are kept, and survive a restart; a tool added by
   name (in the catalog or not) is included;
+- the person's own AI (optum-audit mcp): it sees the tools as counts (no address), its suggestions need
+  a known tool and a reason, are shown in the app and applied only when the person accepts, and say so;
+  every call it makes is logged in the data folder;
 - a statement's name can't leave the statements folder; a file that isn't a CSV is refused;
 - the report includes only what was included: the skipped and personal tools, and every merchant on
   the statement that isn't a known tool (groceries, streaming), are in none of the files;
@@ -110,6 +113,38 @@ with tempfile.TemporaryDirectory() as d:
         check(st == 200 and st2 == 200 and added.get("QuickBooks", {}).get("decision") == "include" and "Family Ledger Pro" in added,
               f"added by name, the catalog's spelling, included: {sorted(added)}")
         check(c.j("POST", "/api/add", {"name": "x" * 200})[0] == 400, "a name too long: refused")
+
+        # The person's own AI (optum-audit mcp, on the same data while the app runs): it sees counts, suggests
+        # with a reason, and never decides; the person accepts in the app, and the decision says so.
+        rpc = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+               {"jsonrpc": "2.0", "method": "notifications/initialized"},
+               {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_tools", "arguments": {}}},
+               {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "propose_decision", "arguments":
+                   {"vendor": "Salesforce", "decision": "include", "reason": "Your sales team signs in to it."}}},
+               {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "propose_decision", "arguments":
+                   {"vendor": "Not A Tool", "decision": "include", "reason": "x"}}},
+               {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "propose_decision", "arguments":
+                   {"vendor": "HubSpot", "decision": "include"}}}]
+        m = subprocess.run([os.path.join(os.path.dirname(OPTUM), "optum-audit"), "mcp", "--data", data],
+                           input="".join(json.dumps(x) + "\n" for x in rpc), capture_output=True, text=True, timeout=60)
+        replies = {r["id"]: r for r in map(json.loads, m.stdout.splitlines())}
+        listed = replies.get(2, {}).get("result", {}).get("content", [{}])[0].get("text", "")
+        check(set(replies) == {1, 2, 3, 4, 5} and "HubSpot" in listed and "app.hubspot.com/x" not in listed and "chatgpt.com/c" not in listed,
+              f"mcp: answered, the tools listed as counts, no address: {sorted(replies)} {listed[:200]}")
+        check(not replies.get(3, {}).get("result", {}).get("isError") and replies.get(4, {}).get("result", {}).get("isError")
+              and replies.get(5, {}).get("result", {}).get("isError"), "mcp: a suggestion taken; an unknown tool, or no reason, refused")
+        st, s = c.j("GET", "/api/state")
+        sf = next((t for t in s.get("tools", []) if t["vendor"] == "Salesforce"), {})
+        check(sf.get("decision") == "exclude" and sf.get("proposal", {}).get("decision") == "include" and "sales team" in sf["proposal"].get("reason", ""),
+              f"the suggestion is shown, not applied: {sf}")
+        st, s = c.j("POST", "/api/decide", {"vendor": "Salesforce", "decision": "include", "by": "ai"})
+        sf = next((t for t in s.get("tools", []) if t["vendor"] == "Salesforce"), {})
+        check(sf.get("decision") == "include" and "accepting your AI" in sf.get("decided_by", ""), f"accepted by the person, and recorded so: {sf}")
+        st, s = c.j("POST", "/api/decide", {"vendor": "Salesforce", "decision": "exclude"})
+        sf = next((t for t in s.get("tools", []) if t["vendor"] == "Salesforce"), {})
+        check("decided_by" not in sf, f"changed by hand after: the person's own decision: {sf}")
+        log = open(os.path.join(data, "ai-log.jsonl")).read().splitlines()
+        check(len(log) == 4 and all("tool" in json.loads(x) for x in log), f"every call the AI made, logged with the data: {len(log)}")
 
         csv = "Date,Description,Amount,Currency\n" + "".join(
             f"2026-{m}-0{k},{n},{a},GBP\n" for m in ("09", "10", "11") for k, (n, a) in enumerate((("HUBSPOT INC", 45), ("CALENDLY", 12), ("OPENAI *CHATGPT", 20),

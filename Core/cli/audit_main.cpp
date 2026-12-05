@@ -22,6 +22,7 @@ const char* kHelp =
     "Optum Audit: find the software you pay for, choose what counts, and get your report.\n"
     "\n"
     "Usage: optum-audit [--port N] [--browser] [--no-open] [--data FOLDER]\n"
+    "       optum-audit mcp [--data FOLDER]    for your own AI (an MCP server on stdio)\n"
     "\n"
     "Starting it opens its window (or your browser, where there's no system web view) at a page this\n"
     "computer serves (127.0.0.1 only). It reads your\n"
@@ -40,8 +41,13 @@ const char* kHelp =
 int main(int argc, char** argv) {
   optum::AppOptions opt;
   opt.version = OPTUM_AUDIT_VERSION;
+  bool mcp = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
+    if (i == 1 && a == "mcp") {
+      mcp = true;
+      continue;
+    }
     auto value = [&](const char* name) -> std::string {
       if (i + 1 >= argc) {
         std::cerr << "optum-audit: " << name << " needs a value\n";
@@ -75,6 +81,7 @@ int main(int argc, char** argv) {
     }
   }
   try {
+    if (mcp) return optum::run_audit_mcp(opt, std::cin, std::cout);
     return optum::run_app(opt);
   } catch (const std::exception& e) {
     std::cerr << "optum-audit: " << e.what() << "\n";

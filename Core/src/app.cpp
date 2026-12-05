@@ -65,6 +65,19 @@ std::string today() {
   return buf;
 }
 
+std::string now_iso() {  // UTC, to the second
+  const std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  gmtime_s(&tm, &t);
+#else
+  gmtime_r(&t, &tm);
+#endif
+  char buf[32];
+  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+  return buf;
+}
+
 std::string stamp_now() {
   const std::time_t t = std::time(nullptr);
   std::tm tm{};
@@ -222,21 +235,35 @@ class Store {
     return json();
   }
 
+  // The person's own AI's suggestions (optum-audit mcp writes them; only the person turns one into a decision).
+  json proposals() const { return read_json_file(dir_ / "ai-proposals.json", json::object()); }
+
   std::string decision(const std::string& v) const {
     const json& d = state_.value("decisions", json::object());
     return d.contains(v) ? d[v].get<std::string>() : "";
   }
 
-  // The tools to show: what was found, then what the person added.
+  // The tools to show: what was found, then what the person added. Each with the AI's suggestion, if any,
+  // and whether its category is sensitive (money, people, security): those are always the person's call.
   json tools() const {
     json out = json::array();
+    const json props = proposals();
+    const json& by = state_.value("decided_by", json::object());
+    static const std::set<std::string> kSensitive = {"payments", "payroll", "hr", "security", "accounting", "signatures"};
+    auto finish = [&](json t) {
+      const std::string v = t["vendor"].get<std::string>();
+      t["sensitive"] = kSensitive.count(t["category"].get<std::string>()) > 0;
+      if (props.contains(v) && props[v].is_object()) t["proposal"] = props[v];
+      if (by.contains(v)) t["decided_by"] = by[v];
+      return t;
+    };
     std::set<std::string> seen;
     for (const auto& d : detected_.value("detected", json::array())) {
       const std::string v = d.value("vendor", "");
       seen.insert(v);
       const bool website_only = d.contains("browser") && d["browser"].value("visits", 0) == 0 && !d.contains("installed");
-      out.push_back({{"vendor", v}, {"category", d.value("category", "")}, {"path", d.value("path", "decide")}, {"evidence", d.value("evidence", "")},
-                     {"used", d.value("used", false)}, {"website_only", website_only}, {"decision", decision(v)}, {"added", false}});
+      out.push_back(finish({{"vendor", v}, {"category", d.value("category", "")}, {"path", d.value("path", "decide")}, {"evidence", d.value("evidence", "")},
+                            {"used", d.value("used", false)}, {"website_only", website_only}, {"decision", decision(v)}, {"added", false}}));
     }
     for (const auto& a : state_.value("added", json::array())) {
       const std::string v = a.get<std::string>();
@@ -244,8 +271,8 @@ class Store {
       const json cv = vendor(v);
       const std::string cat = cv.is_object() ? cv.value("category", "") : "";
       const json cats = catalog_.value("categories", json::object());
-      out.push_back({{"vendor", v}, {"category", cat}, {"path", cats.contains(cat) ? cats[cat].value("path", "decide") : "decide"},
-                     {"evidence", ""}, {"used", true}, {"website_only", false}, {"decision", decision(v)}, {"added", true}});
+      out.push_back(finish({{"vendor", v}, {"category", cat}, {"path", cats.contains(cat) ? cats[cat].value("path", "decide") : "decide"},
+                            {"evidence", ""}, {"used", true}, {"website_only", false}, {"decision", decision(v)}, {"added", true}}));
     }
     return out;
   }
@@ -294,14 +321,112 @@ fs::path default_app_data() {
 #endif
 }
 
-int run_app(const AppOptions& opt) {
-  json catalog;
-  if (opt.catalog.empty()) catalog = json::parse(kCatalogJson);
-  else {
-    std::ifstream cf(opt.catalog);
-    if (!cf) throw IrError(opt.catalog.string() + ": cannot open");
-    catalog = json::parse(cf);
+namespace {
+
+json load_catalog(const AppOptions& opt) {
+  if (opt.catalog.empty()) return json::parse(kCatalogJson);
+  std::ifstream cf(opt.catalog);
+  if (!cf) throw IrError(opt.catalog.string() + ": cannot open");
+  return json::parse(cf);
+}
+
+json rpc_reply(const json& id, json result) { return {{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}}; }
+json rpc_fail(const json& id, int code, const std::string& m) { return {{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", m}}}}; }
+json tool_text(const json& v, bool error) {
+  return {{"content", json::array({{{"type", "text"}, {"text", v.is_string() ? v.get<std::string>() : v.dump(1)}}})}, {"isError", error}};
+}
+
+}  // namespace
+
+int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
+  const json catalog = load_catalog(opt);
+  const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
+  const json tools = json::array({
+      {{"name", "list_tools"},
+       {"description",
+        "The business tools Optum Audit found on this computer (or the person added), each with what Optum saw as counts "
+        "(visits, days, last use; never pages or other sites), its category, Optum's suggested path (build, keep, consolidate), "
+        "the person's decision so far, your earlier suggestion, and whether it's sensitive (money, people, security)."},
+       {"inputSchema", {{"type", "object"}, {"properties", json::object()}}}},
+      {{"name", "propose_decision"},
+       {"description",
+        "Suggest a decision for one tool: include (a work tool, in the audit), exclude (skip it) or personal (never asked about again). "
+        "It's a suggestion: the person sees it, with your reason, in Optum Audit and accepts it or not. Give a short reason in plain words."},
+       {"inputSchema",
+        {{"type", "object"},
+         {"properties",
+          {{"vendor", {{"type", "string"}, {"description", "the tool's name, as list_tools gives it"}}},
+           {"decision", {{"type", "string"}, {"enum", {"include", "exclude", "personal"}}}},
+           {"reason", {{"type", "string"}, {"description", "why, in a sentence the person will read"}}}}},
+         {"required", {"vendor", "decision", "reason"}}}}},
+  });
+  auto log = [&](const std::string& tool, const json& args, bool failed) {
+    std::ofstream f(data / "ai-log.jsonl", std::ios::app);  // what the person's AI did, kept with their data
+    f << json{{"at", now_iso()}, {"tool", tool}, {"arguments", args}, {"failed", failed}}.dump() << "\n";
+  };
+  auto call = [&](const std::string& name, const json& args) -> json {
+    if (!fs::exists(data)) throw IrError("Optum Audit has no data here yet: open the app and look for your tools first");
+    Store store(data, catalog);
+    if (name == "list_tools") {
+      json list = store.tools();
+      for (auto& t : list) t.erase("added");
+      return {{"scanned", store.state().value("scanned", false)}, {"tools", list},
+              {"note", store.state().value("scanned", false) ? "Suggestions wait for the person to accept them in Optum Audit."
+                                                              : "Nothing scanned yet: ask the person to open Optum Audit and look for their tools."}};
+    }
+    const std::string v = args.value("vendor", ""), d = args.value("decision", ""), why = args.value("reason", "");
+    if (d != "include" && d != "exclude" && d != "personal") throw IrError("decision is include, exclude or personal");
+    if (why.empty() || why.size() > 500) throw IrError("a reason, up to 500 characters, for the person to read");
+    bool known = false;
+    for (const auto& t : store.tools()) known = known || t["vendor"] == v;
+    if (!known) throw IrError("no tool named \"" + v + "\" here: use a name from list_tools");
+    json props = store.proposals();
+    props[v] = {{"decision", d}, {"reason", why}, {"at", now_iso()}};
+    write_file(data / "ai-proposals.json", props.dump(1));
+    return "Suggested " + d + " for " + v + ". The person sees it in Optum Audit, with your reason, and decides.";
+  };
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+    const json msg = json::parse(line, nullptr, false);
+    if (!msg.is_object() || !msg.contains("method")) {
+      out << rpc_fail(msg.is_object() && msg.contains("id") ? msg["id"] : json(), -32600, "not a JSON-RPC 2.0 request").dump() << "\n" << std::flush;
+      continue;
+    }
+    if (!msg.contains("id")) continue;  // notifications: nothing to answer
+    const json id = msg["id"];
+    const std::string method = msg.value("method", "");
+    const json params = msg.contains("params") && msg["params"].is_object() ? msg["params"] : json::object();
+    json reply;
+    if (method == "initialize")
+      reply = rpc_reply(id, {{"protocolVersion", params.value("protocolVersion", "2025-06-18")}, {"capabilities", {{"tools", json::object()}}},
+                             {"serverInfo", {{"name", "optum-audit"}, {"version", opt.version}}},
+                             {"instructions",
+                              "Optum Audit's intake: help the person decide which of the tools found on their computer count as work tools. "
+                              "You see counts, never their history. You suggest; they decide in the app."}});
+    else if (method == "ping") reply = rpc_reply(id, json::object());
+    else if (method == "tools/list") reply = rpc_reply(id, {{"tools", tools}});
+    else if (method == "tools/call") {
+      const std::string name = params.value("name", "");
+      const json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : json::object();
+      if (name != "list_tools" && name != "propose_decision") reply = rpc_fail(id, -32602, "no tool named \"" + name + "\"");
+      else {
+        try {
+          reply = rpc_reply(id, tool_text(call(name, args), false));
+          log(name, args, false);
+        } catch (const std::exception& e) {
+          reply = rpc_reply(id, tool_text(std::string(e.what()), true));
+          log(name, args, true);
+        }
+      }
+    } else reply = rpc_fail(id, -32601, "no method \"" + method + "\"");
+    out << reply.dump() << "\n" << std::flush;
   }
+  return 0;
+}
+
+int run_app(const AppOptions& opt) {
+  const json catalog = load_catalog(opt);
   const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
   fs::create_directories(data);
   std::error_code ec;
@@ -427,6 +552,9 @@ int run_app(const AppOptions& opt) {
     if (v.empty() || (d != "include" && d != "exclude" && d != "personal")) return send_json(res, {{"error", "a tool and include, exclude or personal"}}, 400);
     std::lock_guard<std::mutex> l(mu);
     store.state()["decisions"][v] = d;
+    // Who decided: the person, or the person accepting their AI's suggestion (never the AI alone).
+    if (b.value("by", "") == "ai") store.state()["decided_by"][v] = "you, accepting your AI's suggestion";
+    else if (store.state().contains("decided_by")) store.state()["decided_by"].erase(v);
     store.save();
     send_json(res, store.view());
   });

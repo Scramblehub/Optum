@@ -48,6 +48,9 @@ button:disabled { opacity: .55; cursor: wait; }
 .tool .path { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-left: 8px; color: var(--muted); }
 .tool .ask { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; }
 .tool .ask button { padding: 6px 12px; font-size: .9rem; }
+.tool .ai-suggestion { grid-column: 1 / -1; font-size: .9rem; background: #eef4ff; border-radius: 8px; padding: 8px 10px; }
+.tool .ai-suggestion button { padding: 3px 10px; font-size: .85rem; margin-left: 6px; }
+.tool .ai-suggestion.done { background: none; padding: 0; color: var(--muted); font-size: .85rem; }
 .tool .ask button[aria-pressed="true"] { background: var(--navy); color: #fff; border-color: var(--navy); }
 .tool.website-only .meta::after { content: " · You've only visited its website."; color: var(--warn); }
 
