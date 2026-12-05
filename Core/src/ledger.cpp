@@ -2,6 +2,7 @@
 #include "optum/ledger.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -21,15 +22,43 @@ struct Day {
   int y = 0, m = 0, d = 0;
 };
 
-std::optional<Day> parse_day(const std::string& s) {
-  Day x;
-  if (std::sscanf(s.c_str(), "%4d-%2d-%2d", &x.y, &x.m, &x.d) != 3 || x.m < 1 || x.m > 12 || x.d < 1 || x.d > 31) return std::nullopt;
-  return x;
-}
-
 int days_in(int y, int m) {
   static const int d[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   return m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) ? 29 : d[m - 1];
+}
+
+// YYYY-MM-DD, a real day (no 2026-02-31), and nothing after it but a time ("T09:00", " 09:00:00").
+std::optional<Day> parse_day(const std::string& s) {
+  Day x;
+  int used = 0;
+  if (std::sscanf(s.c_str(), "%4d-%2d-%2d%n", &x.y, &x.m, &x.d, &used) != 3 || used != 10) return std::nullopt;
+  if (s.size() > 10 && s[10] != 'T' && s[10] != ' ') return std::nullopt;
+  if (x.m < 1 || x.m > 12 || x.d < 1 || x.d > days_in(x.y, x.m)) return std::nullopt;
+  return x;
+}
+
+// An amount, whole: an optional sign and currency symbol, digits with optional thousands commas. Anything
+// left over ("125.00 USD"), or not a finite number (nan, inf), is no amount.
+std::optional<double> parse_amount(std::string s) {
+  auto trim = [](std::string& t) {
+    t.erase(0, t.find_first_not_of(" \t"));
+    t.erase(t.find_last_not_of(" \t") + 1);
+  };
+  trim(s);
+  std::string sign;
+  if (!s.empty() && (s[0] == '-' || s[0] == '+')) sign = s.substr(0, 1), s = s.substr(1);
+  for (const char* sym : {"\u00a3", "$", "\u20ac"})  // £ $ €
+    if (s.rfind(sym, 0) == 0) s = s.substr(std::char_traits<char>::length(sym));
+  std::string digits;
+  for (char c : s)
+    if (c != ',') digits += c;
+  if (digits.empty() || digits.find_first_not_of("0123456789.") != std::string::npos) return std::nullopt;
+  digits = sign + digits;
+  errno = 0;
+  char* end = nullptr;
+  const double v = std::strtod(digits.c_str(), &end);
+  if (end != digits.c_str() + digits.size() || errno == ERANGE || !std::isfinite(v)) return std::nullopt;
+  return v;
 }
 
 long serial(const Day& x) {  // days since a fixed origin, for counting the days of a period
@@ -40,7 +69,7 @@ long serial(const Day& x) {  // days since a fixed origin, for counting the days
 }
 
 std::string month_of(const Day& x) {
-  char b[8];
+  char b[32];
   std::snprintf(b, sizeof b, "%04d-%02d", x.y, x.m);
   return b;
 }
@@ -48,7 +77,7 @@ std::string month_of(const Day& x) {
 std::string next_month(const std::string& m) {
   int y = std::stoi(m.substr(0, 4)), mo = std::stoi(m.substr(5, 2)) + 1;
   if (mo > 12) mo = 1, ++y;
-  char b[8];
+  char b[32];
   std::snprintf(b, sizeof b, "%04d-%02d", y, mo);
   return b;
 }
@@ -58,7 +87,7 @@ using tabular::lower;
 double money(double v) { return std::round(v * 100.0) / 100.0; }
 
 struct Invoice {
-  std::string vendor, id, currency, file;
+  std::string vendor, id, currency, file, system;  // system: which of the vendor's systems, when it has several
   Day start, end;
   double amount = 0;
 };
@@ -80,18 +109,34 @@ std::vector<Invoice> read_invoices(const std::vector<std::filesystem::path>& fil
     v.vendor = field(r, {"vendor", "supplier", "payee", "merchant"});
     v.id = field(r, {"invoice", "invoice_id", "invoice_number", "number", "id"});
     v.currency = field(r, {"currency"});
+    v.system = field(r, {"system", "tool"});
     v.file = from[i];
+    const std::string name = v.file + ": " + (field(r, {"invoice", "invoice_id", "invoice_number", "number", "id"}).empty() ? "an invoice" : v.id);
     const std::string amount = field(r, {"amount", "total", "net", "amount_total"});
-    char* end = nullptr;
-    v.amount = std::strtod(amount.c_str(), &end);
-    const auto date = parse_day(field(r, {"date", "issued", "invoice_date"}));
-    auto ps = parse_day(field(r, {"period_start", "service_start", "from"})), pe = parse_day(field(r, {"period_end", "service_end", "to"}));
-    if (v.vendor.empty() || amount.empty() || end == amount.c_str() || (!date && !ps)) {
-      skipped.push_back(v.file + ": " + (v.id.empty() ? "an invoice" : v.id) + " without a vendor, an amount or a date");
+    const auto parsed = parse_amount(amount);
+    const std::string date_text = field(r, {"date", "issued", "invoice_date"}), ps_text = field(r, {"period_start", "service_start", "from"}),
+                      pe_text = field(r, {"period_end", "service_end", "to"});
+    const auto date = parse_day(date_text);
+    auto ps = parse_day(ps_text), pe = parse_day(pe_text);
+    if ((!date_text.empty() && !date) || (!ps_text.empty() && !ps) || (!pe_text.empty() && !pe)) {
+      skipped.push_back(name + ": a date that isn't a real day (YYYY-MM-DD)");
       continue;
     }
+    if (v.vendor.empty() || amount.empty() || (!date && !ps)) {
+      skipped.push_back(name + " without a vendor, an amount or a date");
+      continue;
+    }
+    if (!parsed) {
+      skipped.push_back(name + ": the amount \"" + amount + "\" isn't a plain number");
+      continue;
+    }
+    v.amount = *parsed;
     if (!ps) ps = Day{date->y, date->m, 1};  // no service period: the invoice's month
     if (!pe) pe = Day{ps->y, ps->m, days_in(ps->y, ps->m)};
+    if (serial(*pe) < serial(*ps)) {  // its money would land in no month and vanish from the totals
+      skipped.push_back(name + ": its period ends before it starts");
+      continue;
+    }
     v.start = *ps, v.end = *pe;
     out.push_back(v);
   }
@@ -104,8 +149,14 @@ ojson build_ledger(const LedgerInputs& in) {
   std::vector<std::string> skipped;
   const auto invoices = read_invoices(in.invoices, skipped);
   std::set<std::string> currencies;
-  for (const auto& v : invoices)
+  long long without_currency = 0;
+  for (const auto& v : invoices) {
     if (!v.currency.empty()) currencies.insert(v.currency);
+    else ++without_currency;
+  }
+  if (!currencies.empty() && without_currency > 0)
+    throw IrError("ledger: " + std::to_string(without_currency) + " invoice(s) have no currency while others are in " + *currencies.begin() +
+                  ": add the currency to every invoice, so amounts in different currencies are never added together");
   const std::string oc = in.optum_costs.is_object() ? in.optum_costs.value("currency", "") : "";
   if (!oc.empty()) currencies.insert(oc);
   if (currencies.size() > 1) {
@@ -120,11 +171,11 @@ ojson build_ledger(const LedgerInputs& in) {
     std::string name, vendor, retired;  // retired: YYYY-MM-DD or ""
   };
   std::vector<Tool> tools;
-  std::map<std::string, std::size_t> by_vendor;
+  std::map<std::string, std::vector<std::size_t>> by_vendor;  // a vendor can have several systems
   if (in.deployment.contains("systems"))
     for (const auto& [name, sys] : in.deployment["systems"].items()) {
       Tool t{name, sys.value("vendor", name), sys.value("retired", "")};
-      by_vendor[lower(t.vendor)] = tools.size();
+      by_vendor[lower(t.vendor)].push_back(tools.size());
       tools.push_back(t);
     }
 
@@ -135,10 +186,28 @@ ojson build_ledger(const LedgerInputs& in) {
   };
   std::map<std::string, std::map<std::string, Cell>> paid;
   std::set<std::string> months, unknown_vendors;
+  long long used = 0;  // the invoices counted: those attributed to a tool
   for (const auto& v : invoices) {
     const auto it = by_vendor.find(lower(v.vendor));
-    const std::string tool = it == by_vendor.end() ? v.vendor : tools[it->second].name;
-    if (it == by_vendor.end()) unknown_vendors.insert(v.vendor);
+    std::string tool;
+    if (it == by_vendor.end()) {
+      tool = v.vendor;
+      unknown_vendors.insert(v.vendor);
+    } else if (it->second.size() == 1) {
+      tool = tools[it->second[0]].name;
+    } else {
+      // The vendor has several systems: the invoice says which, or it's left out (never the last one listed).
+      for (const std::size_t k : it->second)
+        if (!v.system.empty() && lower(tools[k].name) == lower(v.system)) tool = tools[k].name;
+      if (tool.empty()) {
+        std::string names;
+        for (const std::size_t k : it->second) names += (names.empty() ? "" : ", ") + tools[k].name;
+        skipped.push_back(v.file + ": " + (v.id.empty() ? "an invoice" : v.id) + " from " + v.vendor + ", which has several systems (" + names +
+                          "): add a \"system\" column naming which");
+        continue;
+      }
+    }
+    ++used;
     const long a = serial(v.start), b = serial(v.end);
     const long span = std::max(1L, b - a + 1);
     for (Day d = v.start;;) {
@@ -245,7 +314,7 @@ ojson build_ledger(const LedgerInputs& in) {
   out["about"] = "Savings from real invoices: each retired tool's baseline (its average monthly bill before it went) against what is "
                  "billed now, Optum's own costs taken off. Every figure names the invoices it comes from.";
   out["currency"] = currency;
-  out["invoices"] = static_cast<long long>(invoices.size());
+  out["invoices"] = used;
   out["invoices_skipped"] = skipped;
   out["baselines"] = baselines;
   out["optum_costs"] = {{"monthly", money(optum_month)}, {"from", optum_from}, {"lines", optum_lines}};
