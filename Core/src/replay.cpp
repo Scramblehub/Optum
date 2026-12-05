@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
@@ -87,14 +90,29 @@ void replay_follow_plan(PlanInputs& in, const ojson& plan) {
 }
 
 json replay_run(const std::filesystem::path& service, const std::filesystem::path& mirror, const std::string& python) {
-  const auto out = std::filesystem::temp_directory_path() / ("optum_replay_" + std::to_string(::getpid()) + ".json");
+  // The runner's answer goes in a folder of this call's own: made by mkdtemp (owner-only, a new name every
+  // time, so neither another user's planted file nor a second replay in this process can be in the way),
+  // and removed however the call ends.
+  std::string tmpl = (std::filesystem::temp_directory_path() / "optum-replay-XXXXXX").string();
+  if (!::mkdtemp(tmpl.data())) throw IrError("replay: no private temporary folder (" + std::string(std::strerror(errno)) + ")");
+  struct Cleanup {
+    std::filesystem::path dir;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove_all(dir, ec);
+    }
+  } cleanup{tmpl};
+  const auto out = cleanup.dir / "calls.json";
   const auto r = run_process({python, "-I", "-c", std::string(kReplayRunner), service.string(), mirror.string(), out.string()}, "",
                              std::chrono::milliseconds(600000));
   if (r.exit_code != 0) throw IrError("replay: the runner failed: " + r.err.substr(0, 600));
   std::ifstream in(out);
-  json calls = json::parse(in);
-  std::filesystem::remove(out);
-  return calls;
+  if (!in) throw IrError("replay: the runner wrote no answer");
+  try {
+    return json::parse(in);
+  } catch (const json::exception& e) {
+    throw IrError(std::string("replay: the runner's answer isn't JSON (") + e.what() + ")");
+  }
 }
 
 ojson replay_compare(const ojson& mirror, const json& calls) {
