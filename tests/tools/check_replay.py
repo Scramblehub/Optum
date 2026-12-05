@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """optum replay on the plan fixture: a service generated from the fixture's plan replays its four
 orders equivalent to what the n8n flow did; a one-word change to it is caught with the field that
-differs; and an order whose read the recordings can't answer is "not covered", not passed.
+differs; and an order whose read the recordings can't answer is "not covered", not passed. The runner's
+answer goes in a private folder of its own, gone afterwards, even when the answer is broken.
 
     check_replay.py OPTUM_BINARY PYTHON"""
 import json
@@ -71,6 +72,21 @@ with tempfile.TemporaryDirectory() as d:
     rep = json.loads(run("replay", "run", "--service", svc, "--mirror", mirror, "--python", PY, "-f", "json").stdout)
     nc = [c for c in rep["cases"] if c["verdict"] == "not covered"]
     check(len(nc) == 1 and nc[0]["case"] == "42" and rep["summary"]["coverage"] == 75.0, f"order 42 not covered, coverage 75%: {rep['summary']}")
+    # Where the runner writes: a stand-in python notes the folder it's given and answers with garbage.
+    tmp, note = os.path.join(d, "tmp"), os.path.join(d, "note.json")
+    os.makedirs(tmp)
+    fake = os.path.join(d, "fake-python")
+    open(fake, "w").write(f"#!{sys.executable}\nimport json, os, sys\np = sys.argv[-1]\n"
+                          f"json.dump([p, os.stat(os.path.dirname(p)).st_mode & 0o777], open({note!r}, 'w'))\nopen(p, 'w').write('not json')\n")
+    os.chmod(fake, 0o755)
+    r = subprocess.run([OPTUM, "replay", "run", "--service", svc, "--mirror", mirror, "--python", fake, "-f", "json"],
+                       capture_output=True, text=True, env=dict(os.environ, TMPDIR=tmp))
+    where, mode = json.load(open(note)) if os.path.exists(note) else ("", 0)
+    check(r.returncode != 0 and "isn't JSON" in r.stderr, f"a broken answer: refused, said so: {r.returncode} {r.stderr[-200:]}")
+    check(os.path.dirname(os.path.dirname(where)) == tmp and mode == 0o700, f"the answer in a private folder of its own: {where} {oct(mode)}")
+    check(os.listdir(tmp) == [], f"nothing left behind after the failure: {os.listdir(tmp)}")
+    r = run("replay", "run", "--service", svc, "--mirror", mirror, "--python", PY, "-f", "json")
+    check(r.returncode in (0, 1) and json.loads(r.stdout).get("summary"), f"a replay still runs after: {r.stderr[-200:]}")
 if fails:
     sys.exit("FAIL:\n  " + "\n  ".join(fails))
 print("optum replay: equivalent where it is, a one-word change caught, an unanswerable read not covered")
