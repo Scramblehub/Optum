@@ -2,7 +2,11 @@
 
 #include <cstdlib>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <exception>
+
+#include "webview/webview.h"
+#else
 #include <dlfcn.h>
 #endif
 
@@ -10,7 +14,20 @@ namespace optum {
 
 #ifdef _WIN32
 
-bool show_window(const std::string&, const std::string&, int, int) { return false; }  // next: WebView2
+// Edge WebView2, through webview. Where the runtime is missing (rare: it comes with Windows 10 and 11),
+// webview throws, and the browser is used instead.
+bool show_window(const std::string& url, const std::string& title, int width, int height) {
+  try {
+    webview::webview w(false, nullptr);
+    w.set_title(title);
+    w.set_size(width, height, WEBVIEW_HINT_NONE);
+    w.navigate(url);
+    w.run();
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
 
 #else
 

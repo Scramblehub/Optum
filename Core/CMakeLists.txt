@@ -46,7 +46,18 @@ target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVAT
 target_compile_options(optum_audit_lib PRIVATE ${OPTUM_WARNINGS})
 if(WIN32)
   target_compile_definitions(optum_audit_lib PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_libraries(optum_audit_lib PRIVATE ws2_32 shell32 advapi32)
+  target_link_libraries(optum_audit_lib PRIVATE ws2_32 shell32 advapi32 ole32 shlwapi user32 version)
+  # The window: webview (External_Libraries/webview) over Edge WebView2. Only Microsoft's WebView2 headers
+  # come from outside, pinned by hash; the runtime is part of Windows 10 and 11 (no DLL is shipped).
+  include(FetchContent)
+  FetchContent_Declare(mswebview2
+    URL https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.1150.38
+    URL_HASH SHA256=921c004bd1764b585496b2eb3eec0a59a9a98e698246f1d9a3f1c08d1d84ebd5
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(mswebview2)
+  target_include_directories(optum_audit_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/webview/core/include
+                             ${PROJECT_SOURCE_DIR}/External_Libraries/webview/compatibility/mingw/include  # EventToken.h
+                             ${mswebview2_SOURCE_DIR}/build/native/include)
 endif()
 
 add_executable(optum-audit cli/audit_main.cpp)
@@ -55,7 +66,8 @@ set(OPTUM_AUDIT_VERSION 0.1.0)  # the download's own version, apart from the eng
 target_compile_definitions(optum-audit PRIVATE OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
 target_compile_options(optum-audit PRIVATE ${OPTUM_WARNINGS})
 if(WIN32)
-  target_link_options(optum-audit PRIVATE -static -static-libgcc -static-libstdc++)
+  # A windowed program: no console behind the window (one is opened only if it falls back to the browser).
+  target_link_options(optum-audit PRIVATE -static -static-libgcc -static-libstdc++ -mwindows)
 elseif(OPTUM_AUDIT_ONLY)
   target_link_options(optum-audit PRIVATE -static-libgcc -static-libstdc++)
 endif()

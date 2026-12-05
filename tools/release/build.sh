@@ -29,12 +29,13 @@ linux() {
 
 windows() {
   docker run --rm -v "$ROOT:/src" -w /src ubuntu:24.04 bash -euc '
+    trap "chown -R '"$(id -u):$(id -g)"' build/release-windows 2>/dev/null || true" EXIT  # yours again, even if it fails
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null && apt-get install -y -qq cmake make g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix >/dev/null
     cmake -S . -B build/release-windows -DOPTUM_AUDIT_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=tools/release/mingw-w64.cmake >/dev/null
     cmake --build build/release-windows -j"$(nproc)" >/dev/null
     x86_64-w64-mingw32-strip build/release-windows/Core/optum-audit.exe
-    chown -R '"$(id -u):$(id -g)"' build/release-windows'
+    true'
   python3 tools/release/smoke.py build/release-windows/Core/optum-audit.exe --wine
   local d; d=$(mktemp -d)/optum-audit-$VERSION
   mkdir -p "$d" && cp build/release-windows/Core/optum-audit.exe "$d/" && cp tools/release/README-windows.txt "$d/README.txt"

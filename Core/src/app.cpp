@@ -615,6 +615,18 @@ int run_app(const AppOptions& opt) {
     server.join();
     return 0;
   }
+#ifdef _WIN32
+  // A windowed program has no console: falling back to the browser, open one, so the person can see the
+  // address and close it to stop the app. (Started from a console or a pipe, the output already goes there.)
+  if (!GetStdHandle(STD_OUTPUT_HANDLE) && AllocConsole()) {
+    std::FILE* f = nullptr;
+    freopen_s(&f, "CONOUT$", "w", stdout);
+    freopen_s(&f, "CONOUT$", "w", stderr);
+    std::cout.clear();
+    std::cout << "Optum Audit is running on this computer only, in your browser.\nIf it didn't open, go to: " << url
+              << "\nClose this window when you're done." << std::endl;
+  }
+#endif
   open_browser(url);
   server.join();
   return 0;
