@@ -39,6 +39,7 @@ using GtkInitCheck = int (*)(int*, char***);
 using GtkWindowNew = void* (*)(int);
 using GtkWindowSetTitle = void (*)(void*, const char*);
 using GtkWindowSetDefaultSize = void (*)(void*, int, int);
+using GtkWindowSetIconName = void (*)(void*, const char*);
 using GtkContainerAdd = void (*)(void*, void*);
 using GtkWidgetShowAll = void (*)(void*);
 using GtkMain = void (*)();
@@ -63,6 +64,7 @@ bool show_window(const std::string& url, const std::string& title, int width, in
   auto window_new = reinterpret_cast<GtkWindowNew>(sym("gtk_window_new"));
   auto set_title = reinterpret_cast<GtkWindowSetTitle>(sym("gtk_window_set_title"));
   auto set_size = reinterpret_cast<GtkWindowSetDefaultSize>(sym("gtk_window_set_default_size"));
+  auto set_icon = reinterpret_cast<GtkWindowSetIconName>(sym("gtk_window_set_icon_name"));
   auto add = reinterpret_cast<GtkContainerAdd>(sym("gtk_container_add"));
   auto show_all = reinterpret_cast<GtkWidgetShowAll>(sym("gtk_widget_show_all"));
   auto main_loop = reinterpret_cast<GtkMain>(sym("gtk_main"));
@@ -79,6 +81,7 @@ bool show_window(const std::string& url, const std::string& title, int width, in
   void* win = window_new(0);  // GTK_WINDOW_TOPLEVEL
   set_title(win, title.c_str());
   set_size(win, width, height);
+  if (set_icon) set_icon(win, "optum-audit");  // the icon install.sh puts in the theme; nothing if it isn't there
   void* view = view_new();
   add(win, view);
   connect(win, "destroy", reinterpret_cast<void (*)()>(&on_destroy), nullptr, nullptr, 0);
