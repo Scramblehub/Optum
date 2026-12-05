@@ -33,7 +33,7 @@ cmake --preset debug && cmake --build --preset debug -j
 ctest --preset debug
 ```
 
-There are three presets: `debug`, `release`, and `asan` (AddressSanitizer + UBSan). `tools/test_local.sh` runs all three, the same as CI. Run it before pushing.
+There are three presets: `debug`, `release`, and `asan` (AddressSanitizer + UBSan). Run `tools/test_local.sh` before pushing. It runs `asan` and `release`: `asan` is the debug build with sanitizers and runs the same tests, so a separate `debug` run adds nothing. Name presets to run others (`tools/test_local.sh debug`).
 
 Build outputs:
 
