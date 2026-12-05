@@ -14,6 +14,7 @@
 // to the telemetry address, the one other place its content security policy lets it reach.
 
 #include <filesystem>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,12 @@ struct AppOptions {
 
 // Runs until stopped (Ctrl+C). Prints the address to open.
 int run_app(const AppOptions& opt);
+
+// optum-audit mcp: the person's own AI, over MCP (stdio, JSON-RPC, one message a line). Two tools:
+// list_tools (what was found, as counts) and propose_decision (a suggestion with a reason, shown in the app
+// for the person to accept). It reads the app's data folder and writes only ai-proposals.json and
+// ai-log.jsonl there: never a decision, never a scan. Runs until its input ends.
+int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out);
 
 std::filesystem::path default_app_data();
 
