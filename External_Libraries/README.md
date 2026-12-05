@@ -15,6 +15,7 @@ After cloning: `git submodule update --init --depth 1`.
 | [tree-sitter-c](https://github.com/tree-sitter/tree-sitter-c) | v0.24.2 | MIT | C grammar (ABI 15) |
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) | v0.67.0 | MIT | The HTTP server of `optum serve` (header-only) |
 | [capstone](https://github.com/capstone-engine/capstone) | 5.0.9 | BSD-3-Clause | x86-64 disassembly for the binary frontend (built x86-only) |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (downloaded at configure time by CMake, not a submodule) | 3.6.8 (LTS) | Apache-2.0 | TLS for the app's https:// requests (an AI service the person chooses), through cpp-httplib. From the release's `mbedtls-3.6.8.tar.bz2`, SHA-256 `bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b` as published with the release |
 | [SQLite](https://www.sqlite.org/) (the amalgamation, committed in `sqlite/`, not a submodule) | 3.54.1 | public domain | Reading browser history files for `optum detect`. From `sqlite-amalgamation-3540100.zip`, SHA3-256 `92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30` as published on sqlite.org |
 
 **Binary corpus sources** (`corpus/`): compiled by `tests/tools/build_corpus.py` into test binaries,

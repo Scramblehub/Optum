@@ -4,8 +4,10 @@
 //
 //   claude-code   the person's Claude Code (the claude CLI, signed in): run headless with no built-in tools
 //                 and only Optum's MCP server; its stream-json output is parsed here.
-//   openai        any OpenAI-compatible chat endpoint the person runs or chooses (Ollama, LM Studio,
-//                 llama.cpp, vLLM...): Optum runs the tool loop itself, with the same tools and permissions.
+//   openai        any OpenAI-compatible chat endpoint the person runs or chooses: on their computer or network
+//                 (Ollama, LM Studio, llama.cpp, vLLM) or a service with their own key over https:// (OpenAI,
+//                 Anthropic, Google Gemini, OpenRouter...). Optum runs the tool loop itself, with the same tools
+//                 and permissions. Keys are kept in the data folder, by service, and never sent to the page.
 //
 // Events: {"k":"text","t":...} a piece of the reply · {"k":"thinking"} · {"k":"tool","id","name","input"} a tool
 // called · {"k":"tool_result","id","error","t"} what it returned (shortened) · {"k":"done"} · {"k":"error","t"} ·
@@ -38,8 +40,9 @@ std::vector<nlohmann::json> claude_events(const nlohmann::json& line, std::strin
 // PATH). Windows also tries .exe and .cmd. Empty when it isn't found.
 std::filesystem::path find_program(const std::string& name);
 
-// The models an OpenAI-compatible server offers (GET {base_url}/models). Throws with a plain reason.
-nlohmann::json list_models(const std::string& base_url);
+// The models an OpenAI-compatible server offers (GET {base_url}/models), with the person's key when it has one.
+// http:// or https:// (certificates checked against the system's). Throws with a plain reason.
+nlohmann::json list_models(const std::string& base_url, const std::string& key = "");
 
 // What a reply looks like without a model's <think>...</think> reasoning.
 std::string strip_thinking(const std::string& text);
@@ -63,10 +66,17 @@ class Assistant {
   nlohmann::json poll(const std::string& run, std::size_t after);
   bool stop(const std::string& run);
 
+  // The person's key for a service (by its address's origin); "" forgets it. A key never goes over plain
+  // http:// except to this computer. Throws with a plain reason.
+  void set_key(const std::string& base_url, const std::string& key);
+  bool has_key(const std::string& base_url) const;
+  std::string key_for(const std::string& base_url) const;
+
   struct Run;
   struct Conversation;
 
  private:
+  nlohmann::json keys() const;
   Options opt_;
   mutable std::mutex mu_;
   std::map<std::string, std::shared_ptr<Run>> runs_;

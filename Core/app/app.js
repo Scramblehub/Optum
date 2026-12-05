@@ -339,13 +339,27 @@ function renderSetup() {
   const p = current();
   if (!p) return;
   const open = !p.ready || p.id === "openai" && $("#as-setup").dataset.editing === "1";
-  $("#as-setup").hidden = p.ready && p.id !== "openai" ? true : false;
-  $("#as-detail").textContent = p.detail + (p.ready && p.id === "openai" ? ` Using ${p.model} at ${p.base_url}.` : "");
+  $("#as-setup").hidden = p.ready && p.id !== "openai";
+  const where = p.ready && p.id === "openai" ? ` Using ${p.model} at ${p.base_url}${p.key ? ", with your key" : ""}.` : "";
+  $("#as-detail").textContent = p.detail + where;
   const form = $("#as-model-form");
   form.hidden = p.id !== "openai" || (p.ready && !open);
   if (p.id === "openai") {
-    if (!$("#as-url").value) $("#as-url").value = p.base_url || "http://127.0.0.1:11434/v1";
-    if (!$("#as-model").value) $("#as-model").value = p.model || "";
+    const sel = $("#as-service");
+    if (!sel.options.length) {
+      for (const sv of p.services) {
+        const o = el("option", "", sv.name);
+        o.value = sv.id;
+        sel.append(o);
+      }
+    }
+    if (!form.dataset.filled) {  // the saved choice, once; after that the person's typing wins
+      $("#as-url").value = p.base_url || p.services[0].base_url;
+      $("#as-model").value = p.model || "";
+      form.dataset.filled = "1";
+      sel.value = serviceFor($("#as-url").value).id;
+    }
+    renderService();
     let change = $("#as-change");
     if (p.ready && form.hidden) {
       if (!change) {
@@ -359,6 +373,26 @@ function renderSetup() {
     } else if (change) change.hidden = true;
   }
   $("#as-send").disabled = !p.ready || !!as.run;
+}
+
+// The preset an address belongs to (by its start), else "Another address".
+function serviceFor(url) {
+  const p = current(), list = (p && p.services) || [];
+  const u = (url || "").trim().replace(/\/+$/, "");
+  return list.find((sv) => sv.base_url && sv.id !== "local" && u.startsWith(sv.base_url)) ||
+    (/^http:\/\//.test(u) || !u ? list.find((sv) => sv.id === "local") : list.find((sv) => sv.id === "other")) || {};
+}
+
+// The key field: shown for services that take a key and for any https:// address; says when one is saved.
+function renderService() {
+  const p = current(), sv = (p.services || []).find((x) => x.id === $("#as-service").value) || {};
+  const url = $("#as-url").value.trim(), https = url.startsWith("https://");
+  const saved = p.key && url.replace(/\/+$/, "") === (p.base_url || "").replace(/\/+$/, "");
+  $("#as-key-row").hidden = !(sv.key || https);
+  $("#as-key").placeholder = saved ? "saved (type a new one to replace it)" : sv.key ? "needed" : "if it needs one";
+  $("#as-key-note").hidden = !saved && !$("#as-key").value;
+  $("#as-forget-key").hidden = !saved;
+  $("#as-hint").textContent = sv.hint || "";
 }
 
 function renderStarters() {
@@ -474,8 +508,17 @@ function wireAssistant() {
     renderStarters();
     renderSetup();
   });
+  $("#as-service").addEventListener("change", () => {
+    const sv = current().services.find((x) => x.id === $("#as-service").value);
+    if (sv) $("#as-url").value = sv.base_url;
+    $("#as-model").value = "";
+    $("#as-models").replaceChildren();
+    renderService();
+  });
+  $("#as-url").addEventListener("input", () => { $("#as-service").value = serviceFor($("#as-url").value).id || "other"; renderService(); });
+  $("#as-key").addEventListener("input", renderService);
   $("#as-find").addEventListener("click", (e) => busy(e.target, async () => {
-    const r = await json("/api/assistant/models", { method: "POST", body: { base_url: $("#as-url").value.trim() } });
+    const r = await json("/api/assistant/models", { method: "POST", body: { base_url: $("#as-url").value.trim(), key: $("#as-key").value.trim() } });
     const dl = $("#as-models");
     dl.replaceChildren(...r.models.map((m) => Object.assign(el("option"), { value: m })));
     if (!$("#as-model").value && r.models.length) $("#as-model").value = r.models[0];
@@ -483,13 +526,20 @@ function wireAssistant() {
   $("#as-model-form").addEventListener("submit", (e) => {
     e.preventDefault();
     busy(e.submitter || $("#as-model-form button[type=submit]"), async () => {
-      as.info = await json("/api/assistant/settings", { method: "POST",
-        body: { provider: "openai", openai: { base_url: $("#as-url").value.trim(), model: $("#as-model").value.trim() } } });
+      const openai = { base_url: $("#as-url").value.trim(), model: $("#as-model").value.trim() };
+      if ($("#as-key").value.trim()) openai.key = $("#as-key").value.trim();
+      as.info = await json("/api/assistant/settings", { method: "POST", body: { provider: "openai", openai } });
+      $("#as-key").value = "";
       $("#as-setup").dataset.editing = "";
       as.conversation = null;
       renderSetup();
     });
   });
+  $("#as-forget-key").addEventListener("click", (e) => busy(e.target, async () => {
+    const p = current();
+    as.info = await json("/api/assistant/settings", { method: "POST", body: { openai: { base_url: p.base_url, model: p.model, key: "" } } });
+    renderSetup();
+  }));
 }
 
 // ---------------------------------------------------------------------------- AI connections

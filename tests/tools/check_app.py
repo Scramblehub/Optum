@@ -9,6 +9,9 @@ apps, and driven as its page drives it:
 - the person's own AI (optum-audit mcp): it sees the tools as counts (no address), its suggestions need
   a known tool and a reason, are shown in the app and applied only when the person accepts, and say so;
   every call it makes is logged in the data folder;
+- the Assistant's keys: kept apart from the settings, readable by the person only, never sent back to the page,
+  sent only to their service, never over plain http:// to another computer, and never echoed in an error;
+  https:// with a certificate the system doesn't trust: refused before anything is sent;
 - the Assistant: the person's own AI, two ways (a stand-in Claude Code; a stand-in OpenAI-compatible server):
   each turns into the same events; Claude Code gets only Optum's MCP server and resumes its session; for
   the other, Optum runs the tool loop with only the tools the person allows, logs each call, and hides
@@ -34,7 +37,7 @@ import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
 OPTUM = sys.argv[1]
 fails = []
@@ -81,6 +84,7 @@ out({"type": "result", "subtype": "success", "is_error": False, "result": "ok", 
 class FakeOpenAI(BaseHTTPRequestHandler):
     """An OpenAI-compatible server: lists one model; asks for list_tools first, then answers from its result."""
     seen = []
+    headers = []
 
     def log_message(self, *a):
         pass
@@ -99,6 +103,17 @@ class FakeOpenAI(BaseHTTPRequestHandler):
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeOpenAI.seen.append(req)
+        FakeOpenAI.headers.append(dict(self.headers))
+        if req.get("model") == "slow":
+            time.sleep(8)
+        if req.get("model") == "echo-key":  # a service that echoes a wrong key back
+            data = json.dumps({"error": {"message": "Incorrect API key provided: " + self.headers.get("Authorization", "")}}).encode()
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         tool_msgs = [m for m in req["messages"] if m["role"] == "tool"]
         if not tool_msgs and any(t["function"]["name"] == "list_tools" for t in req.get("tools", [])):
             msg = {"role": "assistant", "content": "<think>plan</think>", "tool_calls": [
@@ -162,7 +177,7 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, "claude"), "w").write(FAKE_CLAUDE)
     os.chmod(os.path.join(d, "claude"), 0o755)
     os.environ.update(OPTUM_CLAUDE=os.path.join(d, "claude"), FAKE_CLAUDE_LOG=os.path.join(d, "claude-calls.jsonl"))
-    fake = HTTPServer(("127.0.0.1", 0), FakeOpenAI)
+    fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeOpenAI)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     fake_url = f"http://127.0.0.1:{fake.server_port}/v1"
 
@@ -323,6 +338,64 @@ with tempfile.TemporaryDirectory() as d:
         st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "hi"})
         ev = run_events(c, r.get("run", "")) if st == 200 else []
         check(ev and ev[-1]["k"] == "error", f"a server that isn't there: an error: {ev[-1:]}")
+
+        # Keys: by service, apart from the settings, never sent back; only over https:// or to this computer.
+        KEY = "sk-test-0123456789abcdef"
+        check(c.j("POST", "/api/assistant/settings", {"openai": {"base_url": "http://example.test/v1", "model": "m", "key": KEY}})[0] == 400,
+              "a key over plain http:// to another computer: refused")
+        st, info = c.j("POST", "/api/assistant/settings", {"provider": "openai", "openai": {"base_url": fake_url, "model": "small-model", "key": KEY}})
+        po = next((x for x in info.get("providers", []) if x["id"] == "openai"), {})
+        check(st == 200 and po.get("key") is True and KEY not in json.dumps(info), f"saved, and not sent back: {po.get('key')}")
+        check(KEY not in c.req("GET", "/api/state")[1] and KEY not in open(os.path.join(data, "state.json")).read(), "not in the app's state")
+        kf = os.path.join(data, "assistant-keys.json")
+        check(os.path.exists(kf) and (os.stat(kf).st_mode & 0o077) == 0, "kept in the data folder, readable by the person only")
+        FakeOpenAI.headers.clear()
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "hi"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        check(ev and ev[-1]["k"] == "done" and FakeOpenAI.headers and FakeOpenAI.headers[0].get("Authorization") == "Bearer " + KEY,
+              "sent to its service as a Bearer key")
+        c.j("POST", "/api/assistant/settings", {"openai": {"base_url": fake_url, "model": "echo-key"}})
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "hi"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        check(ev and ev[-1]["k"] == "error" and "refused the key" in ev[-1]["t"] and KEY not in json.dumps(ev), f"a refused key, not echoed: {ev[-1:]}")
+        # Stop ends a request in flight at once: the conversation is free again, not after the model answers.
+        c.j("POST", "/api/assistant/settings", {"openai": {"base_url": fake_url, "model": "slow"}})
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "hi"})
+        time.sleep(0.5)
+        t0 = time.time()
+        c.j("POST", "/api/assistant/stop", {"run": r.get("run", "")})
+        ev = run_events(c, r.get("run", ""))
+        conv = ev[0].get("conversation", "") if ev else ""
+        free = False
+        while time.time() - t0 < 3 and not free:
+            free = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": conv, "message": "again"})[0] == 200
+            time.sleep(0.1)
+        check(ev and ev[-1]["k"] == "stopped" and free, f"stopped, and free again within 3 seconds (the model takes 8): {ev[-1:]} {free}")
+        c.j("POST", "/api/assistant/settings", {"openai": {"base_url": fake_url, "model": "small-model"}})
+        st, info = c.j("POST", "/api/assistant/settings", {"openai": {"base_url": fake_url, "model": "small-model", "key": ""}})
+        check(not os.path.exists(kf) and not next(x for x in info["providers"] if x["id"] == "openai")["key"], "forgotten")
+        # https:// to a server whose certificate the system doesn't trust: nothing is sent.
+        tls_dir = os.path.join(d, "tls")
+        os.makedirs(tls_dir)
+        made = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+                               "-keyout", os.path.join(tls_dir, "k.pem"), "-out", os.path.join(tls_dir, "c.pem")], capture_output=True)
+        if made.returncode == 0:
+            import ssl
+            tls = HTTPServer(("127.0.0.1", 0), FakeOpenAI)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(os.path.join(tls_dir, "c.pem"), os.path.join(tls_dir, "k.pem"))
+            tls.socket = ctx.wrap_socket(tls.socket, server_side=True)
+            threading.Thread(target=tls.serve_forever, daemon=True).start()
+            tls_url = f"https://127.0.0.1:{tls.server_port}/v1"
+            FakeOpenAI.seen.clear()
+            st, m = c.j("POST", "/api/assistant/models", {"base_url": tls_url, "key": KEY})
+            check(st == 400 and "certificate" in m.get("error", ""), f"an untrusted certificate: refused: {m}")
+            c.j("POST", "/api/assistant/settings", {"openai": {"base_url": tls_url, "model": "small-model"}})
+            st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "hi"})
+            ev = run_events(c, r.get("run", "")) if st == 200 else []
+            check(ev and ev[-1]["k"] == "error" and "certificate" in ev[-1]["t"] and not FakeOpenAI.seen, f"and nothing sent: {ev[-1:]}")
+        else:
+            fails.append("openssl wasn't there to make a test certificate")
         check(c.j("GET", "/api/assistant/run?id=nope&after=0")[0] == 404 and c.req("GET", "/api/assistant", token=False)[0] == 403, "no such run; the token needed")
 
         csv = "Date,Description,Amount,Currency\n" + "".join(
