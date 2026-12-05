@@ -80,6 +80,18 @@ with tempfile.TemporaryDirectory() as d:
     r3 = subprocess.run(base, capture_output=True, text=True)
     check(r3.returncode != 0 and "more than one currency" in r3.stderr, f"two currencies are refused: {r3.stderr[-200:]}")
 
+    # An Excel export: a byte order mark, the date first, a quoted description over two lines, ".CSV".
+    xl = os.path.join(d, "EXPORT.CSV")
+    with open(xl, "w", encoding="utf-8-sig", newline="") as f:
+        f.write('Date,Supplier,Invoice Number,Description,Total,Currency\r\n')
+        f.write('2026-03-03,ShopCo,X1,"Monthly plan\r\nincl. add-ons, support",50,GBP\r\n')
+        f.write('2026-04-03,ShopCo,X2,"Monthly plan",50,GBP\r\n')
+    dep_xl = os.path.join(d, "dep_xl.json")
+    json.dump({"systems": {"shop": {"vendor": "ShopCo"}}}, open(dep_xl, "w"))
+    r = subprocess.run([OPTUM, "ledger", "--invoices", xl, "--deployment", dep_xl, "-f", "json"], capture_output=True, text=True)
+    X = json.loads(r.stdout) if r.returncode == 0 else {}
+    check(r.returncode == 0 and X.get("invoices") == 2 and X.get("invoices_skipped") == [],
+          f"an Excel export (BOM, a two-line description, .CSV): both invoices read: {X.get('invoices')} {X.get('invoices_skipped')} {r.stderr[-200:]}")
     # Malformed invoices: skipped with their reason, never misread.
     bad = os.path.join(d, "bad.csv")
     with open(bad, "w") as f:
