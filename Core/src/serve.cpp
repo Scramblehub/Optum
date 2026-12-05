@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -47,6 +48,12 @@ using Clock = std::chrono::steady_clock;
 constexpr int kIterations = 600000;  // PBKDF2-SHA256 (OWASP's floor for it)
 constexpr int kMaxFailures = 5;      // then the account waits
 constexpr auto kLockout = std::chrono::minutes(15);
+constexpr int kSourceFailures = 20;           // from one address in kLockout, any names: then it waits
+constexpr std::size_t kMaxSources = 4096;     // addresses remembered at once; past that, everyone waits
+constexpr int kGlobalFailures = 100;          // checked passwords that failed, a minute, all addresses together
+constexpr std::size_t kMaxLoginBody = 4096;   // a sign-in is a name and a password
+constexpr std::size_t kMaxPassword = 1024;
+constexpr std::size_t kMaxBody = 8u << 20;    // any request
 
 // ---------------------------------------------------------------------------------------------
 // Users
@@ -121,8 +128,26 @@ struct Session {
 
 struct Failures {
   int count = 0;
-  Clock::time_point until{};
+  Clock::time_point first{};  // the window's start: counts older than kLockout are forgotten
+  Clock::time_point until{};  // locked until, once count reaches the limit
 };
+
+// One more failure in a window that restarts kLockout after it began, or locks until kLockout from now.
+void add_failure(Failures& f, int limit, Clock::time_point now) {
+  if (now >= f.until && (f.count >= limit || now - f.first >= kLockout)) f = {};
+  if (f.count == 0) f.first = now;
+  if (++f.count >= limit) f.until = now + kLockout;
+}
+
+bool locked(const std::map<std::string, Failures>& m, const std::string& key, int limit, Clock::time_point now) {
+  const auto it = m.find(key);
+  return it != m.end() && it->second.count >= limit && now < it->second.until;
+}
+
+// Forget windows that have ended, so the maps hold only what's live.
+void prune(std::map<std::string, Failures>& m, Clock::time_point now) {
+  std::erase_if(m, [&](const auto& kv) { return now >= kv.second.until && now - kv.second.first >= kLockout; });
+}
 
 struct State {
   std::mutex mu;
@@ -131,7 +156,9 @@ struct State {
   long long version = 0;
   std::string error;                          // the last failed build, if the latest failed
   std::map<std::string, Session> sessions;    // token -> session
-  std::map<std::string, Failures> failures;   // user name -> failed sign-ins
+  std::map<std::string, Failures> failures;   // existing user name -> failed sign-ins
+  std::map<std::string, Failures> sources;    // address -> failed sign-ins, any name
+  std::deque<Clock::time_point> recent;       // checked passwords that failed, the last minute
 };
 
 std::string read_file(const std::filesystem::path& p) {
@@ -420,6 +447,7 @@ int serve(const ServeOptions& opt) {
   });
 
   httplib::Server svr;
+  svr.set_payload_max_length(kMaxBody);
   const std::string cookie_flags = std::string("; Path=/; HttpOnly; SameSite=Strict") + (opt.secure_cookies ? "; Secure" : "");
 
   // Who's asking: the session behind the request's cookie, if it's live.
@@ -467,19 +495,44 @@ int serve(const ServeOptions& opt) {
   svr.Get("/login", [](const httplib::Request&, httplib::Response& res) { res.set_content(kLoginPage, "text/html; charset=utf-8"); });
 
   svr.Post("/api/login", [&](const httplib::Request& req, httplib::Response& res) {
+    if (req.body.size() > kMaxLoginBody) return reply_json(res, 413, {{"error", "a sign-in is a name and a password"}});
     ojson body;
     try {
       body = ojson::parse(req.body);
     } catch (const std::exception&) {
       return reply_json(res, 400, {{"error", "the body isn't JSON"}});
     }
+    if (!body.is_object() || !body.value("user", ojson()).is_string() || !body.value("password", ojson()).is_string()) {
+      return reply_json(res, 400, {{"error", "a sign-in is {\"user\": ..., \"password\": ...}"}});
+    }
     const std::string name = body.value("user", ""), password = body.value("password", "");
+    if (password.size() > kMaxPassword) return reply_json(res, 400, {{"error", "the password is too long"}});
+    // Behind the tunnel every request comes from 127.0.0.1: the visitor's address is the one Cloudflare
+    // sets. (Only local programs can reach the port, so only they could set it otherwise.)
+    const std::string source = req.has_header("CF-Connecting-IP") ? req.get_header_value("CF-Connecting-IP").substr(0, 64) : req.remote_addr;
+    const auto too_many = [&] { return reply_json(res, 429, {{"error", "too many failed sign-ins: try again in a few minutes"}}); };
+    bool well_formed = true;
+    try {
+      check_name(name);
+    } catch (const IrError&) {
+      well_formed = false;
+    }
     {
       std::lock_guard lock(st.mu);
-      const auto& f = st.failures[name];
-      if (f.count >= kMaxFailures && Clock::now() < f.until) {
-        return reply_json(res, 429, {{"error", "too many failed sign-ins: try again in a few minutes"}});
+      const auto now = Clock::now();
+      while (!st.recent.empty() && now - st.recent.front() >= std::chrono::minutes(1)) st.recent.pop_front();
+      if (st.recent.size() >= static_cast<std::size_t>(kGlobalFailures)) return too_many();
+      if (locked(st.sources, source, kSourceFailures, now)) return too_many();
+      if (!st.sources.contains(source) && st.sources.size() >= kMaxSources) {
+        prune(st.sources, now);
+        if (st.sources.size() >= kMaxSources) return too_many();
       }
+      // A name no account can have: refused without the hash, and never logged.
+      if (!well_formed) {
+        add_failure(st.sources[source], kSourceFailures, now);
+        return reply_json(res, 401, {{"error", "wrong user or password"}});
+      }
+      if (locked(st.failures, name, kMaxFailures, now)) return too_many();
     }
     // The hash is always worked out (a dummy one for an unknown name), so a wrong name and a wrong
     // password take as long as each other.
@@ -489,9 +542,13 @@ int serve(const ServeOptions& opt) {
     const bool ok = same(pbkdf2(password, rec.value("salt", ""), rec.value("iterations", kIterations)), rec.value("hash", "")) && known;
     std::lock_guard lock(st.mu);
     if (!ok) {
-      auto& f = st.failures[name];
-      if (Clock::now() >= f.until && f.count >= kMaxFailures) f.count = 0;
-      if (++f.count >= kMaxFailures) f.until = Clock::now() + kLockout;
+      const auto now = Clock::now();
+      st.recent.push_back(now);
+      add_failure(st.sources[source], kSourceFailures, now);
+      if (known) {  // only real accounts are locked: other names cost a hash and the source's allowance
+        prune(st.failures, now);
+        add_failure(st.failures[name], kMaxFailures, now);
+      }
       if (opt.log) opt.log("sign-in failed for '" + name + "'");
       return reply_json(res, 401, {{"error", "wrong user or password"}});
     }
