@@ -2,6 +2,9 @@
 #include "optum/activity_log.hpp"
 
 #include <algorithm>
+#include <string>
+#include <cstdlib>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <tuple>
@@ -14,16 +17,60 @@ namespace {
 
 using nlohmann::json;
 
+// Seconds since 1970 (UTC) from an ISO 8601 time: YYYY-MM-DD, then optionally T or a space and
+// hh:mm[:ss[.fff]], then optionally Z or an offset (+hh:mm, +hhmm, +hh) that is applied. -1 for anything
+// else: a day that doesn't exist, a time out of range, or text left over.
 double seconds_of(const std::string& t) {
-  int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0, used = 0;
   double sec = 0;
-  const int n = std::sscanf(t.c_str(), "%d-%d-%dT%d:%d:%lf", &y, &mo, &d, &h, &mi, &sec);
-  if (n < 3) return -1;
-  if (n < 6) h = mi = 0, sec = 0;
+  if (std::sscanf(t.c_str(), "%4d-%2d-%2d%n", &y, &mo, &d, &used) != 3 || used != 10) return -1;
+  static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+  if (mo < 1 || mo > 12 || d < 1 || d > days[mo - 1] + (mo == 2 && leap)) return -1;
+  std::size_t p = 10;
+  double offset = 0;
+  if (p < t.size()) {
+    if (t[p] != 'T' && t[p] != ' ') return -1;
+    int n = 0;
+    if (std::sscanf(t.c_str() + p + 1, "%2d:%2d%n", &h, &mi, &n) != 2 || n != 5) return -1;
+    p += 1 + static_cast<std::size_t>(n);
+    if (p < t.size() && t[p] == ':') {
+      std::size_t q = p + 1;
+      while (q < t.size() && (std::isdigit(static_cast<unsigned char>(t[q])) || t[q] == '.')) ++q;
+      if (q == p + 1) return -1;
+      char* end = nullptr;
+      const std::string s = t.substr(p + 1, q - p - 1);
+      sec = std::strtod(s.c_str(), &end);
+      if (end != s.c_str() + s.size()) return -1;
+      p = q;
+    }
+    if (h > 23 || mi > 59 || !(sec >= 0 && sec < 61)) return -1;
+    if (p < t.size()) {
+      if (t[p] == 'Z' && p + 1 == t.size()) {
+        p = t.size();
+      } else if (t[p] == '+' || t[p] == '-') {
+        const std::string z = t.substr(p + 1);
+        int oh = 0, om = 0;
+        if (z.size() == 5 && z[2] == ':' && std::sscanf(z.c_str(), "%2d:%2d", &oh, &om) == 2) {
+        } else if (z.size() == 4 && std::all_of(z.begin(), z.end(), ::isdigit)) {
+          oh = std::stoi(z.substr(0, 2)), om = std::stoi(z.substr(2));
+        } else if (z.size() == 2 && std::all_of(z.begin(), z.end(), ::isdigit)) {
+          oh = std::stoi(z);
+        } else {
+          return -1;
+        }
+        if (oh > 14 || om > 59) return -1;
+        offset = (t[p] == '-' ? -1.0 : 1.0) * (oh * 3600.0 + om * 60.0);
+        p = t.size();
+      } else {
+        return -1;
+      }
+    }
+  }
   y -= mo <= 2;
   const long long era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
   const long long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  return static_cast<double>(era * 146097 + doe - 719468) * 86400.0 + h * 3600.0 + mi * 60.0 + sec;
+  return static_cast<double>(era * 146097 + doe - 719468) * 86400.0 + h * 3600.0 + mi * 60.0 + sec - offset;
 }
 
 std::string iso(double secs) {
@@ -34,7 +81,7 @@ std::string iso(double secs) {
   const long long era = (days >= 0 ? days : days - 146096) / 146097, doe = days - era * 146097;
   const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
   const long long mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9, y = yoe + era * 400 + (m <= 2);
-  char buf[64];
+  char buf[128];
   std::snprintf(buf, sizeof buf, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", y, m, d, ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
   return buf;
 }
