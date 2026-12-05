@@ -12,6 +12,7 @@
 #include "optum/ir.hpp"
 #include "optum/model.hpp"
 #include "optum/retention.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -27,23 +28,6 @@ ojson inputs_json(const std::set<std::string>& paths) {
 }
 
 std::vector<std::string> sorted(const std::set<std::string>& s) { return {s.begin(), s.end()}; }
-
-std::string join(const std::vector<std::string>& v, const std::string& sep) {
-  std::string out;
-  for (std::size_t i = 0; i < v.size(); ++i) out += (i ? sep : "") + v[i];
-  return out;
-}
-
-std::string trim(const std::string& s) {
-  const auto a = s.find_first_not_of(" \t\r\n");
-  if (a == std::string::npos) return "";
-  return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
-}
-
-std::string lower(std::string s) {
-  for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  return s;
-}
 
 // ------------------------------------------------------------------------------- deployment
 

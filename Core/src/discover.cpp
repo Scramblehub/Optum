@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 #include "tabular.hpp"
 
 namespace optum {
@@ -18,9 +19,6 @@ namespace {
 using nlohmann::json;
 using ojson = nlohmann::ordered_json;
 using tabular::field;
-using tabular::lower;
-
-double money(double v) { return std::round(v * 100.0) / 100.0; }
 
 // Days since 1970-01-01 for YYYY-MM-DD (or the date part of an ISO time); -1 if it isn't one.
 long day_of(const std::string& s) {

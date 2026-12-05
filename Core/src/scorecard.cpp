@@ -7,21 +7,12 @@
 #include <sstream>
 
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
 
 using ojson = nlohmann::ordered_json;
-
-const ojson& member(const ojson& j, const char* k) {
-  static const ojson null_value;
-  return j.is_object() && j.contains(k) ? j[k] : null_value;
-}
-
-std::string str(const ojson& j, const char* k) {
-  const ojson& v = member(j, k);
-  return v.is_string() ? v.get<std::string>() : std::string();
-}
 
 struct Card {
   ojson metrics = ojson::array();

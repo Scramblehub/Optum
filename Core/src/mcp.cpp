@@ -18,6 +18,7 @@
 #include "optum/infer.hpp"
 #include "optum/ir.hpp"
 #include "optum/version.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -266,13 +267,8 @@ std::string git_ok(const fs::path& repo, const std::vector<std::string>& args) {
   return r.out;
 }
 
-std::string trim(std::string s) {
+std::string rtrim(std::string s) {  // the end only
   while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
-  return s;
-}
-
-std::string lower(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s;
 }
 
@@ -337,17 +333,17 @@ fs::path service_of(const fs::path& stack, const std::string& rel) {
 std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
   const fs::path stack = fs::absolute(opt.stack);
   if (git(stack, {"rev-parse", "--git-dir"}).exit_code != 0) throw IrError(stack.string() + ": not a git repository");
-  if (!trim(git_ok(stack, {"status", "--porcelain", "--untracked-files=no"})).empty())
+  if (!rtrim(git_ok(stack, {"status", "--porcelain", "--untracked-files=no"})).empty())
     throw IrError(stack.string() + ": uncommitted changes: the session starts from a commit");
   const std::string branch = opt.branch.empty() ? "polish/session" : opt.branch;
   if (git(stack, {"check-ref-format", "--branch", branch}).exit_code != 0) throw IrError("\"" + branch + "\" isn't a branch name");
-  const std::string base = trim(git_ok(stack, {"rev-parse", "HEAD"}));
+  const std::string base = rtrim(git_ok(stack, {"rev-parse", "HEAD"}));
   if (git(stack, {"rev-parse", "--verify", "--quiet", "refs/heads/" + branch}).exit_code == 0) git_ok(stack, {"checkout", "-q", branch});
   else git_ok(stack, {"checkout", "-q", "-b", branch});
   const std::string author = "optum mcp (" + (opt.actor.empty() ? std::string("polish session") : opt.actor) + ")";
 
   auto on_branch = [stack, branch]() {
-    const std::string head = trim(git_ok(stack, {"rev-parse", "--abbrev-ref", "HEAD"}));
+    const std::string head = rtrim(git_ok(stack, {"rev-parse", "--abbrev-ref", "HEAD"}));
     if (head != branch) throw IrError("the stack is on \"" + head + "\", not the session's branch \"" + branch + "\": nothing written");
   };
   auto tracked = [stack]() {
@@ -442,7 +438,7 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      git_ok(stack, add);
                      if (git(stack, {"diff", "--cached", "--quiet"}).exit_code == 0) return {{"changed", false}, {"path", rel}};
                      git_ok(stack, {"-c", "user.name=" + author, "-c", "user.email=mcp@optum.invalid", "commit", "-q", "-m", "polish: " + why});
-                     return {{"changed", true}, {"path", rel}, {"commit", trim(git_ok(stack, {"rev-parse", "HEAD"}))},
+                     return {{"changed", true}, {"path", rel}, {"commit", rtrim(git_ok(stack, {"rev-parse", "HEAD"}))},
                              {"next", "a person reviews and approves it; run test and gate"}};
                    }});
   if (opt.build_graph)
@@ -478,7 +474,7 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      }
                      json files = json::array();
                      std::istringstream fs2(git_ok(stack, {"diff", "--stat", base, branch}));
-                     for (std::string l; std::getline(fs2, l);) files.push_back(trim(l));
+                     for (std::string l; std::getline(fs2, l);) files.push_back(rtrim(l));
                      return {{"branch", branch}, {"from", base}, {"commits", commits}, {"diff_stat", files}};
                    }});
   // The session's end: what changed and why, with its checks, kept with the stack.
@@ -520,7 +516,7 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                        }
                        git_ok(stack, {"add", "--", "POLISH-SUMMARY.md"});
                        git_ok(stack, {"-c", "user.name=" + author, "-c", "user.email=mcp@optum.invalid", "commit", "-q", "-m", "polish: session summary"});
-                       return {{"written", "POLISH-SUMMARY.md"}, {"commit", trim(git_ok(stack, {"rev-parse", "HEAD"}))}, {"gate_passed", g.value("passed", false)},
+                       return {{"written", "POLISH-SUMMARY.md"}, {"commit", rtrim(git_ok(stack, {"rev-parse", "HEAD"}))}, {"gate_passed", g.value("passed", false)},
                                {"structure_same", st.is_object() ? json(st.value("same", false)) : json(nullptr)}, {"changes", ch["commits"].size()}};
                      }});
   }

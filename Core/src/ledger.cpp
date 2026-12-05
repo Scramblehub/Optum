@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 #include "tabular.hpp"
 
 namespace optum {
@@ -82,9 +83,6 @@ std::string next_month(const std::string& m) {
   return b;
 }
 
-using tabular::lower;
-
-double money(double v) { return std::round(v * 100.0) / 100.0; }
 
 struct Invoice {
   std::string vendor, id, currency, file, system;  // system: which of the vendor's systems, when it has several

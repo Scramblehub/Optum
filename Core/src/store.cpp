@@ -13,6 +13,7 @@
 #include "optum/audit.hpp"
 #include "optum/infer.hpp"
 #include "optum/process.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -196,15 +197,6 @@ json run_cases(const std::string& python, const std::string& code, const std::st
   } catch (const json::exception&) {
     return {{"load_error", "no result (" + r.err.substr(0, 200) + ")"}};
   }
-}
-
-std::string now_utc() {
-  const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::tm tm{};
-  gmtime_r(&t, &tm);
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
-  return buf;
 }
 
 // Example values per field name, from pseudonymised records only (never personal data in the clear).

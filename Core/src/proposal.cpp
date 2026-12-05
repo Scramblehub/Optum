@@ -9,23 +9,14 @@
 #include "optum/infer.hpp"
 #include "optum/ir.hpp"
 #include "optum/simplicity.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
 
 using ojson = nlohmann::ordered_json;
 
-const ojson& member(const ojson& j, const char* k) {
-  static const ojson null_value;
-  return j.is_object() && j.contains(k) ? j[k] : null_value;
-}
-
-std::string str(const ojson& j, const char* k) {
-  const ojson& v = member(j, k);
-  return v.is_string() ? v.get<std::string>() : std::string();
-}
-
-std::string join(const std::vector<std::string>& xs, const char* sep = ", ") {
+std::string list_join(const std::vector<std::string>& xs, const char* sep = ", ") {
   std::string out;
   for (const auto& x : xs) out += (out.empty() ? "" : sep) + x;
   return out;
@@ -219,14 +210,14 @@ ojson find_optimizations(const std::vector<ojson>& plans, const ojson& model) {
     for (auto& [cover, who] : by_cover) {
       if (who.size() < 2 || cover.empty() || only_reads(cover)) continue;
       std::sort(who.begin(), who.end());
-      duplicated[who].push_back(str(c, "name") + " (" + join(cover, "; ") + ")");
+      duplicated[who].push_back(str(c, "name") + " (" + list_join(cover, "; ") + ")");
     }
   }
   for (const auto& [who, what] : duplicated)
     optimizations.push_back({{"kind", "the same work, done more than once"},
                              {"service", nullptr},
-                             {"subject", join(who, " and ")},
-                             {"evidence", join(who, " and ") + " each do: " + join(what, ", ") + " (the model's capabilities)"},
+                             {"subject", list_join(who, " and ")},
+                             {"evidence", list_join(who, " and ") + " each do: " + list_join(what, ", ") + " (the model's capabilities)"},
                              {"gain", "one implementation to run and maintain instead of " + std::to_string(who.size())},
                              {"basis", "observed and static (the model's capabilities)"},
                              {"needs", "keep one: the model's replaceability classes say which can go"},
@@ -319,7 +310,7 @@ ojson build_proposal(const ProposalInputs& in) {
     }
     // A component the stage leaves in place that still needs a system the stage retires.
     if (rb == replaced_by.end() && !on_retired.empty())
-      warnings.push_back(id + " still uses " + join(on_retired) + ", which this stage retires: it must be replaced or moved too");
+      warnings.push_back(id + " still uses " + list_join(on_retired) + ", which this stage retires: it must be replaced or moved too");
   }
 
   // Today's flows: what each replaced component does now, step by step (the plan's steps are its
@@ -353,7 +344,7 @@ ojson build_proposal(const ProposalInputs& in) {
     const ojson flow_head = {{"service", svc}, {"case", str(p, "case")}, {"cases", member(p, "cases")},
                              {"cases_on_main_path", member(p, "cases_on_main_path")}};
     ojson tf = flow_head;
-    tf["by"] = join(plan_targets(p));
+    tf["by"] = list_join(plan_targets(p));
     tf["trigger"] = str(member(p, "trigger"), "old");
     tf["steps"] = old_steps;
     today_flows.push_back(tf);
@@ -373,7 +364,7 @@ ojson build_proposal(const ProposalInputs& in) {
                                  {"questions", questions}});
     deltas.push_back({{"kind", "service added"},
                       {"subject", svc},
-                      {"detail", "replaces " + join(plan_targets(p)) + "; " + std::to_string(new_steps.size()) + " steps"},
+                      {"detail", "replaces " + list_join(plan_targets(p)) + "; " + std::to_string(new_steps.size()) + " steps"},
                       {"evidence", "its plan: " + std::to_string(member(p, "cases").is_number() ? p["cases"].get<long long>() : 0) +
                                        " recorded " + str(p, "case")}});
   }
@@ -381,7 +372,7 @@ ojson build_proposal(const ProposalInputs& in) {
     proposed_services.push_back({{"name", h.name}, {"built", "by hand, from the spec"}, {"replaces", h.replaces},
                                  {"uses", ojson::array()}, {"steps", nullptr}, {"standards", ojson::array()},
                                  {"questions", ojson::array()}});
-    deltas.push_back({{"kind", "service added"}, {"subject", h.name}, {"detail", "replaces " + join(h.replaces) + "; built by hand"},
+    deltas.push_back({{"kind", "service added"}, {"subject", h.name}, {"detail", "replaces " + list_join(h.replaces) + "; built by hand"},
                       {"evidence", "declared"}});
   }
 
@@ -423,7 +414,7 @@ ojson build_proposal(const ProposalInputs& in) {
                        name == "customers kept in more than one system"))
         continue;
       numbers.push_back(number(str(f, "name"), str(f, "unit"), member(f, "before"), member(f, "after"),
-                               "measured (" + join([&] {
+                               "measured (" + list_join([&] {
                                  std::vector<std::string> e;
                                  for (const auto& x : member(f, "evidence")) e.push_back(x.get<std::string>());
                                  return e;

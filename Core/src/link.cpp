@@ -16,6 +16,7 @@
 #include <unordered_map>
 
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 // How records are linked (docs/link.md):
 //
@@ -48,12 +49,6 @@ std::string norm_name(const std::string& s) {
   for (char c : s)
     if (std::isalnum(static_cast<unsigned char>(c))) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return out;
-}
-
-std::string trim(const std::string& s) {
-  const auto b = s.find_first_not_of(" \t\r\n");
-  if (b == std::string::npos) return "";
-  return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
 }
 
 // Ids compare as text: 101 and "101" are the same id.

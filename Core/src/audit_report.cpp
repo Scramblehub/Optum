@@ -1,5 +1,6 @@
 // optum audit-report: Optum Audit as one document (audit_report.hpp).
 #include "optum/audit_report.hpp"
+#include "optum/text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,8 +13,6 @@ namespace {
 
 using nlohmann::json;
 using ojson = nlohmann::ordered_json;
-
-double money(double v) { return std::round(v * 100.0) / 100.0; }
 
 std::string words(const std::string& s) {
   std::string out;

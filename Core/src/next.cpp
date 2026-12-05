@@ -7,28 +7,19 @@
 
 #include "optum/ir.hpp"
 #include "optum/proposal.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
 
 using ojson = nlohmann::ordered_json;
 
-const ojson& member(const ojson& j, const char* k) {
-  static const ojson null_value;
-  return j.is_object() && j.contains(k) ? j[k] : null_value;
-}
-
-std::string str(const ojson& j, const char* k) {
-  const ojson& v = member(j, k);
-  return v.is_string() ? v.get<std::string>() : std::string();
-}
-
 long long num(const ojson& j, const char* k) {
   const ojson& v = member(j, k);
   return v.is_number() ? v.get<long long>() : 0;
 }
 
-std::string join(const std::vector<std::string>& v, const std::string& sep) {
+std::string list_join(const std::vector<std::string>& v, const std::string& sep) {
   std::string out;
   for (const auto& s : v) out += (out.empty() ? "" : sep) + s;
   return out;
@@ -108,8 +99,8 @@ ojson build_next_round(const NextInputs& in) {
          {"subject", id},
          {"where", where(id)},
          {"evidence", id + " made " + std::to_string(num(c, "calls_seen")) + " calls in the window, all reads (" +
-                          join(std::vector<std::string>(reads.begin(), reads.end()), ", ") + ")" +
-                          (others.empty() ? "" : "; " + join(others, ", "))},
+                          list_join(std::vector<std::string>(reads.begin(), reads.end()), ", ") + ")" +
+                          (others.empty() ? "" : "; " + list_join(others, ", "))},
          {"gain", "one service less to run, watch and keep, if nothing needs what it reads"},
          {"basis", "observed (the recorded calls)"},
          {"needs", "a person: does someone use what it reads (a report, an answer to a caller), or did another component take "
@@ -177,7 +168,7 @@ ojson build_next_round(const NextInputs& in) {
         ws.insert(where(subj.substr(at, end - at)));
         at = end + 5;
       }
-      w = join(std::vector<std::string>(ws.begin(), ws.end()), "; ");
+      w = list_join(std::vector<std::string>(ws.begin(), ws.end()), "; ");
     }
     ojson f = {{"kind", o["kind"]}, {"subject", o["subject"]}, {"where", w}};
     for (const char* k : {"evidence", "gain", "basis", "needs", "status"}) f[k] = o[k];

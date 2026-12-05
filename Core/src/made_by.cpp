@@ -15,6 +15,7 @@
 
 #include "optum/ir.hpp"
 #include "optum/retention.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace fs = std::filesystem;
@@ -48,11 +49,6 @@ std::string inet(uint64_t a) {
   char buf[INET_ADDRSTRLEN] = "";
   inet_ntop(AF_INET, &x, buf, sizeof buf);
   return buf;
-}
-
-std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
 }
 
 bool starts(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }
