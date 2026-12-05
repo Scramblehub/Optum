@@ -33,6 +33,9 @@ struct AppOptions {
   // Where beta usage data goes, if the person agrees; "" or "off": never asked, nothing sent.
   // Default: OPTUM_TELEMETRY_URL from the environment, else https://telemetry.optumssc.com/v1/events.
   std::string telemetry_url = "default";
+  // Where the page looks for a newer version, if the person agrees; "" or "off": never asked.
+  // Default: OPTUM_UPDATE_URL from the environment, else https://optumssc.com/downloads/latest.json.
+  std::string update_url = "default";
 };
 
 // Runs until stopped (Ctrl+C). Prints the address to open.

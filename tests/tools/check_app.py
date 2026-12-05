@@ -9,6 +9,7 @@ apps, and driven as its page drives it:
 - the person's own AI (optum-audit mcp): it sees the tools as counts (no address), its suggestions need
   a known tool and a reason, are shown in the app and applied only when the person accepts, and say so;
   every call it makes is logged in the data folder;
+- new versions: the person is asked once; only after a yes does the page get the site's address to read;
 - a statement's name can't leave the statements folder; a file that isn't a CSV is refused;
 - the report includes only what was included: the skipped and personal tools, and every merchant on
   the statement that isn't a known tool (groceries, streaming), are in none of the files;
@@ -99,6 +100,17 @@ with tempfile.TemporaryDirectory() as d:
         check(c.req("GET", "/app.js", token=False)[0] == 200, "its script")
         check(c.req("GET", "/", token=False, host="evil.example:80")[0] == 403, "another Host (DNS rebinding) refused")
         check(c.req("GET", "/api/state", token=False)[0] == 403 and c.req("GET", "/api/state", token="0" * 64)[0] == 403, "no token, or a wrong one: refused")
+
+        # New versions: asked once; only after a yes is the page given where to look (the site's public file).
+        st, s = c.j("GET", "/api/state")
+        check(s.get("version") and s.get("updates_possible") is True and s.get("updates") is None and s.get("update_url") is None,
+              f"not asked yet, nothing to fetch: {[s.get(k) for k in ('version', 'updates_possible', 'updates', 'update_url')]}")
+        check("https://optumssc.com" in hdr.get("Content-Security-Policy", ""), "the page may read the site's version file")
+        check(c.j("POST", "/api/updates", {"check": "yes"})[0] == 400, "check: true or false only")
+        st, s = c.j("POST", "/api/updates", {"check": True})
+        check(st == 200 and s.get("updates") is True and s.get("update_url") == "https://optumssc.com/downloads/latest.json", f"yes: where to look: {s.get('update_url')}")
+        st, s = c.j("POST", "/api/updates", {"check": False})
+        check(s.get("updates") is False and s.get("update_url") is None, "no: nothing to fetch")
 
         st, s = c.j("POST", "/api/scan", {"browsers": True, "apps": True})
         names = {t["vendor"]: t for t in s.get("tools", [])} if st == 200 else {}
@@ -193,7 +205,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # Beta usage data, to a stand-in address.
     data2 = os.path.join(d, "data2")
-    tenv = dict(os.environ, OPTUM_TELEMETRY_URL="https://telemetry.example.test/v1/events")
+    tenv = dict(os.environ, OPTUM_TELEMETRY_URL="https://telemetry.example.test/v1/events", OPTUM_UPDATE_URL="off")
     p, host, token = start(d, data2, tenv)
     try:
         c = Client(host, token)

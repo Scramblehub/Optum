@@ -83,3 +83,5 @@ button:disabled { opacity: .55; cursor: wait; }
   .tool { grid-template-columns: 1fr; }
   .tool .ask { grid-column: 1; grid-row: auto; }
 }
+.update { border-color: var(--blue); background: #eef4ff; display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+.update p { margin: 0; }

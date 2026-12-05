@@ -62,7 +62,7 @@ endif()
 
 add_executable(optum-audit cli/audit_main.cpp)
 target_link_libraries(optum-audit PRIVATE optum_audit_lib)
-set(OPTUM_AUDIT_VERSION 0.1.0)  # the download's own version, apart from the engine's
+set(OPTUM_AUDIT_VERSION 0.2.0)  # the download's own version, apart from the engine's
 target_compile_definitions(optum-audit PRIVATE OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
 target_compile_options(optum-audit PRIVATE ${OPTUM_WARNINGS})
 if(WIN32)

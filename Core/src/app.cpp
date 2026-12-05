@@ -299,12 +299,21 @@ class Store {
     for (const auto& x : detected_.value("sources", json::array()))
       sources.push_back({{"kind", x.value("kind", "")}, {"browser", x.value("browser", "")}, {"ok", !x.contains("error")}});
     return {{"scanned", state_.value("scanned", false)}, {"sources", sources}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
-            {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()}};
+            {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()},
+            {"version", version_}, {"updates_possible", !updates_url_.empty()}, {"updates", state_.value("updates", json())},
+            {"update_url", !updates_url_.empty() && state_.value("updates", json()) == json(true) ? json(updates_url_) : json()}};
+  }
+
+  // The app's own version, and where newer ones are announced ("" when this build never looks).
+  void set_app(std::string version, std::string updates_url) {
+    version_ = std::move(version);
+    updates_url_ = std::move(updates_url);
   }
 
  private:
   fs::path dir_;
   json catalog_, state_, detected_;
+  std::string version_, updates_url_;
 };
 
 }  // namespace
@@ -453,7 +462,17 @@ int run_app(const AppOptions& opt) {
     outbox.push_back({{"v", 1}, {"install", store.state()["telemetry"]["install"]}, {"app", opt.version}, {"os", os_name()}, {"event", event},
                       {"data", std::move(payload)}});
   };
-  const std::string connect = telemetry_url.empty() ? "'self'" : "'self' " + origin_of(telemetry_url);
+  // New versions: the page asks the site for latest.json, only if the person said yes. Nothing about them
+  // goes with it: a plain request for a public file.
+  std::string update_url = opt.update_url;
+  if (update_url == "default") {
+    const char* env = std::getenv("OPTUM_UPDATE_URL");
+    update_url = env ? env : "https://optumssc.com/downloads/latest.json";
+  }
+  if (update_url == "off") update_url.clear();
+  store.set_app(opt.version, update_url);
+  std::string connect = telemetry_url.empty() ? "'self'" : "'self' " + origin_of(telemetry_url);
+  if (!update_url.empty() && connect.find(origin_of(update_url)) == std::string::npos) connect += " " + origin_of(update_url);
   {
     std::lock_guard<std::mutex> l(mu);
     track("start", json::object());
@@ -687,6 +706,22 @@ int run_app(const AppOptions& opt) {
     const std::string type = name.size() > 4 && name.substr(name.size() - 4) == ".csv" ? "text/csv" : name.substr(name.size() - 5) == ".json" ? "application/json" : "text/markdown";
     res.set_header("Content-Disposition", "attachment; filename=\"" + name + "\"");
     res.set_content(ss.str(), type + "; charset=utf-8");
+  });
+
+  svr.Post("/api/updates", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    if (update_url.empty()) return send_json(res, {{"error", "this build doesn't look for new versions"}}, 400);
+    if (!b.is_object() || !b.contains("check") || !b["check"].is_boolean()) return send_json(res, {{"error", "check: true or false"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    store.state()["updates"] = b["check"].get<bool>();
+    store.save();
+    send_json(res, store.view());
+  });
+
+  // The download page, in the person's browser (never inside the app's window). A fixed address only.
+  svr.Post("/api/open-download", [&](const httplib::Request&, httplib::Response& res) {
+    open_browser("https://optumssc.com/#download");
+    send_json(res, {{"ok", true}});
   });
 
   svr.Post("/api/telemetry", [&](const httplib::Request& req, httplib::Response& res) {

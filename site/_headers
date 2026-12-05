@@ -5,3 +5,8 @@
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+# The app's new-version check reads this from its own page (http://127.0.0.1:port): a public file, always fresh.
+/downloads/latest.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-cache
