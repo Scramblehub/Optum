@@ -37,11 +37,12 @@ add_library(optum_audit_lib STATIC
   src/audit_report.cpp
   src/activity_log.cpp
   src/path_template.cpp
+  src/window.cpp
 )
 target_include_directories(optum_audit_lib PUBLIC include PRIVATE src)
 target_include_directories(optum_audit_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
 find_package(Threads REQUIRED)
-target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_sqlite Threads::Threads)
+target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_sqlite Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(optum_audit_lib PRIVATE ${OPTUM_WARNINGS})
 if(WIN32)
   target_compile_definitions(optum_audit_lib PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)

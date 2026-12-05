@@ -1,5 +1,6 @@
 // optum app: Optum Audit in the person's browser, served from this computer only (app.hpp).
 #include "optum/app.hpp"
+#include "optum/window.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -602,9 +603,20 @@ int run_app(const AppOptions& opt) {
   if (port <= 0) throw IrError("optum app: couldn't listen on 127.0.0.1" + (opt.port ? ":" + std::to_string(opt.port) : std::string()));
   const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/#t=" + token;
   std::cout << "Optum Audit is running on this computer only.\nOpen: " << url << "\nYour data stays in " << data.string()
-            << "\nStop it with Ctrl+C when you're done." << std::endl;
-  if (opt.open_browser) open_browser(url);
-  svr.listen_after_bind();
+            << "\nClose its window, or press Ctrl+C here, when you're done." << std::endl;
+  if (!opt.open_browser) {
+    svr.listen_after_bind();
+    return 0;
+  }
+  // Its own window where the computer can show one; closing it stops the app. Otherwise the browser.
+  std::thread server([&] { svr.listen_after_bind(); });
+  if (!opt.use_browser && show_window(url, "Optum Audit", 1180, 860)) {
+    svr.stop();
+    server.join();
+    return 0;
+  }
+  open_browser(url);
+  server.join();
   return 0;
 }
 
