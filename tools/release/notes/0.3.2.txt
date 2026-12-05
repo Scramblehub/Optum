@@ -1,0 +1,4 @@
+A new Assistant: chat with your own AI about the tools Optum found. It can look at them and suggest what to include; you decide in the Audit.
+Use Claude Code, a model on your computer or network (Ollama, LM Studio, llama.cpp, vLLM), or a service with your own key: OpenAI, Anthropic, Google Gemini, OpenRouter, or any OpenAI-compatible API.
+Your key stays on this computer and is sent only to the service you chose, over https.
+Settings lists Optum's AI connections in one place, with each tool your AI may use switched on or off.
