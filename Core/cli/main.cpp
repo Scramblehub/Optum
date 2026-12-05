@@ -234,6 +234,26 @@ int emit(const optum::Graph& g, const ViewCli& v, const std::string& out_path, i
 }
 
 // A graph file given on the command line: say what to do if it's missing.
+// A JSON file (json or ordered_json). One that can't be opened is an IrError; read_json lets bad JSON's own
+// error through, load_json reports it as the file's "invalid JSON".
+template <class J = nlohmann::json>
+J read_json(const std::string& file) {
+  std::ifstream in(file);
+  if (!in) throw optum::IrError(file + ": cannot open");
+  return J::parse(in);
+}
+
+template <class J = nlohmann::json>
+J load_json(const std::string& file) {
+  std::ifstream in(file);
+  if (!in) throw optum::IrError(file + ": cannot open");
+  try {
+    return J::parse(in);
+  } catch (const nlohmann::json::exception& e) {
+    throw optum::IrError(file + ": invalid JSON: " + e.what());
+  }
+}
+
 optum::Graph load(const std::string& path) {
   if (!std::filesystem::exists(path)) {
     throw optum::IrError(path + ": no such file (make one with: optum graph <dir> -o " + path + ")");
@@ -1120,9 +1140,7 @@ int main(int argc, char** argv) {
       infer_opts.clients.insert(infer_clients.begin(), infer_clients.end());
       if (!infer_opts.n8n.empty()) require_exists(infer_opts.n8n.string(), "folder");
       if (!infer_dep.empty()) {
-        std::ifstream din(infer_dep);
-        if (!din) throw optum::IrError(infer_dep + ": cannot open");
-        infer_opts.deployment = nlohmann::json::parse(din);
+        infer_opts.deployment = read_json(infer_dep);
         infer_opts.withheld = &infer_withheld;
       }
       const auto r = optum::infer(infer_opts);
@@ -1141,15 +1159,7 @@ int main(int argc, char** argv) {
     }
     if (*model_cmd) {
       if (!model_compare.empty()) {
-        auto load = [](const std::string& file) {
-          std::ifstream in(file);
-          if (!in) throw optum::IrError(file + ": cannot open");
-          try {
-            return nlohmann::ordered_json::parse(in);
-          } catch (const nlohmann::json::exception& e) {
-            throw optum::IrError(file + ": invalid JSON: " + e.what());
-          }
-        };
+        const auto load = load_json<nlohmann::ordered_json>;
         const auto c = optum::compare_models(load(model_compare[0]), load(model_compare[1]));
         for (const auto& p : c["problems"]) std::cerr << "optum: NOT COMPARABLE: " << p.get<std::string>() << "\n";
         for (const auto& w : c["warnings"]) std::cerr << "optum: WARNING: " << w.get<std::string>() << "\n";
@@ -1161,9 +1171,7 @@ int main(int argc, char** argv) {
         return write_text(optum::comparison_markdown(c), out_path);
       }
       if (!model_check.empty()) {
-        std::ifstream in(model_check);
-        if (!in) throw optum::IrError(model_check + ": cannot open");
-        const auto r = optum::check_model(nlohmann::ordered_json::parse(in), std::filesystem::current_path());
+        const auto r = optum::check_model(read_json<nlohmann::ordered_json>(model_check), std::filesystem::current_path());
         std::cout << r.dump(indent) << "\n";
         return r["stale"].empty() ? 0 : 1;
       }
@@ -1268,14 +1276,8 @@ int main(int argc, char** argv) {
       }
     }
     if (*console_cmd) {
-      std::ifstream in(console_model);
-      if (!in) throw optum::IrError(console_model + ": cannot open");
       optum::ConsoleInputs ci;
-      try {
-        ci.model = nlohmann::ordered_json::parse(in);
-      } catch (const nlohmann::json::exception& e) {
-        throw optum::IrError(console_model + ": invalid JSON: " + e.what());
-      }
+      ci.model = load_json<nlohmann::ordered_json>(console_model);
       if (!console_stage.empty()) require_exists(console_stage, "file");
       if (!console_audit.empty()) require_exists(console_audit, "file");
       ci.stage_state = console_stage;
@@ -1286,10 +1288,8 @@ int main(int argc, char** argv) {
       return write_text(optum::console_page(ci), out_path);
     }
     if (*plan_cmd) {
-      std::ifstream min(plan_model);
-      if (!min) throw optum::IrError(plan_model + ": cannot open");
       optum::PlanInputs pi;
-      pi.model = nlohmann::ordered_json::parse(min);
+      pi.model = read_json<nlohmann::ordered_json>(plan_model);
       pi.recordings = plan_recordings;
       pi.deployment = plan_deployment;
       pi.targets = plan_targets;
@@ -1333,10 +1333,8 @@ int main(int argc, char** argv) {
       }
     }
     if (*gen_cmd) {
-      std::ifstream pin(gen_plan);
-      if (!pin) throw optum::IrError(gen_plan + ": cannot open");
       optum::GenerateInputs gi;
-      gi.plan = nlohmann::ordered_json::parse(pin);
+      gi.plan = read_json<nlohmann::ordered_json>(gen_plan);
       if (gen_hash) {
         std::cout << optum::plan_hash(gi.plan) << "\n";
         return 0;
@@ -1345,9 +1343,7 @@ int main(int argc, char** argv) {
         std::cerr << "optum: generate needs --answers, --audit, --store and -o (or --hash)\n";
         return 2;
       }
-      std::ifstream ain(gen_answers);
-      if (!ain) throw optum::IrError(gen_answers + ": cannot open");
-      gi.answers = nlohmann::json::parse(ain);
+      gi.answers = read_json(gen_answers);
       gi.audit_log = gen_audit;
       for (const auto& s : gen_stores) gi.stores.emplace_back(s);
       gi.out = gen_out;
@@ -1368,18 +1364,14 @@ int main(int argc, char** argv) {
         pi.capability = rp_capability;
         pi.case_kind = rp_case;
         if (!rp_plan.empty()) {
-          std::ifstream pl(rp_plan);
-          if (!pl) throw optum::IrError(rp_plan + ": cannot open");
-          optum::replay_follow_plan(pi, nlohmann::ordered_json::parse(pl));
+          optum::replay_follow_plan(pi, read_json<nlohmann::ordered_json>(rp_plan));
         } else if (rp_case.empty()) {
           std::cerr << "replay prepare: no --plan or --case: the case kind is chosen by evidence, and may not be the plan's\n";
         }
         return write_text(optum::replay_prepare(pi).dump() + "\n", out_path);
       }
       if (*rp_run) {
-        std::ifstream mi(rp_mirror);
-        if (!mi) throw optum::IrError(rp_mirror + ": cannot open");
-        const auto mirror = nlohmann::ordered_json::parse(mi);
+        const auto mirror = read_json<nlohmann::ordered_json>(rp_mirror);
         const auto calls = optum::replay_run(rp_service, rp_mirror, rp_python);
         const auto report = optum::replay_compare(mirror, calls);
         if (rp_format == "json") write_text(report.dump(indent) + "\n", out_path);
@@ -1388,15 +1380,7 @@ int main(int argc, char** argv) {
       }
     }
     if (*proposal_cmd) {
-      auto load = [](const std::string& file) {
-        std::ifstream in(file);
-        if (!in) throw optum::IrError(file + ": cannot open");
-        try {
-          return nlohmann::ordered_json::parse(in);
-        } catch (const nlohmann::json::exception& e) {
-          throw optum::IrError(file + ": invalid JSON: " + e.what());
-        }
-      };
+      const auto load = load_json<nlohmann::ordered_json>;
       optum::ProposalInputs pin;
       pin.stage = prop_stage;
       pin.before = load(prop_before);
@@ -1425,15 +1409,7 @@ int main(int argc, char** argv) {
       return write_text(optum::proposal_markdown(r), out_path);
     }
     if (*answers_cmd || *bridges_cmd) {
-      auto load = [](const std::string& file) {
-        std::ifstream in(file);
-        if (!in) throw optum::IrError(file + ": cannot open");
-        try {
-          return nlohmann::json::parse(in);
-        } catch (const nlohmann::json::exception& e) {
-          throw optum::IrError(file + ": invalid JSON: " + e.what());
-        }
-      };
+      const auto load = load_json<nlohmann::json>;
       if (*answers_cmd) {
         const auto a = load(answers_file);
         for (const auto& w : optum::check_answers(a)) std::cerr << "warning: " << w << "\n";
@@ -1451,15 +1427,7 @@ int main(int argc, char** argv) {
       return write_text(optum::bridges_markdown(r), out_path);
     }
     if (*person_cmd) {
-      auto load = [](const std::string& file) {
-        std::ifstream in(file);
-        if (!in) throw optum::IrError(file + ": cannot open");
-        try {
-          return nlohmann::json::parse(in);
-        } catch (const nlohmann::json::exception& e) {
-          throw optum::IrError(file + ": invalid JSON: " + e.what());
-        }
-      };
+      const auto load = load_json<nlohmann::json>;
       optum::PersonInputs pi;
       pi.email = person_email;
       pi.phone = person_phone;
@@ -1491,15 +1459,7 @@ int main(int argc, char** argv) {
       return write_text(optum::person_plan_markdown(res.plan), out_path);
     }
     if (*next_cmd) {
-      auto load = [](const std::string& file) {
-        std::ifstream in(file);
-        if (!in) throw optum::IrError(file + ": cannot open");
-        try {
-          return nlohmann::ordered_json::parse(in);
-        } catch (const nlohmann::json::exception& e) {
-          throw optum::IrError(file + ": invalid JSON: " + e.what());
-        }
-      };
+      const auto load = load_json<nlohmann::ordered_json>;
       optum::NextInputs ni;
       ni.label = next_label;
       ni.model = load(next_model);
@@ -1510,15 +1470,7 @@ int main(int argc, char** argv) {
       return write_text(optum::next_round_markdown(r), out_path);
     }
     if (*scorecard_cmd) {
-      auto load = [](const std::string& file) {
-        std::ifstream in(file);
-        if (!in) throw optum::IrError(file + ": cannot open");
-        try {
-          return nlohmann::ordered_json::parse(in);
-        } catch (const nlohmann::json::exception& e) {
-          throw optum::IrError(file + ": invalid JSON: " + e.what());
-        }
-      };
+      const auto load = load_json<nlohmann::ordered_json>;
       optum::ScorecardInputs sci;
       sci.label = sc_label;
       if (!sc_model.empty()) sci.model = load(sc_model);
@@ -1568,9 +1520,7 @@ int main(int argc, char** argv) {
       return write_text(optum::cost_markdown(r), out_path);
     }
     if (*terms_cmd) {
-      std::ifstream din(terms_dep);
-      if (!din) throw optum::IrError(terms_dep + ": cannot open");
-      const nlohmann::json dep = nlohmann::json::parse(din);
+      const nlohmann::json dep = read_json(terms_dep);
       bool missing = false;
       std::cout << "| System | Observe | Export | Probe |\n|---|---|---|---|\n";
       const nlohmann::json systems = dep.value("systems", nlohmann::json::object());
@@ -1647,9 +1597,7 @@ int main(int argc, char** argv) {
       optum::ClassRequestInputs ci;
       ci.request = cr_request;
       if (!cr_model.empty()) {
-        std::ifstream mf(cr_model);
-        if (!mf) throw optum::IrError(cr_model + ": cannot open");
-        ci.model = nlohmann::json::parse(mf);
+        ci.model = read_json(cr_model);
       } else {
         ci.model = nlohmann::json::object();
       }
@@ -1672,10 +1620,8 @@ int main(int argc, char** argv) {
       return write_text(mon_format == "json" ? r.dump(1) + "\n" : mon_format == "prometheus" ? optum::monitors_prometheus(r) : optum::monitors_markdown(r), out_path);
     }
     if (*ap_cmd) {
-      std::ifstream df(ap_dep);
-      if (!df) throw optum::IrError(ap_dep + ": cannot open");
       optum::AccessPlanInputs ai;
-      ai.deployment = nlohmann::json::parse(df);
+      ai.deployment = read_json(ap_dep);
       for (const auto& sv : ap_services) {
         require_exists(sv, "folder");
         ai.services.push_back(sv);
@@ -1736,10 +1682,8 @@ int main(int argc, char** argv) {
       return optum::run_app(app_opt);
     }
     if (*dt_cmd) {
-      std::ifstream cf(dt_catalog);
-      if (!cf) throw optum::IrError(dt_catalog + ": cannot open");
       optum::DetectInputs di;
-      di.catalog = nlohmann::json::parse(cf);
+      di.catalog = read_json(dt_catalog);
       di.browsers = !dt_no_browsers, di.apps = !dt_no_apps;
       for (const auto& h : dt_history) di.history_files.push_back(h);
       for (const auto& a : dt_app_dirs) di.app_dirs.push_back(a);
@@ -1748,11 +1692,7 @@ int main(int argc, char** argv) {
       return write_text(dt_format == "json" ? r.dump(1) + "\n" : optum::detect_markdown(r), out_path);
     }
     if (*ar_cmd) {
-      auto read = [](const std::string& f) {
-        std::ifstream in(f);
-        if (!in) throw optum::IrError(f + ": cannot open");
-        return nlohmann::json::parse(in);
-      };
+      const auto read = read_json<nlohmann::json>;
       optum::AuditReportInputs ai;
       ai.discovery = read(ar_discovery);
       if (!ar_model.empty()) ai.model = read(ar_model);
@@ -1804,11 +1744,7 @@ int main(int argc, char** argv) {
       return write_text(optum::audit_report_markdown(r), out_path);
     }
     if (*disc_cmd) {
-      auto read = [](const std::string& f) {
-        std::ifstream in(f);
-        if (!in) throw optum::IrError(f + ": cannot open");
-        return nlohmann::json::parse(in);
-      };
+      const auto read = read_json<nlohmann::json>;
       optum::DiscoverInputs di;
       di.catalog = read(disc_catalog);
       for (const auto& f : disc_sign_ins) di.sign_ins.push_back(f);
@@ -1824,11 +1760,7 @@ int main(int argc, char** argv) {
       return write_text(optum::discover_markdown(r), out_path);
     }
     if (*ledger_cmd) {
-      auto read = [](const std::string& f) {
-        std::ifstream in(f);
-        if (!in) throw optum::IrError(f + ": cannot open");
-        return nlohmann::json::parse(in);
-      };
+      const auto read = read_json<nlohmann::json>;
       optum::LedgerInputs li;
       for (const auto& f : ledger_invoices) li.invoices.push_back(f);
       li.deployment = read(ledger_dep);
@@ -1849,15 +1781,7 @@ int main(int argc, char** argv) {
       return write_text(r.report.dump(1) + "\n", out_path);
     }
     if (*link_cmd) {
-      auto read = [](const std::string& file) {
-        std::ifstream in(file);
-        if (!in) throw optum::IrError(file + ": cannot open");
-        try {
-          return nlohmann::json::parse(in);
-        } catch (const nlohmann::json::parse_error& e) {
-          throw optum::IrError(file + ": invalid JSON: " + e.what());
-        }
-      };
+      const auto read = load_json<nlohmann::json>;
       std::vector<optum::LinkSource> sources;
       for (const auto& f : link_sources) sources.push_back({f, read(f)});
       optum::LinkOptions lo;
@@ -1893,10 +1817,8 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (*suite_cmd) {
-      std::ifstream mi(suite_model);
-      if (!mi) throw optum::IrError(suite_model + ": cannot open");
       optum::SuiteInputs si;
-      si.model = nlohmann::ordered_json::parse(mi);
+      si.model = read_json<nlohmann::ordered_json>(suite_model);
       si.recordings = suite_recordings;
       std::filesystem::create_directories(suite_out);
       for (const auto& [name, content] : optum::build_suite(si)) write_text(content, (std::filesystem::path(suite_out) / name).string());
@@ -1974,14 +1896,7 @@ int main(int argc, char** argv) {
       return write_text(optum::to_markdown(d), out_path);
     }
     if (*verify_cmd) {
-      std::ifstream in(verify_trace);
-      if (!in) throw optum::IrError(verify_trace + ": cannot open");
-      nlohmann::json trace;
-      try {
-        trace = nlohmann::json::parse(in);
-      } catch (const nlohmann::json::parse_error& e) {
-        throw optum::IrError(verify_trace + ": invalid JSON: " + e.what());
-      }
+      const nlohmann::json trace = load_json(verify_trace);
       const auto report = optum::verify(load(verify_graph), trace);
       if (verify_json) std::cout << optum::dump_json(optum::to_json(report), indent) << "\n";
       else std::cout << optum::to_text(report);
