@@ -45,7 +45,7 @@ target_include_directories(optum_audit_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/
 find_package(Threads REQUIRED)
 target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_sqlite Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(optum_audit_lib PRIVATE ${OPTUM_WARNINGS})
-set(OPTUM_AUDIT_VERSION 0.3.0)  # the download's own version, apart from the engine's; optum app reports it too
+set(OPTUM_AUDIT_VERSION 0.3.1)  # the download's own version, apart from the engine's; optum app reports it too
 target_compile_definitions(optum_audit_lib PUBLIC OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
 if(WIN32)
   target_compile_definitions(optum_audit_lib PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)

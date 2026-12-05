@@ -98,6 +98,8 @@ with tempfile.TemporaryDirectory() as d:
         st, page, hdr = c.req("GET", "/", token=False)
         check(st == 200 and 'data-view="audit"' in page and 'data-go="dashboard"' in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page, with a strict CSP: {st}")
         check(c.req("GET", "/app.js", token=False)[0] == 200, "its script")
+        check(-1 < page.find('id="update"') < page.find('class="view') and -1 < page.find('id="updates-ask"') < page.find('class="view'),
+              "the new-version banner and question sit above every view, so they're seen wherever Optum opens")
         check("[hidden] { display: none !important; }" in c.req("GET", "/app.css", token=False)[1], "hidden panels stay hidden, whatever their display")
         check(c.req("GET", "/", token=False, host="evil.example:80")[0] == 403, "another Host (DNS rebinding) refused")
         check(c.req("GET", "/api/state", token=False)[0] == 403 and c.req("GET", "/api/state", token="0" * 64)[0] == 403, "no token, or a wrong one: refused")

@@ -1,0 +1,3 @@
+A new Dashboard: hours a week on your tools, what each tool costs per hour of use, and what needs your attention, like a renewal to cancel before.
+The new-version notice now shows wherever Optum opens, not only on the Audit's first screen.
+Settings can turn the new-version check on even if you never answered the question.

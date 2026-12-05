@@ -327,7 +327,7 @@ async function renderUpdates() {
   $("#updates-ask").hidden = !state.updates_possible || asked;
   const s = $("#updates-setting");
   s.replaceChildren();
-  if (state.updates_possible && asked) {
+  if (state.updates_possible) {  // answered or not: Settings can always turn it on or off
     s.append(document.createTextNode(state.updates ? " New-version check: on. " : " New-version check: off. "));
     const a = Object.assign(document.createElement("a"), { href: "#", textContent: state.updates ? "Turn it off" : "Turn it on" });
     a.addEventListener("click", (e) => {
