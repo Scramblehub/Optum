@@ -15,6 +15,7 @@
     <span class="brand"><span class="mark" aria-hidden="true"></span>Optum</span>
     <nav aria-label="Optum">
       <a href="#/dashboard" data-go="dashboard">Dashboard</a>
+      <a href="#/assistant" data-go="assistant">Assistant</a>
       <p class="group">Workshop</p>
       <a href="#/audit" data-go="audit">Audit</a>
       <a href="#/findings" data-go="findings">Findings</a>
@@ -82,6 +83,34 @@
     </div>
     <div class="tooltip" id="dash-tip" role="status" hidden></div>
     <div class="next" id="dash-start"><button type="button" class="primary" id="dash-go">Start your audit</button></div>
+   </section>
+
+   <!-- The Assistant: the person's own AI, limited to Optum's tools -->
+   <section class="view chat" data-view="assistant" hidden>
+    <div class="chat-head">
+     <h1>Assistant</h1>
+     <label class="chat-pick">Your AI <select id="as-provider"></select></label>
+     <button type="button" id="as-new">New conversation</button>
+    </div>
+    <div class="panel as-setup" id="as-setup" hidden>
+     <p id="as-detail"></p>
+     <form id="as-model-form" class="as-model" hidden>
+      <label>Its address <input id="as-url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off"></label>
+      <button type="button" id="as-find">Find its models</button>
+      <label>Model <input id="as-model" list="as-models" placeholder="e.g. qwen3:14b" autocomplete="off"></label>
+      <datalist id="as-models"></datalist>
+      <button type="submit" class="primary">Use it</button>
+      <p class="small">Ollama: http://127.0.0.1:11434/v1 · LM Studio: http://127.0.0.1:1234/v1 · llama.cpp: http://127.0.0.1:8080/v1</p>
+     </form>
+    </div>
+    <div class="chat-log" id="as-log" aria-live="polite"></div>
+    <form class="composer" id="as-form">
+     <textarea id="as-input" rows="2" placeholder="Ask about your tools. Enter sends; Shift+Enter for a new line." maxlength="8000"></textarea>
+     <button type="submit" class="primary" id="as-send">Send</button>
+     <button type="button" id="as-stop" hidden>Stop</button>
+    </form>
+    <p class="small as-note">Your AI sees only what Optum's tools give it (your tools, as counts; never your history) and can only
+      suggest: you decide in the Audit. What it may do is in <a href="#/settings" data-go="settings">Settings, AI connections</a>.</p>
    </section>
 
    <!-- Workshop: Audit, the guided steps -->

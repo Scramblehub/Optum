@@ -86,6 +86,13 @@ Order, a PR each:
    hours, cost, cost per hour of use and verdict, in a scrolling table. Joined in C++: `dashboard()`, `/api/dashboard`.)*
 3. The Assistant page and AI connections: a chat with your own AI limited to Optum's tools, and the three MCP
    servers managed in one place, each switched on separately. Two PRs: the connections panel, then the chat.
+   *(The connections: done. The chat: any AI, not one vendor's. A provider-neutral core (`Assistant`, C++) turns
+   each provider's output into the same events, and the page draws only those. Providers now: Claude Code (its
+   CLI, headless, with no built-in tools and only Optum's MCP server) and any OpenAI-compatible server over
+   http:// (Ollama, LM Studio, llama.cpp, vLLM), for which Optum runs the tool loop itself, offering only the
+   tools allowed in AI connections and logging each call. Next: cloud APIs that need HTTPS with the person's own
+   key (OpenAI, OpenRouter, Anthropic), more agent CLIs (Codex, Gemini CLI), and conversations kept on disk.
+   Any other MCP-capable app links through AI connections.)*
 4. Scene, Flows and Data, from the Suite.
 5. Proposal and Compare.
 6. Develop and the IDE link.

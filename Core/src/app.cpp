@@ -1,5 +1,6 @@
 // optum app: Optum Audit in the person's browser, served from this computer only (app.hpp).
 #include "optum/app.hpp"
+#include "optum/assistant.hpp"
 #include "optum/dashboard.hpp"
 #include "optum/window.hpp"
 
@@ -464,10 +465,10 @@ json ai_connections(const AppOptions& opt, const fs::path& data, const json& sta
 
 }  // namespace
 
-int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
-  const json catalog = load_catalog(opt);
-  const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
-  const json tools = json::array({
+namespace {
+
+json audit_tool_schemas() {
+  return json::array({
       {{"name", "list_tools"},
        {"description",
         "The business tools Optum Audit found on this computer (or the person added), each with what Optum saw as counts "
@@ -486,33 +487,48 @@ int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
            {"reason", {{"type", "string"}, {"description", "why, in a sentence the person will read"}}}}},
          {"required", {"vendor", "decision", "reason"}}}}},
   });
-  auto log = [&](const std::string& tool, const json& args, bool failed, bool refused = false) {
-    std::ofstream f(data / "ai-log.jsonl", std::ios::app);  // what the person's AI did, kept with their data
-    json e = {{"at", now_iso()}, {"tool", tool}, {"arguments", args}, {"failed", failed}};
-    if (refused) e["refused"] = true;  // switched off by the person
-    f << e.dump() << "\n";
-  };
-  auto call = [&](const std::string& name, const json& args) -> json {
-    if (!fs::exists(data)) throw IrError("Optum Audit has no data here yet: open the app and look for your tools first");
-    Store store(data, catalog);
-    if (name == "list_tools") {
-      json list = store.tools();
-      for (auto& t : list) t.erase("added");
-      return {{"scanned", store.state().value("scanned", false)}, {"tools", list},
-              {"note", store.state().value("scanned", false) ? "Suggestions wait for the person to accept them in Optum Audit."
-                                                              : "Nothing scanned yet: ask the person to open Optum Audit and look for their tools."}};
-    }
-    const std::string v = args.value("vendor", ""), d = args.value("decision", ""), why = args.value("reason", "");
-    if (d != "include" && d != "exclude" && d != "personal") throw IrError("decision is include, exclude or personal");
-    if (why.empty() || why.size() > 500) throw IrError("a reason, up to 500 characters, for the person to read");
-    bool known = false;
-    for (const auto& t : store.tools()) known = known || t["vendor"] == v;
-    if (!known) throw IrError("no tool named \"" + v + "\" here: use a name from list_tools");
-    json props = store.proposals();
-    props[v] = {{"decision", d}, {"reason", why}, {"at", now_iso()}};
-    write_file(data / "ai-proposals.json", props.dump(1));
-    return "Suggested " + d + " for " + v + ". The person sees it in Optum Audit, with your reason, and decides.";
-  };
+}
+
+// One of the intake's tools, run against the person's data. Throws IrError with a reason the AI reads.
+json audit_tool_call(const fs::path& data, const json& catalog, const std::string& name, const json& args) {
+  if (!fs::exists(data)) throw IrError("Optum Audit has no data here yet: open the app and look for your tools first");
+  Store store(data, catalog);
+  if (name == "list_tools") {
+    json list = store.tools();
+    for (auto& t : list) t.erase("added");
+    return {{"scanned", store.state().value("scanned", false)}, {"tools", list},
+            {"note", store.state().value("scanned", false) ? "Suggestions wait for the person to accept them in Optum Audit."
+                                                            : "Nothing scanned yet: ask the person to open Optum Audit and look for their tools."}};
+  }
+  const std::string v = args.value("vendor", ""), d = args.value("decision", ""), why = args.value("reason", "");
+  if (d != "include" && d != "exclude" && d != "personal") throw IrError("decision is include, exclude or personal");
+  if (why.empty() || why.size() > 500) throw IrError("a reason, up to 500 characters, for the person to read");
+  bool known = false;
+  for (const auto& t : store.tools()) known = known || t["vendor"] == v;
+  if (!known) throw IrError("no tool named \"" + v + "\" here: use a name from list_tools");
+  json props = store.proposals();
+  props[v] = {{"decision", d}, {"reason", why}, {"at", now_iso()}};
+  write_file(data / "ai-proposals.json", props.dump(1));
+  return "Suggested " + d + " for " + v + ". The person sees it in Optum Audit, with your reason, and decides.";
+}
+
+// What the person's AI did, kept with their data. via: where the call came from, when not the MCP server.
+void audit_tool_log(const fs::path& data, const std::string& tool, const json& args, bool failed, bool refused = false, const std::string& via = "") {
+  std::ofstream f(data / "ai-log.jsonl", std::ios::app);
+  json e = {{"at", now_iso()}, {"tool", tool}, {"arguments", args}, {"failed", failed}};
+  if (refused) e["refused"] = true;  // switched off by the person
+  if (!via.empty()) e["via"] = via;
+  f << e.dump() << "\n";
+}
+
+}  // namespace
+
+int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
+  const json catalog = load_catalog(opt);
+  const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
+  const json tools = audit_tool_schemas();
+  auto log = [&](const std::string& tool, const json& args, bool failed, bool refused = false) { audit_tool_log(data, tool, args, failed, refused); };
+  auto call = [&](const std::string& name, const json& args) -> json { return audit_tool_call(data, catalog, name, args); };
   std::string line;
   while (std::getline(in, line)) {
     if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
@@ -744,6 +760,105 @@ int run_app(const AppOptions& opt) {
       if (tool.empty() || tool == t) a[t] = b["allow"].get<bool>();
     store.save();
     send_json(res, ai_connections(opt, store.dir(), store.state()));
+  });
+
+  // The Assistant: the person's own AI, limited to the intake's tools and their permissions. For Claude Code
+  // the calls go through the MCP server (which logs them); for a model Optum runs, through the same code here.
+  Assistant::Options ao;
+  ao.data = store.dir();
+  ao.mcp_command = audit_mcp_command(opt);
+  if (opt.data.empty()) {  // the server must find the same data: say where, always
+    ao.mcp_command.push_back("--data");
+    ao.mcp_command.push_back(store.dir().string());
+  }
+  if (const char* c = std::getenv("OPTUM_CLAUDE")) ao.claude_program = c;  // tests: a stand-in
+  ao.tools.schemas = [&] {
+    const json st = read_json_file(store.dir() / "state.json", json::object());
+    json out = json::array();
+    for (const auto& t : audit_tool_schemas())
+      if (ai_allowed(st, t["name"].get<std::string>())) out.push_back(t);
+    return out;
+  };
+  ao.tools.call = [&](const std::string& name, const json& args) -> std::string {
+    const std::string via = "Assistant: a model you chose";
+    if (name != "list_tools" && name != "propose_decision") throw IrError("no tool named \"" + name + "\"");
+    if (!ai_allowed(read_json_file(store.dir() / "state.json", json::object()), name)) {
+      audit_tool_log(store.dir(), name, args, true, true, via);
+      throw IrError("The person has switched " + name + " off in Optum's Settings (AI connections).");
+    }
+    try {
+      const json r = audit_tool_call(store.dir(), catalog, name, args);
+      audit_tool_log(store.dir(), name, args, false, false, via);
+      return r.is_string() ? r.get<std::string>() : r.dump(1);
+    } catch (const std::exception&) {
+      audit_tool_log(store.dir(), name, args, true, false, via);
+      throw;
+    }
+  };
+  Assistant assistant(ao);
+  auto assistant_view = [&] {  // with mu held
+    const json settings = store.state().value("assistant", json::object());
+    return json{{"providers", assistant.providers(settings)}, {"provider", settings.value("provider", "claude-code")}};
+  };
+  svr.Get("/api/assistant", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    send_json(res, assistant_view());
+  });
+  svr.Post("/api/assistant/settings", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    if (!b.is_object()) return send_json(res, {{"error", "provider, and for a model you choose: base_url and model"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    json& a = store.state()["assistant"];
+    if (!a.is_object()) a = json::object();
+    if (b.contains("provider")) {
+      const std::string p = b["provider"].is_string() ? b["provider"].get<std::string>() : "";
+      if (p != "claude-code" && p != "openai") return send_json(res, {{"error", "provider: claude-code or openai"}}, 400);
+      a["provider"] = p;
+    }
+    if (b.contains("openai")) {
+      const json o = b["openai"];
+      const std::string url = o.is_object() ? o.value("base_url", "") : "", model = o.is_object() ? o.value("model", "") : "";
+      if (url.size() > 300 || model.size() > 200 || (!url.empty() && url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0))
+        return send_json(res, {{"error", "base_url: an http:// address, up to 300 characters; model: its name"}}, 400);
+      a["openai"] = {{"base_url", url}, {"model", model}};
+    }
+    store.save();
+    send_json(res, assistant_view());
+  });
+  svr.Post("/api/assistant/models", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    try {
+      send_json(res, {{"models", list_models(b.is_object() ? b.value("base_url", "") : "")}});
+    } catch (const std::exception& e) {
+      send_json(res, {{"error", e.what()}}, 400);
+    }
+  });
+  svr.Post("/api/assistant/send", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    if (!b.is_object()) return send_json(res, {{"error", "provider, message, and conversation to continue one"}}, 400);
+    json settings;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      settings = store.state().value("assistant", json::object());
+    }
+    try {
+      const std::string run = assistant.start(settings, b.value("provider", settings.value("provider", "claude-code")), b.value("conversation", ""),
+                                              b.value("message", ""));
+      send_json(res, {{"run", run}});
+    } catch (const std::exception& e) {
+      send_json(res, {{"error", e.what()}}, 400);
+    }
+  });
+  svr.Get("/api/assistant/run", [&](const httplib::Request& req, httplib::Response& res) {
+    const std::string id = req.has_param("id") ? req.get_param_value("id") : "";
+    const std::size_t after = req.has_param("after") ? static_cast<std::size_t>(std::strtoull(req.get_param_value("after").c_str(), nullptr, 10)) : 0;
+    const json r = assistant.poll(id, after);
+    if (r.is_null()) return send_json(res, {{"error", "no such run"}}, 404);
+    send_json(res, r);
+  });
+  svr.Post("/api/assistant/stop", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    send_json(res, {{"stopped", assistant.stop(b.is_object() ? b.value("run", "") : "")}});
   });
 
   // The Dashboard: use from the scan, prices and verdicts from the last report, joined in dashboard().
