@@ -181,7 +181,8 @@ with tempfile.TemporaryDirectory() as d:
         report = next((e for e in events if e["event"] == "report"), {}).get("data", {})
         check(sorted(report.get("vendors", [])) == ["Calendly", "HubSpot", "QuickBooks", "Slack"] and report.get("personal") == 1 and report.get("skipped") == 1
               and report.get("added_unknown") == 1 and report.get("statement") is True, f"a report: the included catalog names and counts: {report}")
-        text = json.dumps(events)
+        # The events' content, without the random install id (32 hex characters can hold "45" by chance).
+        text = json.dumps([{k: v for k, v in e.items() if k != "install"} for e in events])
         for gone in ("OpenAI", "Salesforce", "Family Ledger", "TESCO", "42.1", "45", "/", "\\", "@", d):
             check(gone not in text.replace("https://", ""), f"not in the usage data: {gone!r}")
         check(len({e["install"] for e in events}) == 1 and all(len(e["install"]) == 32 for e in events), "one random install id")
