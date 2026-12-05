@@ -236,12 +236,19 @@
       <p><span id="version"></span> <span id="updates-setting"></span></p>
       <p><span id="usage-setting"></span></p>
     </div>
-    <div class="panel settings">
-      <h2>Your AI</h2>
-      <p>Your own AI assistant can help sort your tools: it sees what Optum found as counts, suggests, and you decide here. To link
-        Claude Code, run:</p>
-      <pre><code id="mcp-command">claude mcp add optum-audit -- optum-audit mcp</code></pre>
-      <p class="small">Any assistant that speaks MCP works the same way: its server command is <code>optum-audit mcp</code>.</p>
+    <div class="panel settings ai">
+      <h2>AI connections</h2>
+      <p class="small">Your own AI assistant can work with Optum through MCP. Each connection is separate: its own command, its own
+        tools, and its own permissions, so allowing one never allows another. Optum never changes your AI's settings: you link it.</p>
+      <div id="ai-servers"></div>
+      <h3>What your AI did</h3>
+      <p class="small" id="ai-activity-note"></p>
+      <div class="table-wrap ai-activity-wrap">
+        <table class="ai-activity" id="ai-activity">
+          <thead><tr><th>When</th><th>Connection</th><th>Tool</th><th>What</th><th>Result</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
     <div class="panel settings">
       <h2>Your data</h2>

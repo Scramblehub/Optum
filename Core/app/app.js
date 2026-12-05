@@ -269,8 +269,107 @@ window.addEventListener("resize", () => {
   window.__dashResize = setTimeout(() => { if (dash && !$("#dash-body").hidden && !document.querySelector('[data-view="dashboard"]').hidden) renderWeekChart(dash); }, 150);
 });
 
+// ---------------------------------------------------------------------------- AI connections
+
+// Optum's three MCP servers, apart and managed here. Only what Solo runs can be switched; the Workshop's
+// two are shown for what they are, with the command an engagement uses.
+let ai = null;
+
+function copyButton(text) {
+  const b = el("button", "copy", "Copy");
+  b.type = "button";
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+    catch (e) { b.textContent = "Select and copy it"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1800);
+  });
+  return b;
+}
+function codeBlock(text) {
+  const w = el("div", "code-row"), pre = el("pre"), code = el("code", "", text);
+  pre.append(code);
+  w.append(pre, copyButton(text));
+  return w;
+}
+
+async function setAI(body) {
+  try { ai = await json("/api/ai", { method: "POST", body }); renderAI(); } catch (e) { showError(e); }
+}
+
+async function renderAIConnections() {
+  try { ai = await json("/api/ai"); } catch (e) { showError(e); return; }
+  renderAI();
+}
+
+function renderAI() {
+  const box = $("#ai-servers");
+  box.replaceChildren();
+  for (const srv of ai.servers) {
+    const card = el("section", "ai-server" + (srv.available ? (srv.on ? " on" : " off") : " elsewhere"));
+    const head = el("div", "ai-head");
+    head.append(el("h3", "", srv.name));
+    if (srv.available) {
+      const lab = el("label", "switch"), box2 = el("input");
+      box2.type = "checkbox";
+      box2.checked = srv.on;
+      box2.addEventListener("change", () => setAI({ server: srv.id, allow: box2.checked }));
+      lab.append(box2, el("span", "", srv.on ? "On" : "Off"));
+      head.append(lab);
+    } else head.append(el("span", "badge", "For company engagements"));
+    card.append(head, el("p", "", srv.what), el("p", "small", srv.where));
+
+    const ul = el("ul", "ai-tools");
+    for (const t of srv.tools) {
+      const li = el("li");
+      if (srv.available) {
+        const lab = el("label"), cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = !!t.allowed;
+        cb.addEventListener("change", () => setAI({ server: srv.id, tool: t.name, allow: cb.checked }));
+        lab.append(cb, el("code", "", t.name), el("span", "", t.what));
+        li.append(lab);
+      } else li.append(el("code", "", t.name), el("span", "", t.what));
+      ul.append(li);
+    }
+    if (srv.available) {
+      card.append(el("p", "label", "What it may do"), ul);
+      card.append(el("p", "label", "Link Claude Code: run this once in a terminal"), codeBlock(srv.claude_code));
+      const det = el("details", "other-clients");
+      det.append(el("summary", "", "Other assistants (Claude Desktop, Cursor and others): add this to their MCP settings"), codeBlock(srv.config));
+      card.append(det, el("p", "small", "Every call is logged: " + srv.log + "."));
+    } else {
+      // Not in Solo: folded, so the one that runs here leads.
+      const det = el("details", "other-clients");
+      det.append(el("summary", "", `Show what it can do (${srv.tools.length} tools)`), ul,
+        el("p", "label", "Its server command, in an engagement"), codeBlock(srv.claude_code),
+        el("p", "small", "Every call is logged: " + srv.log + "."));
+      card.append(det);
+    }
+    box.append(card);
+  }
+
+  const names = Object.fromEntries(ai.servers.map((s) => [s.id, s.name]));
+  const tb = $("#ai-activity tbody");
+  tb.replaceChildren();
+  for (const e of ai.activity) {
+    const tr = el("tr"), a = e.arguments || {};
+    const what = a.vendor ? `${a.vendor}${a.decision ? ": " + a.decision : ""}` : "";
+    const when = e.at ? new Date(e.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+    const result = e.refused ? "Refused: switched off" : e.failed ? "Failed" : "Done";
+    tr.append(el("td", "", when), el("td", "", names[e.server] || e.server), el("td", "", e.tool), el("td", "", what),
+      el("td", e.refused || e.failed ? "warn" : "", result));
+    if (a.reason) tr.title = a.reason;
+    tb.append(tr);
+  }
+  $("#ai-activity").hidden = !ai.activity.length;
+  $("#ai-activity-note").textContent = ai.activity.length
+    ? `The last ${ai.activity.length} of ${ai.calls} calls, newest first. The Workshop's sessions log to their engagement's own audit chain.`
+    : "Nothing yet. When your AI uses a connection, each call shows here.";
+}
+
 function renderSettings() {
   $("#data-dir").textContent = state.data_dir || "";
+  renderAIConnections();
   renderConsent();
   renderUpdates();
 }

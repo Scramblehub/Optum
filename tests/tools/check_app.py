@@ -161,6 +161,35 @@ with tempfile.TemporaryDirectory() as d:
         log = open(os.path.join(data, "ai-log.jsonl")).read().splitlines()
         check(len(log) == 4 and all("tool" in json.loads(x) for x in log), f"every call the AI made, logged with the data: {len(log)}")
 
+        # AI connections: three servers, apart; only Solo's own can be switched, a tool at a time, and the running
+        # server obeys at once. Its activity is the same log, newest first.
+        st, aiv = c.j("GET", "/api/ai")
+        srv = {x["id"]: x for x in aiv.get("servers", [])} if st == 200 else {}
+        check(set(srv) == {"audit", "setup", "polish"} and srv["audit"]["available"] and not srv["setup"]["available"] and not srv["polish"]["available"]
+              and srv["audit"]["on"] and " mcp" in srv["audit"]["claude_code"] and "optum-audit" in srv["audit"]["config"],
+              f"the three connections: {sorted(srv)}")
+        check(len(aiv.get("activity", [])) == 4 and aiv["activity"][0]["server"] == "audit", "the activity: the AI's calls, newest first")
+        check(c.j("POST", "/api/ai", {"server": "setup", "allow": True})[0] == 400, "the Workshop's connections aren't switched here")
+        check(c.j("POST", "/api/ai", {"server": "audit", "tool": "delete_everything", "allow": True})[0] == 400, "an unknown tool: refused")
+        st, aiv = c.j("POST", "/api/ai", {"server": "audit", "tool": "propose_decision", "allow": False})
+        tools_now = {t["name"]: t["allowed"] for t in aiv["servers"][0]["tools"]}
+        check(st == 200 and tools_now == {"list_tools": True, "propose_decision": False}, f"one tool switched off: {tools_now}")
+        rpc2 = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "propose_decision", "arguments":
+                    {"vendor": "Slack", "decision": "exclude", "reason": "x"}}}]
+        m = subprocess.run([os.path.join(os.path.dirname(OPTUM), "optum-audit"), "mcp", "--data", data],
+                           input="".join(json.dumps(x) + "\n" for x in rpc2), capture_output=True, text=True, timeout=60)
+        replies = {r["id"]: r for r in map(json.loads, m.stdout.splitlines())}
+        listed = [t["name"] for t in replies.get(2, {}).get("result", {}).get("tools", [])]
+        check(listed == ["list_tools"] and replies.get(3, {}).get("result", {}).get("isError"), f"the server lists only what's allowed, and refuses the rest: {listed}")
+        last = json.loads(open(os.path.join(data, "ai-log.jsonl")).read().splitlines()[-1])
+        check(last.get("refused") is True and last.get("tool") == "propose_decision", f"a refused call is logged as refused: {last}")
+        st, s = c.j("GET", "/api/state")
+        check("proposal" not in next(t for t in s["tools"] if t["vendor"] == "Slack"), "and no suggestion was recorded")
+        st, aiv = c.j("POST", "/api/ai", {"server": "audit", "allow": True})
+        check(all(t["allowed"] for t in aiv["servers"][0]["tools"]), "the whole connection switched back on")
+
         csv = "Date,Description,Amount,Currency\n" + "".join(
             f"2026-{m}-0{k},{n},{a},GBP\n" for m in ("09", "10", "11") for k, (n, a) in enumerate((("HUBSPOT INC", 45), ("CALENDLY", 12), ("OPENAI *CHATGPT", 20),
                                                                                                    ("TESCO STORES 1234", 42.1), ("NETFLIX.COM", 10.99)), 1))
