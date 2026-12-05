@@ -28,6 +28,7 @@ from urllib.parse import unquote_plus
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from record import Pseudonymiser, load_key, make_record  # noqa: E402
+from recording_lock import append_line  # noqa: E402
 
 TESTCO = os.path.dirname(os.path.dirname(HERE))
 
@@ -108,9 +109,19 @@ def main():
         d["last"] = at
     files, counts = {}, {"http": 0, "sql": 0, "process": 0, "file": 0}
 
+    class Locked:  # a line at a time, under the lock retention takes (testco/observe/recording_lock.py)
+        def __init__(self, path):
+            self.path = path
+
+        def write(self, text):
+            append_line(self.path, text)
+
+        def close(self):
+            pass
+
     def out(name):
         if name not in files:
-            files[name] = open(os.path.join(a.out, name), "a", encoding="utf-8", buffering=1)  # a line at a time
+            files[name] = Locked(os.path.join(a.out, name))
         return files[name]
 
     for line in sys.stdin:

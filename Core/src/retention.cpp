@@ -1,6 +1,8 @@
 #include "optum/retention.hpp"
 
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -10,6 +12,8 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <map>
+#include <random>
 #include <set>
 #include <sstream>
 
@@ -40,6 +44,33 @@ std::string iso_utc(double secs) {
   return buf;
 }
 
+// A recording file held under flock(LOCK_EX): the writers (testco/observe/recording_lock.py) take the
+// same lock for each line and reopen the path if it was swapped meanwhile, so nothing is appended between
+// retention reading a file and replacing it. Read through the held descriptor.
+struct LockedFile {
+  int fd = -1;
+  ~LockedFile() {
+    if (fd >= 0) ::close(fd);
+  }
+};
+
+std::string read_locked(const fs::path& p, LockedFile& lf) {
+  lf.fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC);
+  if (lf.fd < 0) throw IrError("cannot read " + p.string() + ": " + std::strerror(errno));
+  while (::flock(lf.fd, LOCK_EX) != 0)
+    if (errno != EINTR) throw IrError("cannot lock " + p.string() + ": " + std::strerror(errno));
+  std::string text;
+  char buf[65536];
+  for (;;) {
+    const ssize_t n = ::read(lf.fd, buf, sizeof buf);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) throw IrError("cannot read " + p.string() + ": " + std::strerror(errno));
+    if (n == 0) break;
+    text.append(buf, static_cast<std::size_t>(n));
+  }
+  return text;
+}
+
 std::string read_file(const fs::path& p) {
   std::ifstream in(p, std::ios::binary);
   if (!in) throw IrError("cannot read " + p.string());
@@ -60,14 +91,31 @@ std::vector<std::string> split_lines(const std::string& text) {
   return out;
 }
 
-// Writes `data` to `path`, fsynced.
-void write_synced(const fs::path& path, const std::string& data) {
-  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-  if (fd < 0) throw IrError("cannot write " + path.string() + ": " + std::strerror(errno));
+// Writes `data` to a new file beside `target`, fsynced, and returns its path. The name is unique and the
+// file created exclusively, never through a link: a name planted in advance (a symlink to another file)
+// is refused, not followed and truncated.
+fs::path write_synced(const fs::path& target, const std::string& data) {
+  std::random_device rd;
+  int fd = -1;
+  fs::path path;
+  for (int attempt = 0; attempt < 16 && fd < 0; ++attempt) {
+    char suffix[24];
+    std::snprintf(suffix, sizeof suffix, "%08x%08x", rd(), rd());
+    path = target.parent_path() / ("." + target.filename().string() + ".optum-tmp-" + suffix);
+    fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0 && errno != EEXIST) throw IrError("cannot write " + path.string() + ": " + std::strerror(errno));
+  }
+  if (fd < 0) throw IrError("cannot create a staging file beside " + target.string());
+  struct stat st{};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+    ::close(fd);
+    throw IrError(path.string() + ": the staging file isn't a new plain file");
+  }
   std::size_t off = 0;
   while (off < data.size()) {
     const ssize_t n = ::write(fd, data.data() + off, data.size() - off);
-    if (n < 0) {
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
       const int e = errno;
       ::close(fd);
       throw IrError("error writing " + path.string() + ": " + std::strerror(e));
@@ -79,7 +127,8 @@ void write_synced(const fs::path& path, const std::string& data) {
     ::close(fd);
     throw IrError("fsync failed on " + path.string() + ": " + std::strerror(e));
   }
-  ::close(fd);
+  if (::close(fd) != 0) throw IrError("closing " + path.string() + " failed: " + std::strerror(errno));
+  return path;
 }
 
 void sync_dir(const fs::path& dir) {
@@ -121,19 +170,23 @@ std::optional<double> parse_iso_time(const std::string& t) {
   int y = 0, mo = 0, d = 0, h = 0, mi = 0;
   double s = 0;
   int consumed = 0;
-  if (std::sscanf(t.c_str(), "%4d-%2d-%2d%n", &y, &mo, &d, &consumed) != 3) return std::nullopt;
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return std::nullopt;
+  if (t.size() < 10 || std::sscanf(t.c_str(), "%4d-%2d-%2d%n", &y, &mo, &d, &consumed) != 3 || consumed != 10) return std::nullopt;
+  if (mo < 1 || mo > 12 || d < 1) return std::nullopt;
+  static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+  if (d > days[mo - 1] + (mo == 2 && leap ? 1 : 0)) return std::nullopt;  // no 2026-02-31
   const std::string rest = t.substr(static_cast<std::size_t>(consumed));
   double tz = 0;
   if (!rest.empty()) {
     if (rest[0] != 'T' && rest[0] != ' ') return std::nullopt;
     int n = 0;
     if (std::sscanf(rest.c_str() + 1, "%2d:%2d:%lf%n", &h, &mi, &s, &n) != 3) return std::nullopt;
-    if (h > 23 || mi > 59 || s >= 61) return std::nullopt;
+    if (h < 0 || h > 23 || mi < 0 || mi > 59 || !(s >= 0 && s < 61)) return std::nullopt;
     const std::string z = rest.substr(static_cast<std::size_t>(n) + 1);
     if (!z.empty() && z != "Z") {
-      int th = 0, tm = 0;
-      if ((z[0] != '+' && z[0] != '-') || std::sscanf(z.c_str() + 1, "%2d:%2d", &th, &tm) != 2) return std::nullopt;
+      int th = 0, tm = 0, used = 0;
+      if ((z[0] != '+' && z[0] != '-') || std::sscanf(z.c_str() + 1, "%2d:%2d%n", &th, &tm, &used) != 2) return std::nullopt;
+      if (static_cast<std::size_t>(used) + 1 != z.size() || th < 0 || th > 14 || tm < 0 || tm > 59) return std::nullopt;  // nothing after it
       tz = (z[0] == '-' ? -1.0 : 1.0) * (th * 3600.0 + tm * 60.0);
     }
   }
@@ -168,10 +221,11 @@ json recordings_apply(const fs::path& dir, const fs::path& audit_log, const std:
     std::vector<std::string> removed_hashes;
   };
   std::vector<Plan> plans;
+  std::map<fs::path, LockedFile> locks;  // held until the replacements are in place
   for (const auto& path : recording_files(dir)) {
     Plan p;
     p.path = path;
-    p.before_text = read_file(path);
+    p.before_text = read_locked(path, locks[path]);
     const std::string stem = path.stem().string();
     for (const auto& line : split_lines(p.before_text)) {
       if (line.empty()) continue;
@@ -261,9 +315,16 @@ json recordings_apply(const fs::path& dir, const fs::path& audit_log, const std:
   try {
     for (const auto& p : plans) {
       if (p.removed_hashes.empty()) continue;
-      const fs::path tmp = p.path.parent_path() / ("." + p.path.filename().string() + ".optum-tmp");
-      swaps.emplace_back(tmp, p.path);
-      write_synced(tmp, p.after_text);
+      swaps.emplace_back(write_synced(p.path, p.after_text), p.path);
+    }
+    // Before the proof is written: each file is still the one read, at the size read. A writer that
+    // doesn't take the lock and appended anyway stops it here, with nothing recorded or replaced.
+    for (const auto& p : plans) {
+      if (p.removed_hashes.empty()) continue;
+      struct stat held{}, current{};
+      if (::fstat(locks[p.path].fd, &held) != 0 || ::stat(p.path.c_str(), &current) != 0 || held.st_ino != current.st_ino ||
+          held.st_dev != current.st_dev || static_cast<std::size_t>(held.st_size) != p.before_text.size())
+        throw IrError(p.path.string() + ": changed while retention ran (a write without the lock): nothing deleted; run it again");
     }
     entry = audit_append(audit_log, actor, action, dir.string(), detail);
   } catch (...) {

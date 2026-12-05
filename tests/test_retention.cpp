@@ -215,3 +215,76 @@ TEST_CASE("a broken audit log is refused and nothing is touched") {
   CHECK_THROWS_AS(recordings_verify_deleted(f.dir, f.log), IrError);
   CHECK(read_lines(f.dir / "shop.jsonl").size() == 1);
 }
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+TEST_CASE("parse_iso_time refuses impossible dates, trailing text and offsets out of range") {
+  CHECK_FALSE(parse_iso_time("2026-02-31"));               // no 31 February
+  CHECK_FALSE(parse_iso_time("2026-04-31T00:00:00Z"));
+  CHECK_FALSE(parse_iso_time("2023-02-29"));               // not a leap year
+  CHECK(parse_iso_time("2024-02-29"));                     // a leap year
+  CHECK_FALSE(parse_iso_time("2026-01-01xyz"));
+  CHECK_FALSE(parse_iso_time("2026-01-01T10:00:00Zjunk"));
+  CHECK_FALSE(parse_iso_time("2026-01-01T10:00:00+01:00junk"));
+  CHECK_FALSE(parse_iso_time("2026-01-01T10:00:00+15:00"));
+  CHECK_FALSE(parse_iso_time("2026-01-01T10:00:00+01:60"));
+  CHECK_FALSE(parse_iso_time("2026-01-01T24:00:00Z"));
+}
+
+TEST_CASE("a symlink planted where the staging file used to go isn't followed") {
+  Fixture f("symlink");
+  const fs::path victim = f.dir.parent_path() / "optum_ret_victim.txt";
+  write(victim, {"keep me"});
+  for (const char* name : {"accounting.jsonl", "shop.jsonl"})
+    fs::create_symlink(victim, f.dir / (std::string(".") + name + ".optum-tmp"));
+  RetentionSelector sel;
+  sel.keep_days = 30;
+  recordings_apply(f.dir, f.log, "recordings.expire", sel, false, "tester", NOW);
+  CHECK(read_lines(victim) == std::vector<std::string>{"keep me"});
+  CHECK(read_lines(f.dir / "accounting.jsonl").size() == 2);
+}
+
+namespace {
+// The writers' protocol (testco/observe/recording_lock.py): append one line under the lock, reopening if
+// the path was swapped meanwhile.
+void locked_append(const fs::path& p, const std::string& line) {
+  for (;;) {
+    const int fd = ::open(p.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0644);
+    ::flock(fd, LOCK_EX);
+    struct stat a{}, b{};
+    ::fstat(fd, &a);
+    const bool same = ::stat(p.c_str(), &b) == 0 && a.st_ino == b.st_ino;
+    if (same) {
+      const std::string text = line + "\n";
+      (void)!::write(fd, text.data(), text.size());
+    }
+    ::close(fd);
+    if (same) return;
+  }
+}
+}  // namespace
+
+TEST_CASE("lines appended while retention runs aren't lost") {
+  Fixture f("concurrent");
+  constexpr int kLines = 300;
+  const pid_t pid = fork();
+  REQUIRE(pid >= 0);
+  if (pid == 0) {
+    for (int i = 0; i < kLines; ++i) locked_append(f.dir / "shop.jsonl", rec("shop", "2026-11-21T09:00:00Z", "writer-" + std::to_string(i)));
+    _exit(0);
+  }
+  RetentionSelector sel;
+  sel.keep_days = 30;
+  for (int run = 0; run < 20; ++run) recordings_apply(f.dir, f.log, "recordings.expire", sel, false, "tester", NOW);
+  int st = 0;
+  waitpid(pid, &st, 0);
+  recordings_apply(f.dir, f.log, "recordings.expire", sel, false, "tester", NOW);
+  int written = 0;
+  for (const auto& l : read_lines(f.dir / "shop.jsonl")) written += l.find("writer-") != std::string::npos;
+  CHECK(written == kLines);
+  CHECK(audit_verify(f.log).ok);
+}
