@@ -28,6 +28,11 @@ run = lambda *a: subprocess.run([OPTUM, *a], capture_output=True, text=True)  # 
 
 FAKE_PY = '''
 import contextlib
+import os
+def _log(what):  # the test reads this: was the database touched?
+    if os.environ.get("FAKE_PLATFORM_LOG"):
+        with open(os.environ["FAKE_PLATFORM_LOG"], "a") as f:
+            f.write(what + "\\n")
 class _Tx:
     def execute(self, sql, params=None): return None
     def audit(self, *a, **k): return None
@@ -39,12 +44,16 @@ class _Claim:
     def release(self, reason): pass
 _DONE = set()
 class Platform:
-    def __init__(self, *a, **k): pass
-    def migrate(self, *a, **k): return 1
+    def __init__(self, *a, **k): _log("constructed")
+    def migrate(self, *a, **k):
+        _log("migrated")
+        return 1
     @contextlib.contextmanager
     def transaction(self, actor):
         yield _Tx()
     def claim(self, key, actor):
+        if key == "event explode":
+            raise RuntimeError("the database is down")
         c = _Claim(key in _DONE)
         c.key = key
         return c
@@ -53,11 +62,13 @@ class Platform:
 FAKE_JS = '''
 const done = new Set();
 class ClaimLost extends Error {}
+const log = (what) => process.env.FAKE_PLATFORM_LOG && require("fs").appendFileSync(process.env.FAKE_PLATFORM_LOG, what + "\\n");
 class Platform {
-  constructor() {}
-  async migrate() { return 1; }
+  constructor() { log("constructed"); }
+  async migrate() { log("migrated"); return 1; }
   async transaction(actor, fn) { return fn({ execute: async () => ({ rows: [] }), audit: async () => null }); }
   async claim(key) {
+    if (key === "event explode") throw new Error("the database is down");
     return { done: done.has(key), busy: false, finish: async () => { done.add(key); }, release: async () => null };
   }
 }
@@ -139,9 +150,11 @@ with tempfile.TemporaryDirectory() as d:
         return {"X-Signature-Time": at, "X-Signature": "sha256=" + hmac.new(secret.encode(), at.encode() + b"." + body, hashlib.sha256).hexdigest()}
 
     for lang, cmd in langs:
-        p, _ = start(lang, cmd)
+        touched = os.path.join(d, f"{lang}-platform.log")
+        p, _ = start(lang, cmd, FAKE_PLATFORM_LOG=touched)
         p.wait(timeout=10)
         check(p.returncode != 0 and "EVENT_AUTH" in p.stderr.read(), f"{lang}: without a declared way to trust events, it doesn't start")
+        check(not os.path.exists(touched), f"{lang}: and never connects to the database or migrates it: {open(touched).read() if os.path.exists(touched) else ''}")
         p, base = start(lang, cmd, EVENT_AUTH="hmac", EVENT_SECRET=SECRET)
         try:
             st, body = fetch("GET", base + "/health")
@@ -155,6 +168,12 @@ with tempfile.TemporaryDirectory() as d:
             check(post(base + "/events", ev, signed(ev)) == 200 and post(base + "/events", ev, signed(ev)) == 200, f"{lang}: a signed event handled, twice answered")
             big = json.dumps({"id": "e3", "pad": "x" * 5000}).encode()
             check(post(base + "/events", big, signed(big)) in (413, "reset"), f"{lang}: a body over the limit is refused")
+            boom = json.dumps({"id": "explode", "type": "month_end"}).encode()
+            check(post(base + "/events", boom, signed(boom)) == 503 and fetch("GET", base + "/health")[0] == 200,
+                  f"{lang}: the database failing on a claim: a 503, and the service still up")
+            for bad in (5, "", "x" * 201, {"a": 1}, ["e1"], "line\nbreak"):
+                b = json.dumps({"id": bad, "type": "month_end"}).encode()
+                check(post(base + "/events", b, signed(b)) == 400, f"{lang}: an id that isn't a plain non-empty string is refused: {bad!r}")
             _, metrics = fetch("GET", base + "/metrics")
             check('outcome="handled"} 1' in metrics and 'outcome="duplicate"} 1' in metrics, f"{lang}: /metrics: once handled, once a duplicate: {metrics}")
         finally:
