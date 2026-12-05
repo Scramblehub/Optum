@@ -95,12 +95,16 @@
     <div class="panel as-setup" id="as-setup" hidden>
      <p id="as-detail"></p>
      <form id="as-model-form" class="as-model" hidden>
-      <label>Its address <input id="as-url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off"></label>
+      <label>Service <select id="as-service"></select></label>
+      <label class="grow">Its address <input id="as-url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false"></label>
+      <label id="as-key-row" class="grow">Your key <input id="as-key" type="password" autocomplete="off" spellcheck="false"></label>
       <button type="button" id="as-find">Find its models</button>
-      <label>Model <input id="as-model" list="as-models" placeholder="e.g. qwen3:14b" autocomplete="off"></label>
+      <label class="grow">Model <input id="as-model" list="as-models" placeholder="e.g. qwen3:14b" autocomplete="off" spellcheck="false"></label>
       <datalist id="as-models"></datalist>
       <button type="submit" class="primary">Use it</button>
-      <p class="small">Ollama: http://127.0.0.1:11434/v1 · LM Studio: http://127.0.0.1:1234/v1 · llama.cpp: http://127.0.0.1:8080/v1</p>
+      <p class="small" id="as-hint"></p>
+      <p class="small" id="as-key-note" hidden>Your key stays in Optum's data folder on this computer, readable by your account only, and is
+        sent only to this service's address. It is never shown again. <button type="button" class="link inline" id="as-forget-key">Forget the key</button></p>
      </form>
     </div>
     <div class="chat-log" id="as-log" aria-live="polite"></div>

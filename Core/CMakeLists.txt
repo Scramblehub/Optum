@@ -28,6 +28,31 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/app/app.js OPTUM_APP_JS)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/catalog/vendors.json OPTUM_CATALOG_JSON)
 configure_file(src/app_assets.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp @ONLY)
 
+# cpp-httplib (header-only), with TLS from Mbed TLS so the app can reach https:// services (an AI service the
+# person chooses). One target for everything that includes httplib.h: the TLS switch changes its classes, so
+# every user must agree. Mbed TLS is the 3.6 LTS release, pinned by the hash Mbed TLS publishes, built static;
+# certificates come from the system (Windows' store; Linux's CA bundle).
+include(FetchContent)
+FetchContent_Declare(mbedtls
+  URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+  URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  EXCLUDE_FROM_ALL)
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(mbedtls)
+add_library(optum_httplib INTERFACE)
+target_include_directories(optum_httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
+# No "Expect: 100-continue" on requests: some servers never answer it, and each request then waited a second.
+target_compile_definitions(optum_httplib INTERFACE CPPHTTPLIB_MBEDTLS_SUPPORT CPPHTTPLIB_EXPECT_100_THRESHOLD=1073741824)
+target_link_libraries(optum_httplib INTERFACE mbedtls mbedx509 mbedcrypto)
+if(WIN32)
+  target_link_libraries(optum_httplib INTERFACE crypt32 bcrypt)
+endif()
+
 # Optum Audit's app, alone: what optum-audit (the download) and optum app run. Portable: Linux and Windows.
 add_library(optum_audit_lib STATIC
   ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp
@@ -42,9 +67,8 @@ add_library(optum_audit_lib STATIC
   src/window.cpp
 )
 target_include_directories(optum_audit_lib PUBLIC include PRIVATE src)
-target_include_directories(optum_audit_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
 find_package(Threads REQUIRED)
-target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_sqlite Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_httplib optum_sqlite Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(optum_audit_lib PRIVATE ${OPTUM_WARNINGS})
 set(OPTUM_AUDIT_VERSION 0.3.1)  # the download's own version, apart from the engine's; optum app reports it too
 target_compile_definitions(optum_audit_lib PUBLIC OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
@@ -138,14 +162,13 @@ add_library(optum_core
   src/dwarf.cpp
 )
 target_include_directories(optum_core PUBLIC include)
-# cpp-httplib (header-only) for optum serve; OpenSSL's libcrypto for its password hashes and tokens.
-target_include_directories(optum_core SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/External_Libraries/cpp-httplib)
+# cpp-httplib for optum serve (optum_httplib, above); OpenSSL's libcrypto for its password hashes and tokens.
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # compressed debug sections (Go's)
 target_link_libraries(optum_core PUBLIC nlohmann_json::nlohmann_json
                       PRIVATE ZLIB::ZLIB tree_sitter tree_sitter_python tree_sitter_javascript
-                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto optum_sqlite
+                              tree_sitter_typescript tree_sitter_c capstone Threads::Threads OpenSSL::Crypto optum_sqlite optum_httplib
                       PUBLIC optum_audit_lib)
 target_compile_options(optum_core PRIVATE ${OPTUM_WARNINGS})
 

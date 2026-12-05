@@ -819,7 +819,16 @@ int run_app(const AppOptions& opt) {
       const json o = b["openai"];
       const std::string url = o.is_object() ? o.value("base_url", "") : "", model = o.is_object() ? o.value("model", "") : "";
       if (url.size() > 300 || model.size() > 200 || (!url.empty() && url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0))
-        return send_json(res, {{"error", "base_url: an http:// address, up to 300 characters; model: its name"}}, 400);
+        return send_json(res, {{"error", "base_url: an http:// or https:// address, up to 300 characters; model: its name"}}, 400);
+      // The key, when one is given ("" forgets it): kept apart from the settings, never sent back.
+      if (o.is_object() && o.contains("key")) {
+        if (!o["key"].is_string()) return send_json(res, {{"error", "key: text"}}, 400);
+        try {
+          assistant.set_key(url, o["key"].get<std::string>());
+        } catch (const std::exception& e) {
+          return send_json(res, {{"error", e.what()}}, 400);
+        }
+      }
       a["openai"] = {{"base_url", url}, {"model", model}};
     }
     store.save();
@@ -828,7 +837,10 @@ int run_app(const AppOptions& opt) {
   svr.Post("/api/assistant/models", [&](const httplib::Request& req, httplib::Response& res) {
     const json b = json::parse(req.body, nullptr, false);
     try {
-      send_json(res, {{"models", list_models(b.is_object() ? b.value("base_url", "") : "")}});
+      // The key typed in but not saved yet, else the one saved for that service.
+      const std::string url = b.is_object() ? b.value("base_url", "") : "";
+      const std::string typed = b.is_object() && b.contains("key") && b["key"].is_string() ? b["key"].get<std::string>() : "";
+      send_json(res, {{"models", list_models(url, typed.empty() ? assistant.key_for(url) : typed)}});
     } catch (const std::exception& e) {
       send_json(res, {{"error", e.what()}}, 400);
     }

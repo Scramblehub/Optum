@@ -90,8 +90,11 @@ Order, a PR each:
    each provider's output into the same events, and the page draws only those. Providers now: Claude Code (its
    CLI, headless, with no built-in tools and only Optum's MCP server) and any OpenAI-compatible server over
    http:// (Ollama, LM Studio, llama.cpp, vLLM), for which Optum runs the tool loop itself, offering only the
-   tools allowed in AI connections and logging each call. Next: cloud APIs that need HTTPS with the person's own
-   key (OpenAI, OpenRouter, Anthropic), more agent CLIs (Codex, Gemini CLI), and conversations kept on disk.
+   tools allowed in AI connections and logging each call. Then services over https:// with the person's own key
+   (presets: OpenAI, Anthropic, Google Gemini, OpenRouter; any other OpenAI-compatible address): TLS from Mbed TLS,
+   certificates checked against the system's; keys kept by service in the data folder (owner-only), never sent
+   back to the page, never over plain http:// except to this computer, never echoed in an error. Next: more agent
+   CLIs (Codex, Gemini CLI) and conversations kept on disk.
    Any other MCP-capable app links through AI connections.)*
 4. Scene, Flows and Data, from the Suite.
 5. Proposal and Compare.
