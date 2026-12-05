@@ -1,6 +1,7 @@
 name: CI
 # Run by hand (the Actions tab, or gh workflow run CI): the minutes are limited, so the suite runs on
-# the developer's machine before each push (tools/test_local.sh: the same presets and tests).
+# the developer's machine before each push (tools/test_local.sh: asan and release, the same tests). This runs all
+# three presets, and its check names are the ones main's ruleset requires: keep them for collaborators' PRs.
 on:
   workflow_dispatch:
 
