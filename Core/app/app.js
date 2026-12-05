@@ -36,7 +36,7 @@ function showError(e) {
 }
 
 // The frame: one view at a time, chosen in the sidebar; the address keeps it (#/audit) across reloads.
-const VIEWS = ["dashboard", "audit", "findings", "plans", "safety", "scene", "flows", "proposal", "develop", "data", "settings"];
+const VIEWS = ["dashboard", "assistant", "audit", "findings", "plans", "safety", "scene", "flows", "proposal", "develop", "data", "settings"];
 function go(view) {
   if (!VIEWS.includes(view)) view = state && state.scanned ? "dashboard" : "audit";
   document.querySelectorAll(".view").forEach((v) => { v.hidden = v.dataset.view !== view; });
@@ -46,6 +46,7 @@ function go(view) {
   });
   if (location.hash !== "#/" + view) history.replaceState(null, "", "#/" + view);
   if (view === "dashboard") renderDashboard();
+  if (view === "assistant") renderAssistant();
   if (view === "settings") renderSettings();
   if (view === "audit") renderTools();
   window.scrollTo(0, 0);
@@ -268,6 +269,228 @@ window.addEventListener("resize", () => {
   clearTimeout(window.__dashResize);
   window.__dashResize = setTimeout(() => { if (dash && !$("#dash-body").hidden && !document.querySelector('[data-view="dashboard"]').hidden) renderWeekChart(dash); }, 150);
 });
+
+// ---------------------------------------------------------------------------- the assistant
+
+// A conversation with the person's own AI. The app's server runs it and turns each provider's output into
+// the same events; this draws them. The transcript lives on this page only.
+const as = { info: null, conversation: null, run: null, after: 0, bubble: null, text: "", chips: {}, starters: true };
+const STARTERS = ["Which of my tools look personal rather than work?", "Suggest decisions for the tools I haven't decided yet",
+  "Which tools do I barely use?"];
+
+// A little Markdown, built as elements (never as HTML): paragraphs, - and 1. lists, **bold** and `code`.
+function chatInline(parent, text) {
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > at) parent.append(document.createTextNode(text.slice(at, m.index)));
+    parent.append(m[0][0] === "*" ? el("strong", "", m[0].slice(2, -2)) : el("code", "", m[0].slice(1, -1)));
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) parent.append(document.createTextNode(text.slice(at)));
+}
+function chatMarkdown(box, text) {
+  box.replaceChildren();
+  let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd(), li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
+    if (li) {
+      const kind = /^\s*\d+\./.test(line) ? "ol" : "ul";
+      if (!list || list.tagName.toLowerCase() !== kind) { list = el(kind); box.append(list); }
+      const item = el("li");
+      chatInline(item, li[1]);
+      list.append(item);
+    } else if (!line.trim()) list = null;
+    else {
+      list = null;
+      const p = el("p");
+      chatInline(p, line.replace(/^#+\s*/, ""));
+      box.append(p);
+    }
+  }
+}
+
+function toolLabel(name, input) {
+  if (name === "list_tools") return "Looked at your tools";
+  if (name === "propose_decision") {
+    const words = { include: "include", exclude: "skip", personal: "personal" };
+    return `Suggested ${words[input && input.decision] || (input && input.decision) || "a decision"} for ${(input && input.vendor) || "a tool"}`;
+  }
+  return `Used ${name}`;
+}
+
+async function renderAssistant() {
+  try { as.info = await json("/api/assistant"); } catch (e) { showError(e); return; }
+  const sel = $("#as-provider");
+  sel.replaceChildren();
+  for (const p of as.info.providers) {
+    const o = el("option", "", p.name + (p.ready ? "" : " (to set up)"));
+    o.value = p.id;
+    sel.append(o);
+  }
+  sel.value = as.info.provider;
+  renderSetup();
+  if (!$("#as-log").children.length) renderStarters();
+}
+
+function current() { return as.info && as.info.providers.find((p) => p.id === $("#as-provider").value); }
+
+function renderSetup() {
+  const p = current();
+  if (!p) return;
+  const open = !p.ready || p.id === "openai" && $("#as-setup").dataset.editing === "1";
+  $("#as-setup").hidden = p.ready && p.id !== "openai" ? true : false;
+  $("#as-detail").textContent = p.detail + (p.ready && p.id === "openai" ? ` Using ${p.model} at ${p.base_url}.` : "");
+  const form = $("#as-model-form");
+  form.hidden = p.id !== "openai" || (p.ready && !open);
+  if (p.id === "openai") {
+    if (!$("#as-url").value) $("#as-url").value = p.base_url || "http://127.0.0.1:11434/v1";
+    if (!$("#as-model").value) $("#as-model").value = p.model || "";
+    let change = $("#as-change");
+    if (p.ready && form.hidden) {
+      if (!change) {
+        change = el("button", "", "Change");
+        change.type = "button";
+        change.id = "as-change";
+        change.addEventListener("click", () => { $("#as-setup").dataset.editing = "1"; renderSetup(); });
+        $("#as-detail").after(change);
+      }
+      change.hidden = false;
+    } else if (change) change.hidden = true;
+  }
+  $("#as-send").disabled = !p.ready || !!as.run;
+}
+
+function renderStarters() {
+  const log = $("#as-log");
+  log.replaceChildren();
+  const box = el("div", "chat-empty");
+  box.append(el("p", "", "Ask your AI about the tools Optum found. It can look at them and suggest what to include; you decide."));
+  for (const q of STARTERS) {
+    const b = el("button", "starter", q);
+    b.type = "button";
+    b.addEventListener("click", () => { $("#as-input").value = q; send(); });
+    box.append(b);
+  }
+  log.append(box);
+  as.starters = true;
+}
+
+function bubble(who) {
+  const log = $("#as-log");
+  if (as.starters) { log.replaceChildren(); as.starters = false; }
+  const b = el("div", "msg " + who);
+  log.append(b);
+  return b;
+}
+function scrollDown() { const log = $("#as-log"); log.scrollTop = log.scrollHeight; }
+
+async function send() {
+  const p = current(), input = $("#as-input"), message = input.value.trim();
+  if (!p || !p.ready || !message || as.run) return;
+  input.value = "";
+  const mine = bubble("me");
+  mine.append(el("p", "", message));
+  as.bubble = bubble("ai");
+  as.text = "";
+  as.chips = {};
+  const body = el("div", "msg-text"), status = el("p", "msg-status", "Thinking…");
+  as.bubble.append(status, body);
+  scrollDown();
+  let r;
+  try {
+    r = await json("/api/assistant/send", { method: "POST", body: { provider: p.id, conversation: as.conversation || "", message } });
+  } catch (e) { status.textContent = "Couldn't start: " + (e.message || e); return; }
+  as.run = r.run;
+  as.after = 0;
+  $("#as-stop").hidden = false;
+  renderSetup();
+  poll();
+}
+
+async function poll() {
+  const run = as.run;
+  if (!run) return;
+  let r;
+  try { r = await json(`/api/assistant/run?id=${encodeURIComponent(run)}&after=${as.after}`); }
+  catch (e) { finishRun("Lost the conversation: " + (e.message || e)); return; }
+  const b = as.bubble, body = b.querySelector(".msg-text"), status = b.querySelector(".msg-status");
+  for (const e of r.events) {
+    if (e.k === "start") as.conversation = e.conversation;
+    else if (e.k === "thinking") { if (!as.text) status.textContent = "Thinking…"; }
+    else if (e.k === "text") { as.text += e.t; status.hidden = true; chatMarkdown(body, as.text); }
+    else if (e.k === "tool") {
+      const chip = el("details", "chip pending");
+      const sum = el("summary", "", toolLabel(e.name, e.input));
+      chip.append(sum);
+      as.chips[e.id] = { chip, name: e.name };
+      b.insertBefore(chip, body);
+      status.textContent = "Working…";
+    } else if (e.k === "tool_result") {
+      const c = as.chips[e.id];
+      if (c) {
+        c.chip.classList.remove("pending");
+        if (e.error) c.chip.classList.add("failed");
+        c.chip.append(el("pre", "", e.t));
+        if (c.name === "propose_decision" && !e.error) {
+          const go2 = el("button", "link", "Review it in the Audit");
+          go2.type = "button";
+          go2.addEventListener("click", () => { go("audit"); renderTools(); show("review"); });
+          c.chip.after(go2);
+        }
+      }
+    } else if (e.k === "error") { const p = el("p", "msg-error", e.t); b.append(p); }
+    else if (e.k === "stopped") b.append(el("p", "msg-status", "Stopped."));
+  }
+  as.after = r.next;
+  scrollDown();
+  if (r.done) { finishRun(); return; }
+  setTimeout(poll, 250);
+}
+
+function finishRun(problem) {
+  if (as.bubble) {
+    const status = as.bubble.querySelector(".msg-status");
+    if (status && as.text) status.hidden = true;
+    else if (status && !problem && !as.bubble.querySelector(".msg-error, .chip")) status.textContent = "No answer.";
+    else if (status && !as.text) status.hidden = true;
+    if (problem) as.bubble.append(el("p", "msg-error", problem));
+  }
+  as.run = null;
+  $("#as-stop").hidden = true;
+  renderSetup();
+}
+
+function wireAssistant() {
+  $("#as-form").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  $("#as-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  $("#as-stop").addEventListener("click", () => { if (as.run) json("/api/assistant/stop", { method: "POST", body: { run: as.run } }).catch(() => {}); });
+  $("#as-new").addEventListener("click", () => { if (as.run) return; as.conversation = null; renderStarters(); $("#as-input").focus(); });
+  $("#as-provider").addEventListener("change", async () => {
+    try { as.info = await json("/api/assistant/settings", { method: "POST", body: { provider: $("#as-provider").value } }); } catch (e) { showError(e); }
+    as.conversation = null;  // a conversation keeps its AI
+    renderStarters();
+    renderSetup();
+  });
+  $("#as-find").addEventListener("click", (e) => busy(e.target, async () => {
+    const r = await json("/api/assistant/models", { method: "POST", body: { base_url: $("#as-url").value.trim() } });
+    const dl = $("#as-models");
+    dl.replaceChildren(...r.models.map((m) => Object.assign(el("option"), { value: m })));
+    if (!$("#as-model").value && r.models.length) $("#as-model").value = r.models[0];
+  }));
+  $("#as-model-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(e.submitter || $("#as-model-form button[type=submit]"), async () => {
+      as.info = await json("/api/assistant/settings", { method: "POST",
+        body: { provider: "openai", openai: { base_url: $("#as-url").value.trim(), model: $("#as-model").value.trim() } } });
+      $("#as-setup").dataset.editing = "";
+      as.conversation = null;
+      renderSetup();
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------- AI connections
 
@@ -644,6 +867,7 @@ addEventListener("DOMContentLoaded", async () => {
       state = await json("/api/updates", { method: "POST", body: { check: yes } });
       renderUpdates();
     }));
+  wireAssistant();
   $("#update-get").addEventListener("click", (e) => busy(e.target, () => json("/api/open-download", { method: "POST", body: {} })));
   // Back to the window: your AI may have suggested something meanwhile.
   addEventListener("focus", async () => {

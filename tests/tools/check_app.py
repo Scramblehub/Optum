@@ -9,6 +9,10 @@ apps, and driven as its page drives it:
 - the person's own AI (optum-audit mcp): it sees the tools as counts (no address), its suggestions need
   a known tool and a reason, are shown in the app and applied only when the person accepts, and say so;
   every call it makes is logged in the data folder;
+- the Assistant: the person's own AI, two ways (a stand-in Claude Code; a stand-in OpenAI-compatible server):
+  each turns into the same events; Claude Code gets only Optum's MCP server and resumes its session; for
+  the other, Optum runs the tool loop with only the tools the person allows, logs each call, and hides
+  the model's <think> reasoning; a failing AI is an error, not a hang; http:// addresses only;
 - new versions: the person is asked once; only after a yes does the page get the site's address to read;
 - a statement's name can't leave the statements folder; a file that isn't a CSV is refused;
 - the report includes only what was included: the skipped and personal tools, and every merchant on
@@ -28,7 +32,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 OPTUM = sys.argv[1]
 fails = []
@@ -52,6 +58,68 @@ def start(d, data, env=None):
             break
     host, rest = url[len("http://"):].split("/", 1)
     return p, host, rest.split("#t=")[1]
+
+
+# A stand-in for the claude CLI: records how it was run, and answers as `claude -p --output-format stream-json` does.
+FAKE_CLAUDE = r"""#!/usr/bin/env python3
+import json, os, sys
+prompt = sys.stdin.read()
+open(os.environ["FAKE_CLAUDE_LOG"], "a").write(json.dumps({"argv": sys.argv[1:], "prompt": prompt}) + "\n")
+if "FAIL" in prompt:
+    sys.stderr.write("not signed in\n"); sys.exit(3)
+out = lambda x: print(json.dumps(x), flush=True)
+out({"type": "system", "subtype": "init", "session_id": "sess-1", "mcp_servers": [{"name": "optum-audit", "status": "connected"}]})
+out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "thinking"}}})
+out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "mcp__optum-audit__list_tools", "input": {}}]}})
+out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "3 tools"}]}]}})
+for piece in ("You said: ", prompt.strip()):
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}})
+out({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "sess-1"})
+"""
+
+
+class FakeOpenAI(BaseHTTPRequestHandler):
+    """An OpenAI-compatible server: lists one model; asks for list_tools first, then answers from its result."""
+    seen = []
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply({"data": [{"id": "small-model"}, {"id": "big-model"}]} if self.path == "/v1/models" else {})
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeOpenAI.seen.append(req)
+        tool_msgs = [m for m in req["messages"] if m["role"] == "tool"]
+        if not tool_msgs and any(t["function"]["name"] == "list_tools" for t in req.get("tools", [])):
+            msg = {"role": "assistant", "content": "<think>plan</think>", "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "list_tools", "arguments": "{}"}}]}
+        else:
+            msg = {"role": "assistant", "content": "<think>secret reasoning</think>Done: " + ("saw tools" if tool_msgs and "HubSpot" in tool_msgs[-1]["content"] else "no tools")}
+        self.reply({"choices": [{"message": msg, "finish_reason": "stop"}]})
+
+
+def run_events(c, run):
+    events, after = [], 0
+    for _ in range(400):
+        st, r = c.j("GET", f"/api/assistant/run?id={run}&after={after}")
+        if st != 200:
+            return events + [{"k": "http", "st": st}]
+        events += r["events"]
+        after = r["next"]
+        if r["done"]:
+            return events
+        time.sleep(0.05)
+    return events + [{"k": "hung"}]
 
 
 class Client:
@@ -91,6 +159,12 @@ with tempfile.TemporaryDirectory() as d:
     os.makedirs(os.path.join(d, "apps"))
     open(os.path.join(d, "apps", "slack.desktop"), "w").write("[Desktop Entry]\nName=Slack\n")
     data = os.path.join(d, "data")
+    open(os.path.join(d, "claude"), "w").write(FAKE_CLAUDE)
+    os.chmod(os.path.join(d, "claude"), 0o755)
+    os.environ.update(OPTUM_CLAUDE=os.path.join(d, "claude"), FAKE_CLAUDE_LOG=os.path.join(d, "claude-calls.jsonl"))
+    fake = HTTPServer(("127.0.0.1", 0), FakeOpenAI)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    fake_url = f"http://127.0.0.1:{fake.server_port}/v1"
 
     p, host, token = start(d, data)
     try:
@@ -189,6 +263,67 @@ with tempfile.TemporaryDirectory() as d:
         check("proposal" not in next(t for t in s["tools"] if t["vendor"] == "Slack"), "and no suggestion was recorded")
         st, aiv = c.j("POST", "/api/ai", {"server": "audit", "allow": True})
         check(all(t["allowed"] for t in aiv["servers"][0]["tools"]), "the whole connection switched back on")
+
+        # The Assistant, with Claude Code (a stand-in): only Optum's MCP server, no built-in tools; its stream
+        # becomes the page's events; the next turn resumes the same session.
+        st, info = c.j("GET", "/api/assistant")
+        prov = {x["id"]: x for x in info.get("providers", [])} if st == 200 else {}
+        check(prov.get("claude-code", {}).get("ready") is True and prov.get("openai", {}).get("ready") is False, f"the providers: {info}")
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": "", "message": "hello there"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        kinds = [e["k"] for e in ev]
+        conv = ev[0].get("conversation", "") if ev else ""
+        check(kinds == ["start", "thinking", "tool", "tool_result", "text", "text", "done"] and conv, f"Claude Code's events: {kinds}")
+        check(next((e for e in ev if e["k"] == "tool"), {}).get("name") == "list_tools", "its tool's name, without the server's prefix")
+        check("".join(e["t"] for e in ev if e["k"] == "text") == "You said: hello there", "its reply")
+        calls = [json.loads(x) for x in open(os.path.join(d, "claude-calls.jsonl")).read().splitlines()]
+        a0 = calls[0]["argv"] if calls else []
+        flag = lambda args, f: args[args.index(f) + 1] if f in args else None  # noqa: E731
+        check(flag(a0, "--tools") == "" and "--strict-mcp-config" in a0 and "--resume" not in a0, f"no built-in tools, only the MCP config given: {a0}")
+        mcfg = json.load(open(flag(a0, "--mcp-config") or os.devnull)) if flag(a0, "--mcp-config") else {}
+        srv_cfg = mcfg.get("mcpServers", {}).get("optum-audit", {})
+        check(list(mcfg.get("mcpServers", {})) == ["optum-audit"] and "mcp" in srv_cfg.get("args", []) and data in srv_cfg.get("args", []),
+              f"one server, Optum's, on this data folder: {mcfg}")
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": conv, "message": "again"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        calls = [json.loads(x) for x in open(os.path.join(d, "claude-calls.jsonl")).read().splitlines()]
+        check(ev and ev[-1]["k"] == "done" and len(calls) == 2 and flag(calls[1]["argv"], "--resume") == "sess-1", "the next turn resumes the session")
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": conv, "message": "FAIL please"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        check([e["k"] for e in ev][-1:] == ["error"] and "not signed in" in ev[-1].get("t", ""), f"a failing CLI: an error, with what it said: {ev[-1:]}")
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": conv, "message": "after a failure"})
+        check(st == 200 and run_events(c, r.get("run", ""))[-1]["k"] == "done", "and the conversation goes on")
+
+        # The Assistant with an OpenAI-compatible server (a stand-in): only http:// addresses; its models listed;
+        # Optum runs the tool loop with the tools allowed now, logs each call, and drops <think> reasoning.
+        check(c.j("POST", "/api/assistant/settings", {"openai": {"base_url": "file:///etc/passwd", "model": "x"}})[0] == 400, "not http://: refused")
+        st, m = c.j("POST", "/api/assistant/models", {"base_url": fake_url})
+        check(st == 200 and m.get("models") == ["small-model", "big-model"], f"the server's models: {m}")
+        st, info = c.j("POST", "/api/assistant/settings", {"provider": "openai", "openai": {"base_url": fake_url, "model": "small-model"}})
+        prov = {x["id"]: x for x in info.get("providers", [])} if st == 200 else {}
+        check(info.get("provider") == "openai" and prov.get("openai", {}).get("ready") is True, f"set up: {info}")
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "what do I use?"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        kinds = [e["k"] for e in ev if e["k"] != "thinking"]
+        text = "".join(e["t"] for e in ev if e["k"] == "text")
+        check(kinds == ["start", "tool", "tool_result", "text", "done"] and text == "Done: saw tools", f"the loop: {kinds} {text!r}")
+        check("<think>" not in json.dumps(ev) and "reasoning" not in json.dumps(ev) and "hubspot.com" not in json.dumps(FakeOpenAI.seen), "no <think> reasoning shown; no address sent to the model")
+        check(FakeOpenAI.seen and FakeOpenAI.seen[0].get("model") == "small-model", "the model chosen")
+        last = json.loads(open(os.path.join(data, "ai-log.jsonl")).read().splitlines()[-1])
+        check(last.get("tool") == "list_tools" and "Assistant" in last.get("via", ""), f"its tool call is logged, with how it came: {last}")
+        c.j("POST", "/api/ai", {"server": "audit", "tool": "list_tools", "allow": False})
+        FakeOpenAI.seen.clear()
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "and now?"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        offered = [t["function"]["name"] for t in FakeOpenAI.seen[0].get("tools", [])] if FakeOpenAI.seen else None
+        check(offered == ["propose_decision"] and "".join(e["t"] for e in ev if e["k"] == "text") == "Done: no tools",
+              f"a tool switched off isn't offered: {offered}")
+        c.j("POST", "/api/ai", {"server": "audit", "allow": True})
+        st, info = c.j("POST", "/api/assistant/settings", {"openai": {"base_url": "http://127.0.0.1:9/v1", "model": "x"}})
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": "", "message": "hi"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        check(ev and ev[-1]["k"] == "error", f"a server that isn't there: an error: {ev[-1:]}")
+        check(c.j("GET", "/api/assistant/run?id=nope&after=0")[0] == 404 and c.req("GET", "/api/assistant", token=False)[0] == 403, "no such run; the token needed")
 
         csv = "Date,Description,Amount,Currency\n" + "".join(
             f"2026-{m}-0{k},{n},{a},GBP\n" for m in ("09", "10", "11") for k, (n, a) in enumerate((("HUBSPOT INC", 45), ("CALENDLY", 12), ("OPENAI *CHATGPT", 20),
