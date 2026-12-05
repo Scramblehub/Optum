@@ -4,6 +4,9 @@
     <loc>https://optumssc.com/</loc>
   </url>
   <url>
-    <loc>https://optumssc.com/about.html</loc>
+    <loc>https://optumssc.com/about</loc>
+  </url>
+  <url>
+    <loc>https://optumssc.com/roadmap</loc>
   </url>
 </urlset>
