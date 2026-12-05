@@ -98,6 +98,7 @@ with tempfile.TemporaryDirectory() as d:
         st, page, hdr = c.req("GET", "/", token=False)
         check(st == 200 and 'data-view="audit"' in page and 'data-go="dashboard"' in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page, with a strict CSP: {st}")
         check(c.req("GET", "/app.js", token=False)[0] == 200, "its script")
+        check("[hidden] { display: none !important; }" in c.req("GET", "/app.css", token=False)[1], "hidden panels stay hidden, whatever their display")
         check(c.req("GET", "/", token=False, host="evil.example:80")[0] == 403, "another Host (DNS rebinding) refused")
         check(c.req("GET", "/api/state", token=False)[0] == 403 and c.req("GET", "/api/state", token="0" * 64)[0] == 403, "no token, or a wrong one: refused")
 
@@ -203,6 +204,17 @@ with tempfile.TemporaryDirectory() as d:
         p.terminate()
         p.wait(timeout=10)
 
+    # A copy that never sends usage data doesn't ask about it.
+    p, host, token = start(d, os.path.join(d, "data-off"), dict(os.environ, OPTUM_TELEMETRY_URL="off", OPTUM_UPDATE_URL="off"))
+    try:
+        c = Client(host, token)
+        st, s = c.j("GET", "/api/state")
+        check(s.get("telemetry_possible") is False, f"usage data off: the page isn't asked to ask: {s.get('telemetry_possible')}")
+        check(c.j("POST", "/api/telemetry", {"consent": True})[0] == 400, "and a yes is refused")
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
     # Beta usage data, to a stand-in address.
     data2 = os.path.join(d, "data2")
     tenv = dict(os.environ, OPTUM_TELEMETRY_URL="https://telemetry.example.test/v1/events", OPTUM_UPDATE_URL="off")
@@ -212,7 +224,7 @@ with tempfile.TemporaryDirectory() as d:
         st, _, hdr = c.req("GET", "/", token=False)
         check("connect-src 'self' https://telemetry.example.test;" in hdr.get("Content-Security-Policy", ""), f"the page may reach the telemetry address only: {hdr.get('Content-Security-Policy')}")
         st, s = c.j("GET", "/api/state")
-        check(s.get("telemetry") is None, "not asked yet")
+        check(s.get("telemetry") is None and s.get("telemetry_possible") is True, "not asked yet, and can be")
         outbox = lambda: c.j("GET", "/api/telemetry/outbox")[1]  # noqa: E731
         c.j("POST", "/api/scan", {"browsers": True, "apps": True})
         check(outbox().get("events") == [], "before a yes, nothing is queued")

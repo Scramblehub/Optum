@@ -167,9 +167,10 @@ async function renderUpdates() {
 
 function renderConsent() {
   const asked = state.telemetry !== null && state.telemetry !== undefined;
-  $("#consent").hidden = asked;
+  $("#consent").hidden = asked || !state.telemetry_possible;  // a build that never sends doesn't ask
   const s = $("#usage-setting");
   s.replaceChildren();
+  if (!state.telemetry_possible) { s.textContent = "This copy of Optum never sends usage data."; return; }
   if (!asked) return;
   s.append(document.createTextNode(state.telemetry ? " Anonymous usage data: on. " : " Anonymous usage data: off. "));
   const a = Object.assign(document.createElement("a"), { href: "#", textContent: state.telemetry ? "Turn it off" : "Turn it on" });
@@ -413,7 +414,8 @@ addEventListener("DOMContentLoaded", async () => {
   });
   $("#back-review").addEventListener("click", () => { renderTools(); show("review"); });
   $("#make-report").addEventListener("click", (e) => busy(e.target, async () => {
-    renderResults(await json("/api/report", { method: "POST", body: {} }));
+    state.report = await json("/api/report", { method: "POST", body: {} });  // the Dashboard reads its figures
+    renderResults(state.report);
     show("results");
   }));
   $("#back-costs").addEventListener("click", () => { renderStatements(); show("costs"); });

@@ -300,20 +300,24 @@ class Store {
       sources.push_back({{"kind", x.value("kind", "")}, {"browser", x.value("browser", "")}, {"ok", !x.contains("error")}});
     return {{"scanned", state_.value("scanned", false)}, {"sources", sources}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
             {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()},
-            {"version", version_}, {"data_dir", dir_.string()}, {"updates_possible", !updates_url_.empty()}, {"updates", state_.value("updates", json())},
+            {"version", version_}, {"data_dir", dir_.string()}, {"updates_possible", !updates_url_.empty()},
+            {"telemetry_possible", telemetry_possible_}, {"updates", state_.value("updates", json())},
             {"update_url", !updates_url_.empty() && state_.value("updates", json()) == json(true) ? json(updates_url_) : json()}};
   }
 
-  // The app's own version, and where newer ones are announced ("" when this build never looks).
-  void set_app(std::string version, std::string updates_url) {
+  // The app's own version, where newer ones are announced ("" when this build never looks), and whether
+  // it can send usage data at all (when it can't, the page doesn't ask).
+  void set_app(std::string version, std::string updates_url, bool telemetry_possible) {
     version_ = std::move(version);
     updates_url_ = std::move(updates_url);
+    telemetry_possible_ = telemetry_possible;
   }
 
  private:
   fs::path dir_;
   json catalog_, state_, detected_;
   std::string version_, updates_url_;
+  bool telemetry_possible_ = false;
 };
 
 }  // namespace
@@ -470,7 +474,7 @@ int run_app(const AppOptions& opt) {
     update_url = env ? env : "https://optumssc.com/downloads/latest.json";
   }
   if (update_url == "off") update_url.clear();
-  store.set_app(opt.version, update_url);
+  store.set_app(opt.version, update_url, !telemetry_url.empty());
   std::string connect = telemetry_url.empty() ? "'self'" : "'self' " + origin_of(telemetry_url);
   if (!update_url.empty() && connect.find(origin_of(update_url)) == std::string::npos) connect += " " + origin_of(update_url);
   {
