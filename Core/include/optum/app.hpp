@@ -29,7 +29,7 @@ struct AppOptions {
   std::vector<std::filesystem::path> history_files;    // for tests: these instead of the usual places
   std::vector<std::filesystem::path> app_dirs;
   std::string as_of;                                   // for tests: YYYY-MM-DD
-  std::string version = "0.1.0";                       // the app's version, in usage data
+  std::string version = OPTUM_AUDIT_VERSION;           // the app's version (Core/CMakeLists.txt), in usage data
   // Where beta usage data goes, if the person agrees; "" or "off": never asked, nothing sent.
   // Default: OPTUM_TELEMETRY_URL from the environment, else https://telemetry.optumssc.com/v1/events.
   std::string telemetry_url = "default";

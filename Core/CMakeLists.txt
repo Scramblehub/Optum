@@ -44,6 +44,8 @@ target_include_directories(optum_audit_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/
 find_package(Threads REQUIRED)
 target_link_libraries(optum_audit_lib PUBLIC nlohmann_json::nlohmann_json PRIVATE optum_sqlite Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(optum_audit_lib PRIVATE ${OPTUM_WARNINGS})
+set(OPTUM_AUDIT_VERSION 0.3.0)  # the download's own version, apart from the engine's; optum app reports it too
+target_compile_definitions(optum_audit_lib PUBLIC OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
 if(WIN32)
   target_compile_definitions(optum_audit_lib PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_libraries(optum_audit_lib PRIVATE ws2_32 shell32 advapi32 ole32 shlwapi user32 version)
@@ -62,8 +64,6 @@ endif()
 
 add_executable(optum-audit cli/audit_main.cpp)
 target_link_libraries(optum-audit PRIVATE optum_audit_lib)
-set(OPTUM_AUDIT_VERSION 0.2.0)  # the download's own version, apart from the engine's
-target_compile_definitions(optum-audit PRIVATE OPTUM_AUDIT_VERSION="${OPTUM_AUDIT_VERSION}")
 target_compile_options(optum-audit PRIVATE ${OPTUM_WARNINGS})
 if(WIN32)
   # A windowed program: no console behind the window (one is opened only if it falls back to the browser).
