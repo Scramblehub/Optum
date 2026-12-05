@@ -32,6 +32,7 @@ configure_file(src/app_assets.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp 
 add_library(optum_audit_lib STATIC
   ${CMAKE_CURRENT_BINARY_DIR}/app_assets.cpp
   src/app.cpp
+  src/dashboard.cpp
   src/detect.cpp
   src/discover.cpp
   src/audit_report.cpp

@@ -112,3 +112,58 @@ button:disabled { opacity: .55; cursor: wait; }
 .update { border-color: var(--blue); background: #eef4ff; display: flex; gap: 14px; align-items: center; justify-content: space-between; }
 .update p { margin: 0; }
 .update button { white-space: nowrap; }
+
+/* The dashboard: fits the window. The figures in one row, the chart beside what needs attention, and the
+   tools in their own scrolling pane below. Marks in the one series blue; text in the text inks. */
+.dash { display: flex; flex-direction: column; height: 100vh; padding-bottom: 14px; }
+.dash h1 { margin: 20px 0 2px; font-size: 1.6rem; }
+.dash .lead { margin: 0; font-size: .98rem; }
+.dash .panel { margin: 0; padding: 14px 18px; }
+.dash h2 { font-size: 1.02rem; margin: 0 0 4px; }
+.dash .tiles { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin: 12px 0; gap: 10px; }
+.dash .tile { padding: 10px 14px; }
+.dash .tile strong { font-size: 1.35rem; }
+.tile.hero { grid-column: span 2; border-color: var(--blue); }
+.dash .tile.hero strong { font-size: 2.3rem; line-height: 1.1; }
+#dash-body { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.dash-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+.dash-row > :only-child, .dash-row > .chart-panel:has(+ [hidden]) { grid-column: 1 / -1; }
+.attention ul { list-style: none; margin: 0; padding: 0; font-size: .9rem; overflow-y: auto; max-height: 200px; }
+.attention li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.attention li:first-child { border-top: 0; }
+.attention li button { flex: none; padding: 4px 10px; font-size: .85rem; }
+.chart { margin: 6px 0 2px; }
+.chart svg { display: block; max-width: 100%; }
+.chart .bar, .spark .bar { fill: var(--blue); }
+.chart .bar.on { fill: #3d7fe0; }
+.chart .grid { stroke: #e7e7e7; stroke-width: 1; }
+.chart .axis, .spark .axis { stroke: #b8c0cf; stroke-width: 1; }
+.chart .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .hit { fill: transparent; outline: none; }
+.chart .hit:focus-visible { stroke: var(--navy); stroke-width: 1.5; }
+.tooltip { position: absolute; z-index: 5; pointer-events: none; background: var(--paper); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; box-shadow: 0 4px 14px rgba(11, 29, 69, .12); font-size: .85rem; color: var(--muted); max-width: 260px; }
+.tooltip strong { color: var(--ink); font-size: 1rem; }
+.tooltip .tip-row { margin-top: 2px; }
+.table-view summary { cursor: pointer; color: var(--blue); font-size: .85rem; }
+.table-view table, .dash-tools { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.table-view table { max-width: 320px; margin-top: 8px; }
+.table-view th, .table-view td, .dash-tools th, .dash-tools td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.tools-panel { flex: 1; min-height: 190px; display: flex; flex-direction: column; }
+.tools-panel h2 .small { font-weight: 400; font-size: .82rem; }
+.table-wrap { overflow: auto; flex: 1; min-height: 0; }
+.dash-tools thead th { position: sticky; top: 0; background: var(--paper); z-index: 1; font-size: .78rem; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.dash-tools.no-prices .price { display: none; }
+.num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tool-name strong { color: var(--navy); }
+.tool-name small { color: var(--muted); font-size: .76rem; margin-left: 6px; }
+.spark { display: block; }
+.verdict { white-space: nowrap; }
+.verdict.cancel { color: var(--bad); font-weight: 600; }
+.verdict.build { color: var(--blue); font-weight: 600; }
+@media (max-width: 860px) {
+  .dash { height: auto; }
+  .dash-row { grid-template-columns: 1fr; }
+  .table-wrap { max-height: 60vh; }
+  .tile.hero { grid-column: auto; }
+}

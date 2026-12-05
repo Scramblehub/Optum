@@ -1,5 +1,6 @@
 // optum app: Optum Audit in the person's browser, served from this computer only (app.hpp).
 #include "optum/app.hpp"
+#include "optum/dashboard.hpp"
 #include "optum/window.hpp"
 
 #include <algorithm>
@@ -597,6 +598,21 @@ int run_app(const AppOptions& opt) {
     store.state()["decisions"][v] = "include";
     store.save();
     send_json(res, store.view());
+  });
+
+  // The Dashboard: use from the scan, prices and verdicts from the last report, joined in dashboard().
+  svr.Get("/api/dashboard", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    DashboardInputs di;
+    di.detected = store.detected();
+    di.tools = store.tools();
+    const json& rep = store.state().value("report", json());
+    if (rep.is_object() && rep.contains("folder")) di.audit = read_json_file(fs::path(rep["folder"].get<std::string>()) / "audit.json", json());
+    // The weeks end at the scan (its sessions go no further), else today.
+    di.as_of = !opt.as_of.empty() ? opt.as_of : di.detected.value("as_of", today());
+    json out = dashboard(di);
+    out["report_stamp"] = rep.is_object() ? rep.value("stamp", json()) : json();
+    send_json(res, out);
   });
 
   svr.Post("/api/statement", [&](const httplib::Request& req, httplib::Response& res) {

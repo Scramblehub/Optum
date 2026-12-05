@@ -10,6 +10,7 @@ add_executable(optum_tests
   test_simplicity.cpp
   test_proposal.cpp
   test_usage.cpp
+  test_dashboard.cpp
   test_person.cpp
   test_scorecard.cpp
   test_python_frontend.cpp

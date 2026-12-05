@@ -80,12 +80,16 @@ Settings             version and updates, usage data, your AI (MCP), your data
 ```
 
 Order, a PR each:
-1. The frame, with the Audit inside it.
-2. The Dashboard.
-3. Scene, Flows and Data, from the Suite.
-4. Proposal and Compare.
-5. Develop and the IDE link.
-6. The Workshop pages.
+1. The frame, with the Audit inside it. *(done, 0.3.0)*
+2. The Dashboard. *(done: it fits the window. The figures; hours a week on your tools, as a chart; what needs
+   attention (cancel before a renewal, paid but barely used, undecided, no prices yet); and each tool's weekly use,
+   hours, cost, cost per hour of use and verdict, in a scrolling table. Joined in C++: `dashboard()`, `/api/dashboard`.)*
+3. The Assistant page and AI connections: a chat with your own AI limited to Optum's tools, and the three MCP
+   servers managed in one place, each switched on separately. Two PRs: the connections panel, then the chat.
+4. Scene, Flows and Data, from the Suite.
+5. Proposal and Compare.
+6. Develop and the IDE link.
+7. The Workshop pages.
 
 Pages that need a company model, and so the Linux-only Workshop, say so until the core is ported.
 
