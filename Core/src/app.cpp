@@ -322,10 +322,10 @@ int run_app(const AppOptions& opt) {
     const json& t = store.state().value("telemetry", json());
     return !telemetry_url.empty() && t.is_object() && t.value("consent", false) && t.contains("install");
   };
-  auto track = [&](const std::string& event, json data) {  // called with mu held
+  auto track = [&](const std::string& event, json payload) {  // called with mu held
     if (!consented()) return;
     outbox.push_back({{"v", 1}, {"install", store.state()["telemetry"]["install"]}, {"app", opt.version}, {"os", os_name()}, {"event", event},
-                      {"data", std::move(data)}});
+                      {"data", std::move(payload)}});
   };
   const std::string connect = telemetry_url.empty() ? "'self'" : "'self' " + origin_of(telemetry_url);
   {
@@ -450,12 +450,17 @@ int run_app(const AppOptions& opt) {
   svr.Post("/api/statement", [&](const httplib::Request& req, httplib::Response& res) {
     const std::string name = safe_name(req.has_param("name") ? req.get_param_value("name") : "statement.csv");
     std::lock_guard<std::mutex> l(mu);
-    write_file(store.dir() / "statements" / name, req.body);
+    // Checked before it replaces anything: a statement that can't be read never costs the one already there.
+    const fs::path incoming = store.dir() / "incoming" / name, target = store.dir() / "statements" / name;
+    write_file(incoming, req.body);
     std::size_t skipped = 0;
-    if (tabular::read_rows(store.dir() / "statements" / name, &skipped).empty()) {
-      fs::remove(store.dir() / "statements" / name);
+    if (tabular::read_rows(incoming, &skipped).empty()) {
+      std::error_code rm_ec;
+      fs::remove(incoming, rm_ec);
       return send_json(res, {{"error", name + ": no rows Optum can read (a CSV with a date, a description and an amount)"}}, 400);
     }
+    fs::create_directories(target.parent_path());
+    fs::rename(incoming, target);
     send_json(res, store.view());
   });
 

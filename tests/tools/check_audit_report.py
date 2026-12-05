@@ -156,5 +156,18 @@ with tempfile.TemporaryDirectory() as d:
           and "keep HubSpot (the one used most), and move what's in Pipedrive into it" in md, "each action as a sentence, with its amount")
     check("## Tools nobody declared" in md, "nobody declared: shown, since a deployment declares what the company runs")
 
+    # Sign-in times with offsets: normalised to UTC in the applications log; an impossible date left out.
+    tz = os.path.join(d, "tz-signins.jsonl")
+    with open(tz, "w") as f:
+        for t in ("2026-11-24T10:00:00-06:00", "2026-11-24T10:00:00+0530", "2026-11-24T10:00+05", "2026-02-31T10:00:00Z"):
+            f.write(json.dumps({"time": t, "user": "u0@co.example", "app": "Slack"}) + "\n")
+    tzb = os.path.join(d, "tz", "brief.md")
+    os.makedirs(os.path.dirname(tzb))
+    r = subprocess.run(base + ["-f", "ai", "-o", tzb, "--sign-ins", tz], capture_output=True, text=True)
+    rows = open(os.path.join(d, "tz", "brief.apps.csv")).read().splitlines() if r.returncode == 0 else []
+    starts = sorted(l.split(",")[3] for l in rows[1:])
+    check(starts == ["2026-11-24T04:30:00.000Z", "2026-11-24T05:00:00.000Z", "2026-11-24T16:00:00.000Z"],
+          f"sign-in offsets applied (10:00-06:00 is 16:00Z), an impossible date left out: {starts} {r.stderr[-200:]}")
+
 print("audit report: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)

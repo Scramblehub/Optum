@@ -118,6 +118,14 @@ with tempfile.TemporaryDirectory() as d:
         check(st == 200 and [x["name"] for x in s["statements"]] == ["escaped.csv"] and os.path.exists(os.path.join(data, "statements", "escaped.csv"))
               and not os.path.exists(os.path.join(d, "escaped.csv")), f"a statement's name stays in the statements folder: {s.get('statements') if st == 200 else s}")
         check(c.j("POST", "/api/statement?name=notes.txt", "\x00\x01 not a table", raw=True)[0] == 400, "not a CSV: refused")
+        # A failed re-upload under the same name leaves the statement that was there.
+        st, s = c.j("GET", "/api/state")
+        before = {x["name"]: x["rows"] for x in s.get("statements", [])}
+        st, _ = c.j("POST", "/api/statement?name=escaped.csv", "\x00\x01 not a table", raw=True)
+        st2, s = c.j("GET", "/api/state")
+        after = {x["name"]: x["rows"] for x in s.get("statements", [])}
+        check(st == 400 and after == before and after.get("escaped.csv", 0) > 0,
+              f"an unreadable upload under the same name: refused, the statement already there kept: {before} -> {after}")
 
         st, rep = c.j("POST", "/api/report", {})
         check(st == 200 and len(rep.get("files", [])) == 4, f"the report: {str(rep)[:300]}")
