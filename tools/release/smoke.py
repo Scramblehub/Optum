@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as root:
             return r.status, out, dict(r.getheaders())
 
         st, page, hdr = req("GET", "/")
-        check(st == 200 and "Optum Audit" in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page: {st}")
+        check(st == 200 and 'data-view="audit"' in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page: {st}")
         check(req("GET", "/api/state")[0] == 403, "the API without the token: refused")
         check(req("GET", "/", {"Host": "evil.example"})[0] == 403, "another Host: refused")
         st, out, _ = req("GET", "/api/state", {"X-Optum-Token": token})

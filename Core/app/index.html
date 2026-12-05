@@ -4,26 +4,52 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Optum Audit</title>
+  <title>Optum</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="bar">
-    <div class="wrap bar-row">
-      <span class="brand"><span class="mark" aria-hidden="true"></span>Optum Audit</span>
-      <ol class="progress" aria-label="Steps">
-        <li data-step="start">Start</li>
-        <li data-step="review">Your tools</li>
-        <li data-step="costs">Costs</li>
-        <li data-step="results">Results</li>
-      </ol>
-    </div>
-  </header>
+ <div class="shell">
+  <aside class="side">
+    <span class="brand"><span class="mark" aria-hidden="true"></span>Optum</span>
+    <nav aria-label="Optum">
+      <a href="#/dashboard" data-go="dashboard">Dashboard</a>
+      <p class="group">Workshop</p>
+      <a href="#/audit" data-go="audit">Audit</a>
+      <a href="#/findings" data-go="findings">Findings</a>
+      <a href="#/plans" data-go="plans">Plans</a>
+      <a href="#/safety" data-go="safety">Safety</a>
+      <p class="group">Suite</p>
+      <a href="#/scene" data-go="scene">Scene</a>
+      <a href="#/flows" data-go="flows">Flows</a>
+      <a href="#/proposal" data-go="proposal">Proposal</a>
+      <a href="#/develop" data-go="develop">Develop</a>
+      <a href="#/data" data-go="data">Data</a>
+      <a href="#/settings" data-go="settings" class="settings-link">Settings</a>
+    </nav>
+  </aside>
 
+  <div class="content">
   <main class="wrap">
     <p id="error" class="error" role="alert" hidden></p>
+
+   <!-- Dashboard: the numbers so far, in one place -->
+   <section class="view" data-view="dashboard" hidden>
+    <h1>Dashboard</h1>
+    <p class="lead" id="dash-lead"></p>
+    <div class="tiles" id="dash-tiles"></div>
+    <div class="next"><button type="button" class="primary" id="dash-go">Start your audit</button></div>
+   </section>
+
+   <!-- Workshop: Audit, the guided steps -->
+   <section class="view" data-view="audit" hidden>
+    <ol class="progress" aria-label="Steps">
+      <li data-step="start">Start</li>
+      <li data-step="review">Your tools</li>
+      <li data-step="costs">Costs</li>
+      <li data-step="results">Results</li>
+    </ol>
 
     <!-- 1. What Optum reads -->
     <section id="start" class="step">
@@ -57,7 +83,7 @@
           <button type="button" id="consent-yes">Yes, send anonymous usage data</button>
           <button type="button" id="consent-no">No thanks</button>
         </div>
-        <p class="small">You can change this any time at the bottom of the page.</p>
+        <p class="small">You can change this any time in Settings.</p>
       </div>
       <form id="scan-form" class="panel">
         <h2>What Optum may read</h2>
@@ -125,9 +151,77 @@
         <button type="button" id="forget" class="danger">Forget everything</button>
       </div>
     </section>
-  </main>
+   </section>
 
-  <footer class="wrap foot">Optum runs on this computer. Close its window when you're done. <span id="version"></span>
-    <span id="usage-setting"></span> <span id="updates-setting"></span></footer>
+   <!-- Not built yet: each says what it will hold -->
+   <section class="view soon" data-view="findings" hidden>
+    <h1>Findings</h1>
+    <p class="lead">What could go, and why: tools doing the same job, licences and features nobody uses, the same data kept in several
+      places, each with its evidence and how sure Optum is.</p>
+    <p class="note">Coming to the app. Today it's the Workshop's <code>optum diagnose</code> and <code>optum model</code>, on Linux.</p>
+   </section>
+   <section class="view soon" data-view="plans" hidden>
+    <h1>Plans</h1>
+    <p class="lead">Replacing a tool in stages: what the replacement must do, the service built from it, replayed against your real work
+      and checked before anything switches, with two people's approval at each step.</p>
+    <p class="note">Coming to the app. Today it's <code>plan-service</code>, <code>generate</code>, <code>replay</code> and <code>gate</code>, on Linux.</p>
+   </section>
+   <section class="view soon" data-view="safety" hidden>
+    <h1>Safety</h1>
+    <p class="lead">The record of everything Optum observed, proposed and changed; personal data requests; how long recordings are kept;
+      the access Optum asks for, for you to grant.</p>
+    <p class="note">Coming to the app. Today it's <code>audit</code>, <code>person</code>, <code>recordings</code> and <code>access-plan</code>, on Linux.</p>
+   </section>
+   <section class="view soon" data-view="scene" hidden>
+    <h1>Scene</h1>
+    <p class="lead">Your systems in one isometric view: what talks to what, which data each holds, and what's failing or at risk.</p>
+    <p class="note">Coming to the app, from the Suite's Scene.</p>
+   </section>
+   <section class="view soon" data-view="flows" hidden>
+    <h1>Flows</h1>
+    <p class="lead">Each process as a flow chart, step by step, and today's flow beside the proposed one.</p>
+    <p class="note">Coming to the app, from the Suite's Flows.</p>
+   </section>
+   <section class="view soon" data-view="proposal" hidden>
+    <h1>Proposal</h1>
+    <p class="lead">The suggested frontend and back end for what replaces your tools, compared side by side with what you have, ready
+      to try on a few people first.</p>
+    <p class="note">Coming to the app.</p>
+   </section>
+   <section class="view soon" data-view="develop" hidden>
+    <h1>Develop</h1>
+    <p class="lead">Build the new screens against a stand-in of your back end, with a live preview, and open any file in your own editor.</p>
+    <p class="note">Coming to the app, from the Suite's Develop.</p>
+   </section>
+   <section class="view soon" data-view="data" hidden>
+    <h1>Data</h1>
+    <p class="lead">Every number Optum has, as tables you can sort and export.</p>
+    <p class="note">Coming to the app, from the Suite's Data.</p>
+   </section>
+
+   <!-- Settings -->
+   <section class="view" data-view="settings" hidden>
+    <h1>Settings</h1>
+    <div class="panel settings">
+      <h2>Optum</h2>
+      <p><span id="version"></span> <span id="updates-setting"></span></p>
+      <p><span id="usage-setting"></span></p>
+    </div>
+    <div class="panel settings">
+      <h2>Your AI</h2>
+      <p>Your own AI assistant can help sort your tools: it sees what Optum found as counts, suggests, and you decide here. To link
+        Claude Code, run:</p>
+      <pre><code id="mcp-command">claude mcp add optum-audit -- optum-audit mcp</code></pre>
+      <p class="small">Any assistant that speaks MCP works the same way: its server command is <code>optum-audit mcp</code>.</p>
+    </div>
+    <div class="panel settings">
+      <h2>Your data</h2>
+      <p>Everything Optum keeps is in <code id="data-dir"></code>, on this computer.</p>
+      <button type="button" id="forget-settings" class="danger">Forget everything</button>
+    </div>
+   </section>
+  </main>
+  </div>
+ </div>
 </body>
 </html>

@@ -300,7 +300,7 @@ class Store {
       sources.push_back({{"kind", x.value("kind", "")}, {"browser", x.value("browser", "")}, {"ok", !x.contains("error")}});
     return {{"scanned", state_.value("scanned", false)}, {"sources", sources}, {"tools", tools()}, {"statements", statements()}, {"catalog", names},
             {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()},
-            {"version", version_}, {"updates_possible", !updates_url_.empty()}, {"updates", state_.value("updates", json())},
+            {"version", version_}, {"data_dir", dir_.string()}, {"updates_possible", !updates_url_.empty()}, {"updates", state_.value("updates", json())},
             {"update_url", !updates_url_.empty() && state_.value("updates", json()) == json(true) ? json(updates_url_) : json()}};
   }
 
@@ -667,7 +667,12 @@ int run_app(const AppOptions& opt) {
                                     json{{"name", "brief-for-your-ai.md"}, {"label", "The brief for your AI"}},
                                     json{{"name", "applications-log.csv"}, {"label", "The applications log"}},
                                     json{{"name", "audit.json"}, {"label", "Everything, as data (JSON)"}}});
-    const json report = {{"stamp", stamp}, {"folder", out.string()}, {"files", files}, {"markdown", md}};
+    // The headline figures too, for the dashboard (the report itself stays the source of truth).
+    const json figures = {{"currency", json::parse(rep["currency"].dump())},
+                          {"monthly_spend", json::parse(rep["summary"]["monthly_spend"].dump())},
+                          {"saving_monthly", json::parse(rep["summary"]["potential_monthly_saving"].dump())},
+                          {"build_saving_monthly", json::parse(rep["if_you_build"]["monthly_saving"].dump())}};
+    const json report = {{"stamp", stamp}, {"folder", out.string()}, {"files", files}, {"markdown", md}, {"figures", figures}};
     store.state()["report"] = report;
     {
       // Counts, and the catalog names included. What the person typed in themselves is counted, never named.

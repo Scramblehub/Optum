@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as d:
     try:
         c = Client(host, token)
         st, page, hdr = c.req("GET", "/", token=False)
-        check(st == 200 and "Optum Audit" in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page, with a strict CSP: {st}")
+        check(st == 200 and 'data-view="audit"' in page and 'data-go="dashboard"' in page and "default-src 'none'" in hdr.get("Content-Security-Policy", ""), f"the page, with a strict CSP: {st}")
         check(c.req("GET", "/app.js", token=False)[0] == 200, "its script")
         check(c.req("GET", "/", token=False, host="evil.example:80")[0] == 403, "another Host (DNS rebinding) refused")
         check(c.req("GET", "/api/state", token=False)[0] == 403 and c.req("GET", "/api/state", token="0" * 64)[0] == 403, "no token, or a wrong one: refused")

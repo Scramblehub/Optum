@@ -3,10 +3,12 @@
 "use strict";
 
 const token = (() => {
-  const fromHash = new URLSearchParams(location.hash.slice(1)).get("t");
+  const params = new URLSearchParams(location.hash.slice(1));
+  const fromHash = params.get("t");
   if (fromHash) {
     sessionStorage.setItem("optum-token", fromHash);
-    history.replaceState(null, "", location.pathname);  // the token out of the address bar
+    // The token out of the address bar; a view to open with (&v=settings) kept as the route.
+    history.replaceState(null, "", location.pathname + (params.get("v") ? "#/" + params.get("v") : ""));
   }
   return sessionStorage.getItem("optum-token") || "";
 })();
@@ -31,6 +33,73 @@ function showError(e) {
   const el = $("#error");
   el.textContent = e ? `Something went wrong: ${e.message || e}` : "";
   el.hidden = !e;
+}
+
+// The frame: one view at a time, chosen in the sidebar; the address keeps it (#/audit) across reloads.
+const VIEWS = ["dashboard", "audit", "findings", "plans", "safety", "scene", "flows", "proposal", "develop", "data", "settings"];
+function go(view) {
+  if (!VIEWS.includes(view)) view = state && state.scanned ? "dashboard" : "audit";
+  document.querySelectorAll(".view").forEach((v) => { v.hidden = v.dataset.view !== view; });
+  document.querySelectorAll("[data-go]").forEach((a) => {
+    if (a.dataset.go === view) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  if (location.hash !== "#/" + view) history.replaceState(null, "", "#/" + view);
+  if (view === "dashboard") renderDashboard();
+  if (view === "settings") renderSettings();
+  if (view === "audit") renderTools();
+  window.scrollTo(0, 0);
+}
+
+function money(x, cur) {
+  try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "GBP", maximumFractionDigits: 0 }).format(x); }
+  catch (e) { return String(Math.round(x)); }
+}
+
+// The numbers so far. Starts with the Audit's; fills in as the Workshop produces more.
+function renderDashboard() {
+  const tools = state.tools || [], included = tools.filter((t) => t.decision === "include");
+  const used = tools.filter((t) => t.used && !t.added).length, idle = tools.filter((t) => !t.used && !t.added).length;
+  const rep = state.report && typeof state.report === "object" ? state.report : null;
+  const tiles = [
+    ["Tools found", state.scanned ? String(tools.filter((t) => !t.added).length) : "–", state.scanned ? `${used} in use, ${idle} only visited or idle` : "not looked yet"],
+    ["In your audit", String(included.length), `${tools.filter((t) => t.decision === "exclude").length} skipped, ${tools.filter((t) => t.decision === "personal").length} personal`],
+    ["Statements", String((state.statements || []).length), (state.statements || []).length ? "prices from your own statements" : "add one for prices and savings"],
+  ];
+  const f = rep && rep.figures;
+  if (f && f.monthly_spend) tiles.push(["You pay a month", money(f.monthly_spend, f.currency), "for the tools in your audit, from your statements"]);
+  if (f && f.saving_monthly) tiles.push(["Save by cancelling or merging", money(f.saving_monthly, f.currency) + " a month", "each tool counted once"]);
+  if (f && f.build_saving_monthly) tiles.push(["Save by building", money(f.build_saving_monthly, f.currency) + " a month", "before your own hosting and time"]);
+  const box = $("#dash-tiles");
+  box.replaceChildren();
+  for (const [label, value, sub] of tiles) {
+    const d = document.createElement("div");
+    d.className = "tile";
+    const v = document.createElement("strong"), l = document.createElement("span"), s = document.createElement("small");
+    v.textContent = value; l.textContent = label; s.textContent = sub;
+    d.append(l, v, s);
+    box.append(d);
+  }
+  $("#dash-lead").textContent = state.scanned
+    ? "What Optum knows so far, from your audit. Findings, plans and savings measured after a change will join it here."
+    : "Nothing here yet: start your audit, and what Optum finds will show up here.";
+  $("#dash-go").textContent = state.scanned ? "Back to your audit" : "Start your audit";
+}
+
+function renderSettings() {
+  $("#data-dir").textContent = state.data_dir || "";
+  renderConsent();
+  renderUpdates();
+}
+
+async function forgetAll(button) {
+  if (!confirm("Delete everything Optum saved on this computer: your choices, statements and reports?")) return;
+  await busy(button, async () => {
+    state = await json("/api/forget", { method: "POST", body: {} });
+    renderConsent();
+    show("start");
+    go("audit");
+  });
 }
 
 function show(step) {
@@ -348,15 +417,12 @@ addEventListener("DOMContentLoaded", async () => {
     show("results");
   }));
   $("#back-costs").addEventListener("click", () => { renderStatements(); show("costs"); });
-  $("#forget").addEventListener("click", (e) => {
-    if (!confirm("Delete everything Optum saved on this computer: your choices, statements and reports?")) return;
-    busy(e.target, async () => {
-      state = await json("/api/forget", { method: "POST", body: {} });
-      renderConsent();
-      show("start");
-    });
-  });
+  $("#forget").addEventListener("click", (e) => forgetAll(e.target));
+  $("#forget-settings").addEventListener("click", (e) => forgetAll(e.target));
+  $("#dash-go").addEventListener("click", () => go("audit"));
+  addEventListener("hashchange", () => go(location.hash.replace(/^#\//, "")));
   if (state.report) { renderResults(state.report); show("results"); }
   else if (state.scanned) { renderTools(); show("review"); }
   else show("start");
+  go(location.hash.replace(/^#\//, ""));
 });

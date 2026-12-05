@@ -1,6 +1,6 @@
 # Optum as a desktop application
 
-Status: decided 2026-12-04; phase 1 in progress.
+Status: phase 1 done (window, launcher, versions and updates); phase 3, the frame, in progress.
 
 ## The change
 
@@ -62,3 +62,38 @@ The CLI stays: it's what tests, the AI brief and the MCP layer drive.
 The approach: make it exist first, then make it better. Each phase ships the smallest working version.
 
 So phase 3 builds the frame around the Suite page's look, phase 5 includes the Windows port of `optum_core`, and phase 4 runs locally on both platforms once that port is done.
+
+## The layout (approved 2026-12-05)
+
+```
+Dashboard            the numbers so far, in one place (the home)
+WORKSHOP  Audit      the guided steps: find, decide, price, report
+          Findings   what could go and why, with the evidence
+          Plans      replacing a tool in stages: plan, build, replay, gate, approvals
+          Safety     the audit log, data requests, retention, access
+SUITE     Scene      the isometric view of the systems
+          Flows      process maps; today's beside the proposed
+          Proposal   the suggested frontend and back end, A/B compare
+          Develop    editor, live preview against the mock, "open in your IDE"
+          Data       every number as a table
+Settings             version and updates, usage data, your AI (MCP), your data
+```
+
+Order, a PR each:
+1. The frame, with the Audit inside it.
+2. The Dashboard.
+3. Scene, Flows and Data, from the Suite.
+4. Proposal and Compare.
+5. Develop and the IDE link.
+6. The Workshop pages.
+
+Pages that need a company model, and so the Linux-only Workshop, say so until the core is ported.
+
+**Focus (2026-12-05):** a complete **Solo** product first: one person, local only. The team and company product comes after collaborators and investment, so the pages that need it stay "coming" until then.
+
+**Accounts** come later, after SOC 2:
+- creating an account does the onboarding;
+- logging in on a new device asks "Track this device to this account?";
+- Optum's own people are then never scanned as the customer's.
+
+Until then everything stays on the device.
