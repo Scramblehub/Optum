@@ -17,6 +17,7 @@
 #include <tuple>
 
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -65,13 +66,6 @@ void fields_of(const json& value, const std::string& prefix, FieldMap& out, int 
   } else if (value.is_array() && !value.empty() && value[0].is_object()) {
     fields_of(value[0], prefix, out, depth + 1);
   }
-}
-
-const json& member(const json& obj, const char* key) {
-  static const json null_value;
-  if (!obj.is_object()) return null_value;
-  const auto it = obj.find(key);
-  return it == obj.end() ? null_value : *it;
 }
 
 // ------------------------------------------------------------------------ SOAP and gRPC
@@ -1156,12 +1150,6 @@ std::vector<Webhook> n8n_webhooks(const std::filesystem::path& folder) {
                      method.is_null() ? "GET" : text_of(method), path.is_null() ? "" : text_of(path)});
     }
   }
-  return out;
-}
-
-std::string join(const std::vector<std::string>& parts, const std::string& sep) {
-  std::string out;
-  for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? sep : "") + parts[i];
   return out;
 }
 

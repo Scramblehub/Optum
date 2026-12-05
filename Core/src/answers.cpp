@@ -9,16 +9,13 @@
 #include "optum/infer.hpp"
 #include "optum/ir.hpp"
 #include "optum/retention.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
 
 using json = nlohmann::json;
 using ojson = nlohmann::ordered_json;
-
-std::string str(const json& j, const char* k) {
-  return j.is_object() && j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string();
-}
 
 std::string id_text(const json& v) {
   if (v.is_string()) return v.get<std::string>();

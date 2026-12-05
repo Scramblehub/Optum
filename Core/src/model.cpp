@@ -15,6 +15,7 @@
 #include "optum/infer.hpp"
 #include "optum/usage.hpp"
 #include "optum/simplicity.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 
@@ -257,12 +258,6 @@ std::string unit_of(const std::string& node, const std::vector<std::string>& uni
     }
   }
   return best;
-}
-
-std::string join(const std::vector<std::string>& v, const std::string& sep) {
-  std::string out;
-  for (std::size_t i = 0; i < v.size(); ++i) out += (i ? sep : "") + v[i];
-  return out;
 }
 
 std::vector<std::string> sorted(const std::set<std::string>& s) { return {s.begin(), s.end()}; }

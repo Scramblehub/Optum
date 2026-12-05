@@ -11,6 +11,7 @@
 
 #include "optum/audit.hpp"
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -20,10 +21,6 @@ using ojson = nlohmann::ordered_json;
 
 std::string id_text(const json& v) { return v.is_string() ? v.get<std::string>() : v.dump(); }
 std::string ref(const std::string& tool, const json& id) { return tool + "\x1f" + id_text(id); }
-
-std::string str(const json& j, const char* k) {
-  return j.is_object() && j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string();
-}
 
 // The request's identity, normalised exactly as the sources' keys are.
 std::set<std::pair<std::string, std::string>> request_keys(const PersonInputs& in) {

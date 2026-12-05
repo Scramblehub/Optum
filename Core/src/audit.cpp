@@ -9,6 +9,7 @@
 #include <set>
 
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -83,15 +84,6 @@ std::string sha256_hex(std::string_view data) {
 }
 
 namespace {
-
-std::string now_utc() {
-  const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::tm tm{};
-  gmtime_r(&t, &tm);
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
-  return buf;
-}
 
 // Seconds since the epoch for "YYYY-MM-DDTHH:MM:SSZ"; -1 if it isn't one.
 double epoch(const std::string& t) {

@@ -164,7 +164,7 @@ ActivityLogs activity_logs(const ActivityLogInputs& in) {
       if (app.empty() || at < 0) continue;
       std::string who;
       if (!user.empty()) {
-        const auto it = people.try_emplace(tabular::lower(user), static_cast<int>(people.size()) + 1).first;
+        const auto it = people.try_emplace(lower(user), static_cast<int>(people.size()) + 1).first;
         who = "person " + std::to_string(it->second);
       }
       apps.push_back({at, at, app, "sign-ins", who, "", 1});

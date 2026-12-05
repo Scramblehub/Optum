@@ -1,5 +1,6 @@
 // optum detect: the software a person uses, from their own computer (detect.hpp).
 #include "optum/detect.hpp"
+#include "optum/text.hpp"
 
 #include <sqlite3.h>
 
@@ -30,11 +31,6 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 using ojson = nlohmann::ordered_json;
-
-std::string lower(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
 
 long long days_from_civil(long long y, long long m, long long d) {
   y -= m <= 2;
