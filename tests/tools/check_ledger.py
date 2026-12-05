@@ -5,7 +5,11 @@ tool on an annual invoice (spread over its days) retired in March, a shop that s
 system names. Each retired tool's baseline is its average bill before it went, naming its invoices;
 each month shows what was saved, Optum's costs (with a risk margin) and the net; the CRM's May bill
 and the unknown vendor are findings; the subscription is priced from complexity and size, and capped
-below the old bill when the rule would price above it. Two currencies are refused.
+below the old bill when the rule would price above it. Two currencies are refused, and so is a mix of
+invoices with and without a currency. Malformed invoices are skipped with their reason, never misread:
+a day that doesn't exist, a date with junk after it, an amount with text after it or not a number, a
+period that ends before it starts; "£1,234.50" is 1234.50; a vendor with two systems needs a "system"
+column, or the invoice is skipped rather than given to the last system listed.
 
     check_ledger.py OPTUM_BINARY"""
 import json
@@ -75,6 +79,36 @@ with tempfile.TemporaryDirectory() as d:
         fh.write(json.dumps({"vendor": "ShopCo", "id": "eu-1", "date": "2026-05-02", "amount": 9, "currency": "EUR"}) + "\n")
     r3 = subprocess.run(base, capture_output=True, text=True)
     check(r3.returncode != 0 and "more than one currency" in r3.stderr, f"two currencies are refused: {r3.stderr[-200:]}")
+
+    # Malformed invoices: skipped with their reason, never misread.
+    bad = os.path.join(d, "bad.csv")
+    with open(bad, "w") as f:
+        f.write("Supplier,Invoice Number,Date,Period_Start,Period_End,Total,Currency,System\n")
+        f.write("ShopCo,OK-1,2026-03-03,,,\"£1,234.50\",GBP,\n")
+        f.write("ShopCo,BAD-DAY,2026-02-29,,,50,GBP,\n")           # 2026 isn't a leap year
+        f.write("ShopCo,BAD-TAIL,2026-03-03xyz,,,50,GBP,\n")
+        f.write("ShopCo,BAD-AMT,2026-03-03,,,125.00 USD,GBP,\n")
+        f.write("ShopCo,BAD-NAN,2026-03-03,,,nan,GBP,\n")
+        f.write("ShopCo,BAD-PERIOD,2026-03-03,2026-05-01,2026-04-01,90,GBP,\n")
+        f.write("TwinCo,TW-1,2026-03-05,,,40,GBP,\n")              # TwinCo has two systems: which?
+        f.write("TwinCo,TW-2,2026-03-05,,,60,GBP,twin_b\n")
+    dep2 = os.path.join(d, "dep2.json")
+    json.dump({"systems": {"shop": {"vendor": "ShopCo"}, "twin_a": {"vendor": "TwinCo"}, "twin_b": {"vendor": "TwinCo"}}}, open(dep2, "w"))
+    r = subprocess.run([OPTUM, "ledger", "--invoices", bad, "--deployment", dep2, "-f", "json"], capture_output=True, text=True)
+    check(r.returncode == 0, f"ledger on malformed invoices: {r.stderr[-300:]}")
+    B = json.loads(r.stdout) if r.returncode == 0 else {}
+    sk = " | ".join(B.get("invoices_skipped", []))
+    for inv, why in (("BAD-DAY", "real day"), ("BAD-TAIL", "real day"), ("BAD-AMT", "plain number"), ("BAD-NAN", "plain number"),
+                     ("BAD-PERIOD", "ends before it starts"), ("TW-1", "several systems")):
+        check(inv in sk and why in sk.split(inv, 1)[1].split("|")[0], f"{inv} skipped, saying why ({why}): {sk}")
+    check(B.get("invoices") == 2, f"two invoices taken: £1,234.50 and the one naming its system: {B.get('invoices')}")
+    mar = next((m for m in B.get("months", []) if m["month"] == "2026-03"), {})
+    check(near(mar.get("still_paid_for_kept_tools", 0), 1234.50 + 60), f"March: 1234.50 (not 1) for the shop, 60 for twin_b: {mar}")
+    mixed = os.path.join(d, "mixed.csv")
+    with open(mixed, "w") as f:
+        f.write("Supplier,Invoice Number,Date,Total,Currency\nShopCo,M1,2026-03-03,50,USD\nShopCo,M2,2026-03-04,50,\n")
+    r = subprocess.run([OPTUM, "ledger", "--invoices", mixed, "--deployment", dep2, "-f", "json"], capture_output=True, text=True)
+    check(r.returncode != 0 and "no currency" in r.stderr, f"some invoices without a currency, others with one: refused: {r.stderr[-200:]}")
 
 print("ledger: " + ("ok" if not fails else "FAIL\n  " + "\n  ".join(fails)))
 sys.exit(1 if fails else 0)
