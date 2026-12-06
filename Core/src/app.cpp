@@ -156,6 +156,24 @@ std::string clean_message(const std::string& m) {
   return kept.substr(0, 200);
 }
 
+// A member of a JSON object, or fallback when it isn't an object or hasn't the key (a member of the wrong
+// type still throws, as value() does).
+template <class T>
+T field(const json& j, const char* k, const T& fallback) {
+  return j.is_object() ? j.value(k, fallback) : fallback;
+}
+std::string field(const json& j, const char* k, const char* fallback) { return field<std::string>(j, k, fallback); }
+
+// An address from the options: "default" is the environment variable's, else the built-in one; "off" is none.
+std::string configured_url(const std::string& given, const char* env_var, const char* built_in) {
+  std::string url = given;
+  if (url == "default") {
+    const char* env = std::getenv(env_var);
+    url = env ? env : built_in;
+  }
+  return url == "off" ? "" : url;
+}
+
 std::string origin_of(const std::string& url) {  // https://host[:port]/path -> https://host[:port]
   const auto p = url.find("://");
   if (p == std::string::npos) return "";
@@ -236,7 +254,7 @@ class Store {
       const std::string v = a.get<std::string>();
       if (seen.count(v)) continue;
       const json cv = vendor(v);
-      const std::string cat = cv.is_object() ? cv.value("category", "") : "";
+      const std::string cat = field(cv, "category", "");
       const json cats = catalog_.value("categories", json::object());
       out.push_back(finish({{"vendor", v}, {"category", cat}, {"path", cats.contains(cat) ? cats[cat].value("path", "decide") : "decide"},
                             {"evidence", ""}, {"used", true}, {"website_only", false}, {"decision", decision(v)}, {"added", true}}));
@@ -330,7 +348,7 @@ const char* const kAuditTools[] = {"list_tools", "propose_decision"};
 
 bool ai_allowed(const json& state, const std::string& tool) {
   const json& a = state.value("ai", json::object());
-  const json& audit = a.is_object() ? a.value("audit", json::object()) : json::object();
+  const json& audit = field(a, "audit", json::object());
   return !audit.is_object() || audit.value(tool, true);
 }
 
@@ -428,10 +446,6 @@ json ai_connections(const AppOptions& opt, const fs::path& data, const json& sta
   return {{"servers", servers}, {"activity", activity}, {"calls", lines.size()}};
 }
 
-}  // namespace
-
-namespace {
-
 json audit_tool_schemas() {
   return json::array({
       {{"name", "list_tools"},
@@ -452,6 +466,15 @@ json audit_tool_schemas() {
            {"reason", {{"type", "string"}, {"description", "why, in a sentence the person will read"}}}}},
          {"required", {"vendor", "decision", "reason"}}}}},
   });
+}
+
+// The intake's tools the person allows, read now: switching one off in Settings takes effect at once.
+json allowed_tool_schemas(const fs::path& data) {
+  const json st = read_json_file(data / "state.json", json::object());
+  json out = json::array();
+  for (const auto& t : audit_tool_schemas())
+    if (ai_allowed(st, t["name"].get<std::string>())) out.push_back(t);
+  return out;
 }
 
 // One of the intake's tools, run against the person's data. Throws IrError with a reason the AI reads.
@@ -491,7 +514,6 @@ void audit_tool_log(const fs::path& data, const std::string& tool, const json& a
 int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
   const json catalog = load_catalog(opt);
   const fs::path data = opt.data.empty() ? default_app_data() : opt.data;
-  const json tools = audit_tool_schemas();
   auto log = [&](const std::string& tool, const json& args, bool failed, bool refused = false) { audit_tool_log(data, tool, args, failed, refused); };
   auto call = [&](const std::string& name, const json& args) -> json { return audit_tool_call(data, catalog, name, args); };
   std::string line;
@@ -514,14 +536,7 @@ int run_audit_mcp(const AppOptions& opt, std::istream& in, std::ostream& out) {
                               "Optum Audit's intake: help the person decide which of the tools found on their computer count as work tools. "
                               "You see counts, never their history. You suggest; they decide in the app."}});
     else if (method == "ping") reply = rpc_reply(id, json::object());
-    else if (method == "tools/list") {
-      // Only what the person allows, read now: switching a tool off in Settings takes effect at once.
-      const json st = read_json_file(data / "state.json", json::object());
-      json allowed = json::array();
-      for (const auto& t : tools)
-        if (ai_allowed(st, t["name"].get<std::string>())) allowed.push_back(t);
-      reply = rpc_reply(id, {{"tools", allowed}});
-    }
+    else if (method == "tools/list") reply = rpc_reply(id, {{"tools", allowed_tool_schemas(data)}});
     else if (method == "tools/call") {
       const std::string name = params.value("name", "");
       const json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : json::object();
@@ -556,12 +571,7 @@ int run_app(const AppOptions& opt) {
 
   // Beta usage data: only after the person says yes. Each event is built here, from counts and catalog
   // names; the page relays it. Nothing is queued without consent.
-  std::string telemetry_url = opt.telemetry_url;
-  if (telemetry_url == "default") {
-    const char* env = std::getenv("OPTUM_TELEMETRY_URL");
-    telemetry_url = env ? env : "https://telemetry.optumssc.com/v1/events";
-  }
-  if (telemetry_url == "off") telemetry_url.clear();
+  const std::string telemetry_url = configured_url(opt.telemetry_url, "OPTUM_TELEMETRY_URL", "https://telemetry.optumssc.com/v1/events");
   std::vector<json> outbox;
   auto consented = [&] {
     const json& t = store.state().value("telemetry", json());
@@ -574,12 +584,7 @@ int run_app(const AppOptions& opt) {
   };
   // New versions: the page asks the site for latest.json, only if the person said yes. Nothing about them
   // goes with it: a plain request for a public file.
-  std::string update_url = opt.update_url;
-  if (update_url == "default") {
-    const char* env = std::getenv("OPTUM_UPDATE_URL");
-    update_url = env ? env : "https://optumssc.com/downloads/latest.json";
-  }
-  if (update_url == "off") update_url.clear();
+  const std::string update_url = configured_url(opt.update_url, "OPTUM_UPDATE_URL", "https://optumssc.com/downloads/latest.json");
   store.set_app(opt.version, update_url, !telemetry_url.empty());
   std::string connect = telemetry_url.empty() ? "'self'" : "'self' " + origin_of(telemetry_url);
   if (!update_url.empty() && connect.find(origin_of(update_url)) == std::string::npos) connect += " " + origin_of(update_url);
@@ -651,8 +656,8 @@ int run_app(const AppOptions& opt) {
     const json b = json::parse(req.body, nullptr, false);
     DetectInputs di;
     di.catalog = store.catalog();
-    di.browsers = b.is_object() ? b.value("browsers", true) : true;
-    di.apps = b.is_object() ? b.value("apps", true) : true;
+    di.browsers = field(b, "browsers", true);
+    di.apps = field(b, "apps", true);
     di.history_files = opt.history_files;
     di.app_dirs = opt.app_dirs;
     di.as_of = opt.as_of;
@@ -677,7 +682,7 @@ int run_app(const AppOptions& opt) {
 
   svr.Post("/api/decide", [&](const httplib::Request& req, httplib::Response& res) {
     const json b = json::parse(req.body, nullptr, false);
-    const std::string v = b.is_object() ? b.value("vendor", "") : "", d = b.is_object() ? b.value("decision", "") : "";
+    const std::string v = field(b, "vendor", ""), d = field(b, "decision", "");
     if (v.empty() || (d != "include" && d != "exclude" && d != "personal")) return send_json(res, {{"error", "a tool and include, exclude or personal"}}, 400);
     std::lock_guard<std::mutex> l(mu);
     store.state()["decisions"][v] = d;
@@ -690,9 +695,9 @@ int run_app(const AppOptions& opt) {
 
   svr.Post("/api/add", [&](const httplib::Request& req, httplib::Response& res) {
     const json b = json::parse(req.body, nullptr, false);
-    std::string n = b.is_object() ? b.value("name", "") : "";
+    std::string n = field(b, "name", "");
     n.erase(0, n.find_first_not_of(" \t"));
-    n.erase(n.find_last_not_of(" \t") + 1 > n.size() ? n.size() : n.find_last_not_of(" \t") + 1);
+    n.erase(n.find_last_not_of(" \t") + 1);  // npos + 1 is 0: all spaces, nothing left
     if (n.empty() || n.size() > 80) return send_json(res, {{"error", "a tool's name, up to 80 characters"}}, 400);
     std::lock_guard<std::mutex> l(mu);
     const std::string known = store.catalog_name(n);
@@ -737,13 +742,7 @@ int run_app(const AppOptions& opt) {
     ao.mcp_command.push_back(store.dir().string());
   }
   if (const char* c = std::getenv("OPTUM_CLAUDE")) ao.claude_program = c;  // tests: a stand-in
-  ao.tools.schemas = [&] {
-    const json st = read_json_file(store.dir() / "state.json", json::object());
-    json out = json::array();
-    for (const auto& t : audit_tool_schemas())
-      if (ai_allowed(st, t["name"].get<std::string>())) out.push_back(t);
-    return out;
-  };
+  ao.tools.schemas = [&] { return allowed_tool_schemas(store.dir()); };
   ao.tools.call = [&](const std::string& name, const json& args) -> std::string {
     const std::string via = "Assistant: a model you chose";
     if (name != "list_tools" && name != "propose_decision") throw IrError("no tool named \"" + name + "\"");
@@ -782,7 +781,7 @@ int run_app(const AppOptions& opt) {
     }
     if (b.contains("openai")) {
       const json o = b["openai"];
-      const std::string url = o.is_object() ? o.value("base_url", "") : "", model = o.is_object() ? o.value("model", "") : "";
+      const std::string url = field(o, "base_url", ""), model = field(o, "model", "");
       if (url.size() > 300 || model.size() > 200 || (!url.empty() && url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0))
         return send_json(res, {{"error", "base_url: an http:// or https:// address, up to 300 characters; model: its name"}}, 400);
       // The key, when one is given ("" forgets it): kept apart from the settings, never sent back.
@@ -803,7 +802,7 @@ int run_app(const AppOptions& opt) {
     const json b = json::parse(req.body, nullptr, false);
     try {
       // The key typed in but not saved yet, else the one saved for that service.
-      const std::string url = b.is_object() ? b.value("base_url", "") : "";
+      const std::string url = field(b, "base_url", "");
       const std::string typed = b.is_object() && b.contains("key") && b["key"].is_string() ? b["key"].get<std::string>() : "";
       send_json(res, {{"models", list_models(url, typed.empty() ? assistant.key_for(url) : typed)}});
     } catch (const std::exception& e) {
@@ -835,7 +834,7 @@ int run_app(const AppOptions& opt) {
   });
   svr.Post("/api/assistant/stop", [&](const httplib::Request& req, httplib::Response& res) {
     const json b = json::parse(req.body, nullptr, false);
-    send_json(res, {{"stopped", assistant.stop(b.is_object() ? b.value("run", "") : "")}});
+    send_json(res, {{"stopped", assistant.stop(field(b, "run", ""))}});
   });
 
   // The Dashboard: use from the scan, prices and verdicts from the last report, joined in dashboard().
@@ -849,7 +848,7 @@ int run_app(const AppOptions& opt) {
     // The weeks end at the scan (its sessions go no further), else today.
     di.as_of = !opt.as_of.empty() ? opt.as_of : di.detected.value("as_of", today());
     json out = dashboard(di);
-    out["report_stamp"] = rep.is_object() ? rep.value("stamp", json()) : json();
+    out["report_stamp"] = field(rep, "stamp", json());
     send_json(res, out);
   });
 
@@ -872,7 +871,7 @@ int run_app(const AppOptions& opt) {
 
   svr.Post("/api/statement/remove", [&](const httplib::Request& req, httplib::Response& res) {
     const json b = json::parse(req.body, nullptr, false);
-    const std::string name = safe_name(b.is_object() ? b.value("name", "") : "");
+    const std::string name = safe_name(field(b, "name", ""));
     std::lock_guard<std::mutex> l(mu);
     std::error_code e;
     fs::remove(store.dir() / "statements" / name, e);
