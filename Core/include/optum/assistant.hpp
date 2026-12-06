@@ -12,6 +12,8 @@
 // Events: {"k":"text","t":...} a piece of the reply · {"k":"thinking"} · {"k":"tool","id","name","input"} a tool
 // called · {"k":"tool_result","id","error","t"} what it returned (shortened) · {"k":"done"} · {"k":"error","t"} ·
 // {"k":"stopped"} · {"k":"start","conversation"} first, with the conversation's id.
+// Each conversation is kept in the data folder (conversations/ID.json) after every reply: the person can read it
+// again and carry it on after Optum restarts, until they delete it (or forget everything).
 // The AI can only do what the tools allow: see counts, suggest. The person decides in the app.
 
 #include <atomic>
@@ -66,6 +68,14 @@ class Assistant {
   nlohmann::json poll(const std::string& run, std::size_t after);
   bool stop(const std::string& run);
 
+  // The saved conversations, newest first: id, title (its first message, shortened), provider, started,
+  // updated, and how many turns.
+  nlohmann::json conversations() const;
+  // One saved conversation, to show again: id, title, provider, and its turns ({you, events}). Null if there's none.
+  nlohmann::json conversation(const std::string& id) const;
+  // Deletes a saved conversation. False when there's none, or it's answering now.
+  bool forget(const std::string& id);
+
   // The person's key for a service (by its address's origin); "" forgets it. A key never goes over plain
   // http:// except to this computer. Throws with a plain reason.
   void set_key(const std::string& base_url, const std::string& key);
@@ -77,6 +87,8 @@ class Assistant {
 
  private:
   nlohmann::json keys() const;
+  std::filesystem::path conversation_file(const std::string& id) const;
+  void save(const Conversation& c) const;
   Options opt_;
   mutable std::mutex mu_;
   std::map<std::string, std::shared_ptr<Run>> runs_;

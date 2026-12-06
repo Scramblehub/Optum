@@ -308,6 +308,23 @@ with tempfile.TemporaryDirectory() as d:
         check([e["k"] for e in ev][-1:] == ["error"] and "not signed in" in ev[-1].get("t", ""), f"a failing CLI: an error, with what it said: {ev[-1:]}")
         st, r = c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": conv, "message": "after a failure"})
         check(st == 200 and run_events(c, r.get("run", ""))[-1]["k"] == "done", "and the conversation goes on")
+        # Saved after each reply: listed, and shown again as the page drew it (the text's pieces joined).
+        claude_conv = conv
+        st, info = c.j("GET", "/api/assistant")
+        listed = {x["id"]: x for x in info.get("conversations", [])}
+        cl = listed.get(claude_conv, {})
+        check(cl.get("title") == "hello there" and cl.get("turns") == 4 and cl.get("provider") == "claude-code", f"the conversation, listed: {cl}")
+        st, saved = c.j("GET", f"/api/assistant/conversation?id={claude_conv}")
+        turns = saved.get("turns", []) if st == 200 else []
+        check([t.get("you") for t in turns] == ["hello there", "again", "FAIL please", "after a failure"], f"its messages: {turns}")
+        check(turns and [e["k"] for e in turns[0]["events"]] == ["thinking", "tool", "tool_result", "text", "done"]
+              and turns[0]["events"][3].get("t") == "You said: hello there" and turns[2]["events"][-1]["k"] == "error", f"its replies, as drawn: {turns[:1]}")
+        check(os.path.exists(os.path.join(data, "conversations", claude_conv + ".json")), "kept in the data folder")
+        check(c.j("GET", "/api/assistant/conversation?id=../state")[0] == 404 and c.j("GET", "/api/assistant/conversation?id=0123456789abcdef")[0] == 404
+              and c.j("POST", "/api/assistant/conversation/delete", {"id": "../state"})[0] == 400 and os.path.exists(os.path.join(data, "state.json")),
+              "an id that isn't one names no file")
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "openai", "conversation": claude_conv, "message": "switch"})
+        check(st == 400 and "keeps its AI" in r.get("error", ""), f"a conversation keeps its AI: {r}")
 
         # The Assistant with an OpenAI-compatible server (a stand-in): only http:// addresses; its models listed;
         # Optum runs the tool loop with the tools allowed now, logs each call, and drops <think> reasoning.
@@ -374,6 +391,12 @@ with tempfile.TemporaryDirectory() as d:
         c.j("POST", "/api/assistant/settings", {"openai": {"base_url": fake_url, "model": "small-model"}})
         st, info = c.j("POST", "/api/assistant/settings", {"openai": {"base_url": fake_url, "model": "small-model", "key": ""}})
         check(not os.path.exists(kf) and not next(x for x in info["providers"] if x["id"] == "openai")["key"], "forgotten")
+        saved_all = "".join(open(os.path.join(data, "conversations", f)).read() for f in os.listdir(os.path.join(data, "conversations")))
+        check(KEY not in saved_all and "secret reasoning" not in saved_all, "no key and no <think> reasoning in the saved conversations")
+        st, info = c.j("GET", "/api/assistant")
+        stopped = next((x for x in info.get("conversations", []) if x["id"] == conv), {})
+        st, saved = c.j("GET", f"/api/assistant/conversation?id={conv}")
+        check(stopped.get("turns", 0) >= 1 and saved.get("turns", [{}])[0].get("events", [{}])[-1].get("k") == "stopped", f"a stopped reply is kept as stopped: {saved}")
         # https:// to a server whose certificate the system doesn't trust: nothing is sent.
         tls_dir = os.path.join(d, "tls")
         os.makedirs(tls_dir)
@@ -450,6 +473,17 @@ with tempfile.TemporaryDirectory() as d:
         dec = {t["vendor"]: t["decision"] for t in s.get("tools", [])}
         check(dec.get("OpenAI") == "personal" and s.get("report") is not None, f"after a restart: choices and the report kept: {dec}")
         check(c.req("GET", "/api/state", token="x" * 64)[0] == 403, "the old session's token is no good after a restart")
+        # A conversation goes on after a restart: Claude Code resumes its session.
+        st, r = c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": claude_conv, "message": "after a restart"})
+        ev = run_events(c, r.get("run", "")) if st == 200 else []
+        calls = [json.loads(x) for x in open(os.path.join(d, "claude-calls.jsonl")).read().splitlines()]
+        check(ev and ev[-1]["k"] == "done" and flag(calls[-1]["argv"], "--resume") == "sess-1", f"carried on after a restart: {ev[-1:]} {r}")
+        st, saved = c.j("GET", f"/api/assistant/conversation?id={claude_conv}")
+        check(len(saved.get("turns", [])) == 5, "with its new turn saved")
+        st, info = c.j("POST", "/api/assistant/conversation/delete", {"id": claude_conv})
+        check(st == 200 and claude_conv not in [x["id"] for x in info.get("conversations", [])]
+              and not os.path.exists(os.path.join(data, "conversations", claude_conv + ".json")), "deleted")
+        check(c.j("POST", "/api/assistant/send", {"provider": "claude-code", "conversation": claude_conv, "message": "x"})[0] == 400, "and gone")
         st, s = c.j("POST", "/api/forget", {})
         check(st == 200 and os.listdir(data) == [] and s.get("tools") == [], f"forget everything: the folder is empty: {os.listdir(data)}")
     finally:

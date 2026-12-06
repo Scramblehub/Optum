@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <thread>
 
+#include "optum/text.hpp"
+
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wshadow"
@@ -461,10 +463,95 @@ struct Assistant::Run {
 };
 
 struct Assistant::Conversation {
-  std::string id, provider, claude_session;
+  std::string id, provider, claude_session, title, started;
   json messages = json::array();  // for providers Optum runs the loop for
+  json turns = json::array();     // what the person saw: {you, events}, one per message
   std::atomic<bool> busy{false};
 };
+
+namespace {
+
+// A conversation's id as new_id() makes them: anything else never names a file.
+bool conversation_id(const std::string& id) {
+  return id.size() == 16 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+// The first message, as a title: one line, up to about 60 characters, cut between words.
+std::string title_of(const std::string& message) {
+  std::string t;
+  for (char c : message) t += (c == '\n' || c == '\r' || c == '\t') ? ' ' : c;
+  t = trim(t);
+  if (t.size() <= 60) return t;
+  const auto cut = t.rfind(' ', 60);
+  return t.substr(0, cut == std::string::npos || cut < 30 ? 60 : cut) + "…";
+}
+
+// A run's events as the turn keeps them: without its start, the pieces of text joined, and ending as it
+// ended (stopped, when it was stopped before saying so).
+json turn_events(const std::vector<json>& events) {
+  json out = json::array();
+  for (const auto& e : events) {
+    if (e["k"] == "start") continue;
+    if (e["k"] == "text" && !out.empty() && out.back()["k"] == "text") out.back()["t"] = out.back()["t"].get<std::string>() + e["t"].get<std::string>();
+    else out.push_back(e);
+  }
+  const std::string last = out.empty() ? "" : out.back().value("k", "");
+  if (last != "done" && last != "error" && last != "stopped") out.push_back({{"k", "stopped"}});
+  return out;
+}
+
+}  // namespace
+
+fs::path Assistant::conversation_file(const std::string& id) const { return opt_.data / "conversations" / (id + ".json"); }
+
+// Written whole, then moved into place: a crash never leaves half a conversation.
+void Assistant::save(const Conversation& c) const {
+  const json j = {{"id", c.id}, {"provider", c.provider}, {"title", c.title}, {"started", c.started}, {"updated", now_utc()},
+                  {"claude_session", c.claude_session}, {"messages", c.messages}, {"turns", c.turns}};
+  const fs::path file = conversation_file(c.id), tmp = file.string() + ".tmp";
+  std::error_code ec;
+  fs::create_directories(file.parent_path(), ec);
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    if (!f || !(f << j.dump(1))) return;  // not kept: the conversation goes on in memory
+  }
+  fs::rename(tmp, file, ec);
+}
+
+json Assistant::conversations() const {
+  std::vector<json> list;
+  std::error_code ec;
+  for (const auto& f : fs::directory_iterator(opt_.data / "conversations", ec)) {
+    if (f.path().extension() != ".json" || !conversation_id(f.path().stem().string())) continue;
+    std::ifstream in(f.path());
+    const json j = json::parse(in, nullptr, false);
+    if (!j.is_object()) continue;
+    list.push_back({{"id", f.path().stem().string()}, {"title", str(j, "title")}, {"provider", str(j, "provider")},
+                    {"started", str(j, "started")}, {"updated", str(j, "updated")}, {"turns", member(j, "turns").size()}});
+  }
+  std::sort(list.begin(), list.end(), [](const json& a, const json& b) { return a["updated"].get<std::string>() > b["updated"].get<std::string>(); });
+  return list;
+}
+
+json Assistant::conversation(const std::string& id) const {
+  if (!conversation_id(id)) return json();
+  std::ifstream in(conversation_file(id));
+  const json j = in ? json::parse(in, nullptr, false) : json();
+  if (!j.is_object()) return json();
+  return {{"id", id}, {"title", str(j, "title")}, {"provider", str(j, "provider")}, {"turns", member(j, "turns").is_array() ? j["turns"] : json::array()}};
+}
+
+bool Assistant::forget(const std::string& id) {
+  if (!conversation_id(id)) return false;
+  std::lock_guard<std::mutex> l(mu_);
+  const auto it = conversations_.find(id);
+  if (it != conversations_.end()) {
+    if (it->second->busy) return false;
+    conversations_.erase(it);
+  }
+  std::error_code ec;
+  return fs::remove(conversation_file(id), ec);
+}
 
 Assistant::Assistant(Options o) : opt_(std::move(o)) {}
 
@@ -551,13 +638,28 @@ std::string Assistant::start(const json& settings, const std::string& provider, 
     std::lock_guard<std::mutex> l(mu_);
     if (!conversation.empty()) {
       auto it = conversations_.find(conversation);
-      if (it == conversations_.end()) throw std::runtime_error("that conversation has ended (Optum was restarted): start a new one");
+      if (it == conversations_.end()) {  // one from before Optum restarted: carried on from where it was saved
+        std::ifstream in(conversation_id(conversation) ? conversation_file(conversation) : fs::path());
+        const json j = in ? json::parse(in, nullptr, false) : json();
+        if (!j.is_object()) throw std::runtime_error("that conversation isn't here any more: start a new one");
+        auto c = std::make_shared<Conversation>();
+        c->id = conversation;
+        c->provider = str(j, "provider");
+        c->claude_session = str(j, "claude_session");
+        c->title = str(j, "title");
+        c->started = str(j, "started");
+        if (member(j, "messages").is_array()) c->messages = j["messages"];
+        if (member(j, "turns").is_array()) c->turns = j["turns"];
+        it = conversations_.emplace(conversation, c).first;
+      }
       conv = it->second;
       if (conv->provider != provider) throw std::runtime_error("a conversation keeps its AI: start a new one to switch");
     } else {
       conv = std::make_shared<Conversation>();
       conv->id = new_id();
       conv->provider = provider;
+      conv->title = title_of(message);
+      conv->started = now_utc();
       conversations_[conv->id] = conv;
     }
     if (conv->busy.exchange(true)) throw std::runtime_error("it's still answering: wait, or stop it");
@@ -571,14 +673,27 @@ std::string Assistant::start(const json& settings, const std::string& provider, 
     runs_[run_id] = run;
   }
   run->push({{"k", "start"}, {"conversation", conv->id}});
+  // When a run ends, however it ends: its turn kept and saved, then the conversation freed. Before the last
+  // event, since the page may send the next message as soon as it sees it. Once per run.
+  auto keep = [this, run, conv, message, kept = std::make_shared<std::atomic<bool>>(false)](const json* last) {
+    if (kept->exchange(true)) return;
+    std::vector<json> events;
+    {
+      std::lock_guard<std::mutex> l(run->m);
+      events = run->events;
+    }
+    if (last) events.push_back(*last);
+    conv->turns.push_back({{"you", message}, {"events", turn_events(events)}});
+    save(*conv);
+    conv->busy = false;
+  };
 
   if (provider == "claude-code") {
-    run->th = std::thread([this, run, conv, message] {
-      auto end = [&](json e) { conv->busy = false; run->finish(std::move(e)); };
+    run->th = std::thread([this, run, conv, message, keep] {
+      auto end = [&](json e) { keep(&e); run->finish(std::move(e)); };
       const fs::path claude = opt_.claude_program.empty() ? find_program("claude") : fs::path(opt_.claude_program);
       if (claude.empty()) {
         end({{"k", "error"}, {"t", "Claude Code isn't installed here, or Optum can't find it. Install it and sign in, then try again."}});
-        conv->busy = false;
         return;
       }
       const fs::path cfg = opt_.data / "assistant-mcp.json", prompt = opt_.data / "assistant-prompt.txt", err = opt_.data / "assistant-stderr.log";
@@ -610,13 +725,13 @@ std::string Assistant::start(const json& settings, const std::string& provider, 
         else if (code != 0 && !ended) end({{"k", "error"}, {"t", "Claude Code stopped: " + read_tail(err)}});
         else end({{"k", "done"}});
       }
-      conv->busy = false;
+      keep(nullptr);  // stopped
     });
   } else {
     const json oa = settings.value("openai", json::object());
     const std::string key = key_for(oa.value("base_url", ""));
-    run->th = std::thread([this, run, conv, message, oa, key] {
-      auto end = [&](json e) { conv->busy = false; run->finish(std::move(e)); };
+    run->th = std::thread([this, run, conv, message, oa, key, keep] {
+      auto end = [&](json e) { keep(&e); run->finish(std::move(e)); };
       std::string host, path;
       const std::string url = oa.value("base_url", ""), model = oa.value("model", "");
       if (!split_url(url, &host, &path) || model.empty()) {
@@ -704,7 +819,7 @@ std::string Assistant::start(const json& settings, const std::string& provider, 
         }
       }
       if (!finished && !run->cancel) end({{"k", "error"}, {"t", "It used its tools eight times without answering; ask again, more narrowly."}});
-      conv->busy = false;
+      keep(nullptr);  // stopped
     });
   }
   return run_id;
