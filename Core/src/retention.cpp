@@ -19,6 +19,7 @@
 
 #include "optum/audit.hpp"
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -35,14 +36,7 @@ double days_from_civil(int y, int m, int d) {
   return static_cast<double>(era) * 146097 + doe - 719468;
 }
 
-std::string iso_utc(double secs) {
-  const auto t = static_cast<std::time_t>(secs);
-  std::tm tm{};
-  gmtime_r(&t, &tm);
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
-  return buf;
-}
+std::string iso_utc(double secs) { return time_text(static_cast<std::time_t>(secs), "%Y-%m-%dT%H:%M:%SZ"); }
 
 // A recording file held under flock(LOCK_EX): the writers (testco/observe/recording_lock.py) take the
 // same lock for each line and reopen the path if it was swapped meanwhile, so nothing is appended between

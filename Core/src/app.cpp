@@ -23,6 +23,7 @@
 #include "optum/detect.hpp"
 #include "optum/discover.hpp"
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 #include "tabular.hpp"
 
 #if defined(__GNUC__)
@@ -54,44 +55,8 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 using ojson = nlohmann::ordered_json;
 
-std::string today() {
-  const std::time_t t = std::time(nullptr);
-  std::tm tm{};
-#ifdef _WIN32
-  gmtime_s(&tm, &t);
-#else
-  gmtime_r(&t, &tm);
-#endif
-  char buf[16];
-  std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
-  return buf;
-}
-
-std::string now_iso() {  // UTC, to the second
-  const std::time_t t = std::time(nullptr);
-  std::tm tm{};
-#ifdef _WIN32
-  gmtime_s(&tm, &t);
-#else
-  gmtime_r(&t, &tm);
-#endif
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
-  return buf;
-}
-
-std::string stamp_now() {
-  const std::time_t t = std::time(nullptr);
-  std::tm tm{};
-#ifdef _WIN32
-  localtime_s(&tm, &t);
-#else
-  localtime_r(&t, &tm);
-#endif
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%d %H.%M.%S", &tm);
-  return buf;
-}
+std::string today() { return time_text(std::time(nullptr), "%Y-%m-%d"); }
+std::string stamp_now() { return time_text(std::time(nullptr), "%Y-%m-%d %H.%M.%S", true); }  // the person's own time
 
 std::string random_token() {
   std::random_device rd;
@@ -507,7 +472,7 @@ json audit_tool_call(const fs::path& data, const json& catalog, const std::strin
   for (const auto& t : store.tools()) known = known || t["vendor"] == v;
   if (!known) throw IrError("no tool named \"" + v + "\" here: use a name from list_tools");
   json props = store.proposals();
-  props[v] = {{"decision", d}, {"reason", why}, {"at", now_iso()}};
+  props[v] = {{"decision", d}, {"reason", why}, {"at", now_utc()}};
   write_file(data / "ai-proposals.json", props.dump(1));
   return "Suggested " + d + " for " + v + ". The person sees it in Optum Audit, with your reason, and decides.";
 }
@@ -515,7 +480,7 @@ json audit_tool_call(const fs::path& data, const json& catalog, const std::strin
 // What the person's AI did, kept with their data. via: where the call came from, when not the MCP server.
 void audit_tool_log(const fs::path& data, const std::string& tool, const json& args, bool failed, bool refused = false, const std::string& via = "") {
   std::ofstream f(data / "ai-log.jsonl", std::ios::app);
-  json e = {{"at", now_iso()}, {"tool", tool}, {"arguments", args}, {"failed", failed}};
+  json e = {{"at", now_utc()}, {"tool", tool}, {"arguments", args}, {"failed", failed}};
   if (refused) e["refused"] = true;  // switched off by the person
   if (!via.empty()) e["via"] = via;
   f << e.dump() << "\n";

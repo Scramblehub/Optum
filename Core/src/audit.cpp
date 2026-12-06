@@ -97,14 +97,7 @@ double epoch(const std::string& t) {
   return (static_cast<double>(era) * 146097 + doe - 719468) * 86400.0 + h * 3600.0 + mi * 60.0 + s;
 }
 
-std::string iso(double secs) {
-  const auto t = static_cast<std::time_t>(secs);
-  std::tm tm{};
-  gmtime_r(&t, &tm);
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
-  return buf;
-}
+std::string iso(double secs) { return time_text(static_cast<std::time_t>(secs), "%Y-%m-%dT%H:%M:%SZ"); }
 
 // The hash of an entry: its previous hash and every other field, keys sorted (json's default).
 std::string entry_hash(const json& e) {
