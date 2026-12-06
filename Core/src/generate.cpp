@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <ctime>
 #include <fstream>
 #include <functional>
@@ -14,6 +13,7 @@
 
 #include "optum/audit.hpp"
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 #include "optum/store.hpp"
 
 namespace optum {
@@ -416,11 +416,7 @@ std::vector<std::string> approved_by(const fs::path& log, const std::string& sub
   const bool test_log = audit_is_test_bench(log);
   const AuditCheck c = audit_verify(log);
   if (!c.ok) throw IrError("generate: the audit log is broken (" + c.problem + ")");
-  const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::tm tm{};
-  gmtime_r(&t, &tm);
-  char now[32];
-  std::strftime(now, sizeof now, "%Y-%m-%dT%H:%M:%SZ", &tm);
+  const std::string now = now_utc();
   std::ifstream in(log);
   std::vector<std::string> best;
   for (std::string line; std::getline(in, line);) {

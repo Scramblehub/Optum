@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cmath>
 #include <ctime>
 #include <string>
@@ -34,19 +33,21 @@ inline std::string lower(std::string s) {
 // An amount rounded to the cent.
 inline double money(double v) { return std::round(v * 100.0) / 100.0; }
 
-// Now, in UTC: 2026-12-05T21:04:00Z.
-inline std::string now_utc() {
-  const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+// A time as text (strftime's format), in UTC or, with local, the computer's own time zone.
+inline std::string time_text(std::time_t t, const char* fmt, bool local = false) {
   std::tm tm{};
 #ifdef _WIN32
-  gmtime_s(&tm, &t);
+  local ? localtime_s(&tm, &t) : gmtime_s(&tm, &t);
 #else
-  gmtime_r(&t, &tm);
+  local ? localtime_r(&t, &tm) : gmtime_r(&t, &tm);
 #endif
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+  char buf[64];
+  std::strftime(buf, sizeof buf, fmt, &tm);
   return buf;
 }
+
+// Now, in UTC: 2026-12-05T21:04:00Z.
+inline std::string now_utc() { return time_text(std::time(nullptr), "%Y-%m-%dT%H:%M:%SZ"); }
 
 // A JSON object's member, or null when it isn't an object or hasn't the key (json or ordered_json).
 template <class J>

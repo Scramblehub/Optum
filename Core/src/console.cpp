@@ -1,11 +1,11 @@
 #include "optum/console.hpp"
 
-#include <chrono>
 #include <ctime>
 #include <fstream>
 
 #include "optum/audit.hpp"
 #include "optum/ir.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 
@@ -14,15 +14,6 @@ extern const std::string_view kConsoleHtml;
 namespace {
 
 using ojson = nlohmann::ordered_json;
-
-std::string now_utc() {
-  const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::tm tm{};
-  gmtime_r(&t, &tm);
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M UTC", &tm);
-  return buf;
-}
 
 ojson read_json(const std::filesystem::path& p) {
   std::ifstream in(p);
@@ -39,7 +30,7 @@ ojson read_json(const std::filesystem::path& p) {
 std::string console_page(const ConsoleInputs& in) {
   ojson data = ojson::object();
   data["model"] = in.model;
-  data["generated"] = now_utc();
+  data["generated"] = time_text(std::time(nullptr), "%Y-%m-%d %H:%M UTC");
   if (!in.stage_state.empty()) data["stage"] = read_json(in.stage_state);
   if (!in.audit_log.empty()) {
     const AuditCheck c = audit_verify(in.audit_log);
