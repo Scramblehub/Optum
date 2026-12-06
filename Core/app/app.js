@@ -142,6 +142,10 @@ async function renderDashboard() {
   if (m && typeof m.saved_monthly === "number") {
     tiles.push(["Saved so far", money(m.saved_monthly, cur) + " a month", m.saved_monthly ? "from the steps you've done in Plans" : "tick off the steps in Plans as you go"]);
   }
+  if (d.time && d.time.switches > 0) {
+    tiles.push(["Switching", `${d.time.switches_per_day} a day`, "between your work tools, on the days you use them" +
+      (d.time.back_minutes_week ? `; ${perWeek(d.time.back_minutes_week)} going back and forth` : "")]);
+  }
   tiles.push(["Time on your tools", hoursText(d.hours), `on ${d.active_days} days in the last ${d.weeks.length} weeks`, !m]);
   tiles.push(["In your audit", d.counts.included === 1 ? "1 tool" : `${d.counts.included} tools`, `${d.counts.found} found · ${d.counts.skipped} skipped · ${d.counts.personal} personal`]);
   const box = $("#dash-tiles");
@@ -322,6 +326,7 @@ async function renderFindings() {
     return;
   }
   $("#fi-lead").textContent = `From your audit of ${day(p.report_stamp, true)}: what could go, and why. The evidence is what Optum saw on this computer.`;
+  renderTime(p.time);
   for (const g of p.findings) {
     const [title, sub] = GROUPS[g.group] || [g.group, ""];
     const panel = el("section", "panel finding " + g.group);
@@ -342,6 +347,45 @@ async function renderFindings() {
     }
     panel.append(ul);
     box.append(panel);
+  }
+}
+
+// Minutes a week, as words: "about 25 min a week", "about 1.5 h a week".
+function perWeek(min) {
+  if (min < 1) return "under a minute a week";
+  return min >= 60 ? `about ${(min / 60).toFixed(1)} h a week` : `about ${Math.round(min)} min a week`;
+}
+
+// Time beside the money: hours in the tools, switching between them, and the back-and-forth.
+function renderTime(t) {
+  const panel = $("#fi-time");
+  panel.hidden = !t || !(t.hours_week > 0);
+  if (panel.hidden) return;
+  const tiles = $("#fi-time-tiles"), list = $("#fi-time-list");
+  tiles.replaceChildren();
+  list.replaceChildren();
+  for (const [label, value, sub] of [
+    ["On your work tools", hoursText(t.hours_week) + " a week", `over the last ${t.weeks} weeks`],
+    ["Switching", `${t.switches_per_day} times a day`, `${t.switches} switches between your work tools, on the days you used them`],
+    ["Back-and-forth", t.back_minutes_week ? perWeek(t.back_minutes_week) : "none", "going to another tool and straight back"]]) {
+    const tile = el("div", "tile");
+    tile.append(el("span", "", label), el("strong", "", value), el("small", "", sub));
+    tiles.append(tile);
+  }
+  for (const p of t.pairs) {
+    const li = el("li");
+    const head = el("div", "finding-head");
+    head.append(el("strong", "", `${p.a} and ${p.b}`), el("span", "num", `${p.switches} switches`));
+    li.append(head, el("div", "small", `on ${p.days} day${p.days === 1 ? "" : "s"}` +
+      (p.back_and_forth ? ` · back and forth ${p.back_and_forth} time${p.back_and_forth === 1 ? "" : "s"}, ${perWeek(p.minutes_week)}` : "")));
+    list.append(li);
+  }
+  const words = { unused: "in tools you don't need", same_job: "in tools doing the same job as another", build: "in tools your own software could replace (the work stays, in one place)" };
+  for (const g of t.could_go) {
+    if (!(g.hours_week > 0)) continue;
+    const li = el("li");
+    li.append(el("p", "", `${hoursText(g.hours_week)} a week ${words[g.group] || ""}: ${g.tools.join(", ")}.`));
+    list.append(li);
   }
 }
 
@@ -389,7 +433,9 @@ function drawPlans(d) {
   for (const p of d.plans) {
     const li = el("li", "panel plan" + (p.done ? " done" : ""));
     const head = el("div", "plan-head");
-    head.append(el("h2", "", planTitle(p)), el("span", "small", typeof p.monthly === "number" ? `saves ${money(p.monthly, cur)} a month` : ""));
+    const gains = [typeof p.monthly === "number" ? `saves ${money(p.monthly, cur)} a month` : "",
+      p.time_back_week > 0 ? `${perWeek(p.time_back_week)} of back-and-forth` : ""].filter(Boolean).join(" and ");
+    head.append(el("h2", "", planTitle(p)), el("span", "small", gains));
     li.append(head);
     const ul = el("ul", "plan-steps");
     for (const s of p.steps) {

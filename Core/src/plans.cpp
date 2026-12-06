@@ -1,7 +1,9 @@
 #include "optum/plans.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <set>
 
 #include "optum/text.hpp"
 
@@ -24,11 +26,75 @@ json step(const std::string& id, const std::string& kind, const std::string& too
 
 }  // namespace
 
+namespace {
+
+// The time: how long goes on the tools included, how often the person switches between them, and how much of
+// it is back-and-forth. Measured from the scan (detect); nothing estimated from a guessed cost per switch.
+json time_of(const PlansInputs& in, const json& findings) {
+  std::set<std::string> included;
+  double hours = 0;
+  long long active_days = 0;
+  std::map<std::string, double> hours_of;
+  for (const auto& t : member(in.dashboard, "tools"))
+    if (t.value("decision", json()) == "include") {
+      const std::string v = t.value("vendor", "");
+      included.insert(v);
+      hours_of[v] = t.value("hours", json(0)).is_number() ? t["hours"].get<double>() : 0;
+      hours += hours_of[v];
+    }
+  active_days = member(in.dashboard, "active_days").is_number() ? in.dashboard["active_days"].get<long long>() : 0;
+  const double weeks = std::max<double>(1, static_cast<double>(member(in.dashboard, "weeks").size()));
+  const auto round1 = [](double x) { return std::round(x * 10) / 10; };
+  const auto round2 = [](double x) { return std::round(x * 100) / 100; };  // hours: the page shows minutes
+  long long switches = 0;
+  double back_seconds = 0;
+  json pairs = json::array();
+  for (const auto& p : in.switches.is_array() ? in.switches : json::array()) {
+    if (!included.count(p.value("a", "")) || !included.count(p.value("b", ""))) continue;  // personal and skipped tools: never counted
+    switches += p.value("switches", 0LL);
+    back_seconds += p.value("back_and_forth_seconds", 0.0);
+    if (pairs.size() < 5)
+      pairs.push_back({{"a", p["a"]}, {"b", p["b"]}, {"switches", p.value("switches", 0LL)}, {"days", p.value("days", 0LL)},
+                       {"back_and_forth", p.value("back_and_forth", 0LL)}, {"minutes_week", round1(p.value("back_and_forth_seconds", 0.0) / 60 / weeks)}});
+  }
+  json could_go = json::array();
+  for (const auto& g : findings) {
+    const std::string group = g["group"].get<std::string>();
+    if (group != "unused" && group != "same_job" && group != "build") continue;
+    double h = 0;
+    json tools = json::array();
+    for (const auto& it : g["items"]) {
+      h += hours_of.count(it["vendor"].get<std::string>()) ? hours_of[it["vendor"].get<std::string>()] : 0;
+      tools.push_back(it["vendor"]);
+    }
+    could_go.push_back({{"group", group}, {"hours_week", round2(h / weeks)}, {"tools", tools}});
+  }
+  return {{"weeks", static_cast<long long>(weeks)}, {"hours_week", round2(hours / weeks)}, {"switches", switches},
+          {"switches_per_day", active_days > 0 ? round1(static_cast<double>(switches) / static_cast<double>(active_days)) : 0.0},
+          {"pairs", pairs}, {"could_go", could_go}, {"back_minutes_week", round1(back_seconds / 60 / weeks)}};
+}
+
+// The back-and-forth a plan removes: with any of its tools, as measured, in minutes a week.
+double time_back(const json& plan_tools, const json& switches, const std::set<std::string>& included, double weeks) {
+  double s = 0;
+  for (const auto& p : switches.is_array() ? switches : json::array()) {
+    const std::string a = p.value("a", ""), b = p.value("b", "");
+    if (!included.count(a) || !included.count(b)) continue;
+    bool touches = false;
+    for (const auto& t : plan_tools) touches = touches || t == a || t == b;
+    if (touches) s += p.value("back_and_forth_seconds", 0.0);
+  }
+  return std::round(s / 60 / weeks * 10) / 10;
+}
+
+}  // namespace
+
 json plans(const PlansInputs& in) {
   const json& audit = in.audit;
   const json done = in.done.is_object() ? in.done : json::object();
   if (!audit.is_object() || !audit.contains("decisions"))
-    return {{"currency", json()}, {"findings", json::array()}, {"plans", json::array()}, {"saved_monthly", 0}, {"possible_monthly", 0}};
+    return {{"currency", json()}, {"time", time_of(in, json::array())}, {"findings", json::array()}, {"plans", json::array()}, {"saved_monthly", 0},
+            {"possible_monthly", 0}};
 
   // The Dashboard's row for each tool: its use, price and renewal.
   std::map<std::string, json> rows;
@@ -96,9 +162,14 @@ json plans(const PlansInputs& in) {
                     {"steps", steps}});
   }
 
-  // What's done, and what it saves.
+  // What's done, what it saves, and the time it gives back.
+  const json time = time_of(in, findings);
+  std::set<std::string> included;
+  for (const auto& t : member(in.dashboard, "tools"))
+    if (t.value("decision", json()) == "include") included.insert(t.value("vendor", ""));
   double saved = 0, possible = 0;
   for (auto& p : list) {
+    p["time_back_week"] = time_back(p["tools"], in.switches, included, static_cast<double>(time["weeks"].get<long long>()));
     bool all = true;
     for (const auto& s : p["steps"]) {
       all = all && !s["done"].is_null();
@@ -109,7 +180,7 @@ json plans(const PlansInputs& in) {
     }
     p["done"] = all;
   }
-  return {{"currency", audit.value("currency", json())}, {"findings", findings}, {"plans", list},
+  return {{"currency", audit.value("currency", json())}, {"time", time}, {"findings", findings}, {"plans", list},
           {"saved_monthly", money(saved)}, {"possible_monthly", money(possible)}};
 }
 

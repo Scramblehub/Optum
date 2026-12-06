@@ -5,6 +5,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <tuple>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -478,6 +479,39 @@ ojson detect(const DetectInputs& in) {
   }
   std::stable_sort(sessions.begin(), sessions.end(), [](const ojson& a, const ojson& b) { return a["start"].get<std::string>() < b["start"].get<std::string>(); });
 
+  // Switching between tools: every visit to a known tool, in time order. A visit to another tool within five
+  // minutes of the last one's end is a switch; A, then B, then A again, each within five minutes, is a
+  // back-and-forth (often copying from one into the other), timed from going to B to being back in A (A's tab
+  // often stays open meanwhile, so its visit overlaps). Counted by pair of tools: which and when only.
+  struct Hop {
+    long long switches = 0, back = 0;
+    double back_seconds = 0;
+    std::set<std::string> days;
+  };
+  std::vector<std::tuple<double, double, const std::string*>> all;
+  for (const auto& [name, fd] : found)
+    for (const auto& [at, secs] : fd.at) all.emplace_back(at, secs, &name);
+  std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
+  const auto gap = [&](std::size_t i) { return std::get<0>(all[i]) - (std::get<0>(all[i - 1]) + std::get<1>(all[i - 1])); };
+  const auto same = [&](std::size_t i, std::size_t j) { return *std::get<2>(all[i]) == *std::get<2>(all[j]); };
+  std::map<std::pair<std::string, std::string>, Hop> hops;
+  for (std::size_t i = 1; i < all.size(); ++i) {
+    if (same(i, i - 1) || gap(i) > 300) continue;
+    const std::string &a = *std::get<2>(all[i - 1]), &b = *std::get<2>(all[i]);
+    Hop& h = hops[std::minmax(a, b)];
+    ++h.switches;
+    h.days.insert(iso(std::get<0>(all[i]), true));
+    if (i >= 2 && same(i, i - 2) && gap(i - 1) <= 300) {
+      ++h.back;
+      h.back_seconds += std::max(0.0, std::get<0>(all[i]) - std::get<0>(all[i - 1]));
+    }
+  }
+  ojson switches = ojson::array();
+  for (const auto& [pair, h] : hops)
+    switches.push_back({{"a", pair.first}, {"b", pair.second}, {"switches", h.switches}, {"days", static_cast<long long>(h.days.size())},
+                        {"back_and_forth", h.back}, {"back_and_forth_seconds", std::llround(h.back_seconds)}});
+  std::stable_sort(switches.begin(), switches.end(), [](const ojson& a, const ojson& b) { return a["switches"].get<long long>() > b["switches"].get<long long>(); });
+
   ojson out = ojson::object();
   out["about"] = "Software found on this computer: browser history (hosts and times only) and installed apps, matched to the vendor catalog. "
                  "Read here; nothing was sent anywhere. Sites that aren't a catalog vendor are only counted.";
@@ -487,6 +521,7 @@ ojson detect(const DetectInputs& in) {
   out["detected"] = detected;
   out["unmatched_visits"] = unmatched;
   out["sessions"] = sessions;
+  out["switches"] = switches;
   return out;
 }
 

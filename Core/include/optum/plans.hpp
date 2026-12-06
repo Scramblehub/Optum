@@ -13,9 +13,15 @@ struct PlansInputs {
   nlohmann::json dashboard;  // dashboard()'s output: its tools carry the use, price and renewal
   nlohmann::json audit;      // the last report's audit.json, or null (then there are no findings yet)
   nlohmann::json done;       // the steps ticked off: {step id: "YYYY-MM-DD"}
+  nlohmann::json switches;   // detect's switches: [{a, b, switches, days, back_and_forth, back_and_forth_seconds}]
 };
 
-// {currency, findings: [{group, monthly, items: [{vendor, why, into, also, monthly, hours, active_days,
+// Time, beside the money: {weeks, hours_week (in the tools included), switches, switches_per_day (on the days
+// used), pairs: the five pairs switched between most [{a, b, switches, days, back_and_forth, minutes_week}],
+// could_go: [{group, hours_week, tools}] (unused, same_job, build), back_minutes_week}. Each plan gets
+// time_back_week: the minutes a week of back-and-forth with the tools it removes, as measured.
+//
+// {currency, time, findings: [{group, monthly, items: [{vendor, why, into, also, monthly, hours, active_days,
 //  last_used, renews}]}], plans: [{id, kind, tools, monthly, done, steps: [{id, step, tool, into, by, saves,
 //  done}]}], saved_monthly, possible_monthly}
 // groups, in order: "unused" (cancel), "same_job" (consolidate), "build", "keep", "decide"; empty ones left out.
