@@ -272,3 +272,4 @@ button.link.inline { display: inline; margin: 0; }
 .plan-steps label { display: flex; align-items: baseline; gap: 10px; flex: 1 1 22em; cursor: pointer; }
 .plan-steps input { width: 1.1em; height: 1.1em; flex: none; position: relative; top: 2px; }
 .plan-steps a { font-size: .9rem; }
+.settings select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); margin-left: 8px; max-width: 100%; }

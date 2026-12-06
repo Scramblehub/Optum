@@ -291,7 +291,7 @@ ojson discover(const DiscoverInputs& in) {
   ojson out = ojson::object();
   out["about"] = "The SaaS found in what the company already has (sign-ins, expenses, egress, seats), declared or not; people counted, never named.";
   out["as_of"] = now >= 0 ? ojson(date_of(now)) : ojson(nullptr);
-  out["currency"] = currencies.empty() ? "" : *currencies.begin();
+  out["currency"] = currencies.empty() ? in.currency : *currencies.begin();
   out["summary"] = {{"tools", static_cast<long long>(tools.size())}, {"undeclared", undeclared}, {"monthly_spend", money(total)},
                     {"unused_seats_monthly", money(unused_cost)}, {"rows_skipped", static_cast<long long>(skipped)}};
   out["tools"] = tools;

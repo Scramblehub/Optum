@@ -24,6 +24,7 @@
 #include "optum/detect.hpp"
 #include "optum/discover.hpp"
 #include "optum/ir.hpp"
+#include "optum/locale.hpp"
 #include "optum/text.hpp"
 #include "tabular.hpp"
 
@@ -288,7 +289,14 @@ class Store {
             {"report", state_.value("report", json())}, {"telemetry", t.is_object() ? json(t.value("consent", false)) : json()},
             {"version", version_}, {"data_dir", dir_.string()}, {"updates_possible", !updates_url_.empty()},
             {"telemetry_possible", telemetry_possible_}, {"updates", state_.value("updates", json())},
-            {"update_url", !updates_url_.empty() && state_.value("updates", json()) == json(true) ? json(updates_url_) : json()}};
+            {"update_url", !updates_url_.empty() && state_.value("updates", json()) == json(true) ? json(updates_url_) : json()},
+            {"currency", currency()}, {"currency_auto", local_currency()}, {"currency_set", state_.value("currency", json())}};
+  }
+
+  // The person's currency: the one they chose in Settings, else their region's ("" when neither is known).
+  std::string currency() const {
+    const json& c = state_.value("currency", json());
+    return c.is_string() && !c.get<std::string>().empty() ? c.get<std::string>() : local_currency();
   }
 
   // The app's own version, where newer ones are announced ("" when this build never looks), and whether
@@ -951,6 +959,7 @@ int run_app(const AppOptions& opt) {
     di.detected = det;
     di.as_of = opt.as_of.empty() ? today() : opt.as_of;
     di.leave_out = std::vector<std::string>(left_out.begin(), left_out.end());
+    di.currency = store.currency();  // for a statement that doesn't say
     std::error_code e;
     if (fs::is_directory(store.dir() / "statements", e))
       for (const auto& f : fs::directory_iterator(store.dir() / "statements", e)) di.expenses.push_back(f.path());
@@ -1032,6 +1041,20 @@ int run_app(const AppOptions& opt) {
     if (!b.is_object() || !b.contains("check") || !b["check"].is_boolean()) return send_json(res, {{"error", "check: true or false"}}, 400);
     std::lock_guard<std::mutex> l(mu);
     store.state()["updates"] = b["check"].get<bool>();
+    store.save();
+    send_json(res, store.view());
+  });
+
+  // The person's currency: "" goes back to their region's. Three letters (ISO 4217), as a statement writes it.
+  svr.Post("/api/currency", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    const std::string c = field(b, "currency", "");
+    bool ok = c.empty() || c.size() == 3;
+    for (char ch : c) ok = ok && ch >= 'A' && ch <= 'Z';
+    if (!b.is_object() || !ok) return send_json(res, {{"error", "currency: three capital letters (USD, GBP, EUR...), or \"\" for your region's"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    if (c.empty()) store.state().erase("currency");
+    else store.state()["currency"] = c;
     store.save();
     send_json(res, store.view());
   });
