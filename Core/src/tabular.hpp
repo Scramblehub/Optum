@@ -70,9 +70,9 @@ inline std::vector<std::vector<std::string>> csv_records(const std::string& text
 // Every row of a file (.csv: a header row; else JSON lines), each as a JSON object. Lines that aren't
 // one are counted in `skipped`.
 inline std::vector<nlohmann::json> read_rows(const std::filesystem::path& f, std::size_t* skipped = nullptr) {
-  std::ifstream in(f, std::ios::binary);
-  if (!in) throw IrError(f.string() + ": cannot open");
-  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  bool ok = false;
+  std::string text = read_text(f, &ok);
+  if (!ok) throw IrError(f.string() + ": cannot open");
   if (text.rfind("\xEF\xBB\xBF", 0) == 0) text.erase(0, 3);  // a UTF-8 byte order mark (Excel's)
   std::vector<nlohmann::json> rows;
   if (lower(f.extension().string()) == ".csv") {  // banks often name it .CSV

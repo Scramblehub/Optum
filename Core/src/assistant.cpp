@@ -1,4 +1,5 @@
 #include "optum/assistant.hpp"
+#include "optum/text.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -66,10 +67,7 @@ void write_text(const fs::path& p, const std::string& text) {
 }
 
 std::string read_tail(const fs::path& p, std::size_t n = 600) {
-  std::ifstream f(p, std::ios::binary);
-  std::stringstream ss;
-  ss << f.rdbuf();
-  std::string s = ss.str();
+  std::string s = read_text(p);
   while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
   return s.size() <= n ? s : "…" + s.substr(s.size() - n);
 }

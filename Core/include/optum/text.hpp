@@ -5,10 +5,22 @@
 #include <cctype>
 #include <cmath>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
 namespace optum {
+
+// The file's bytes. If it can't be opened, returns "" and sets *ok = false, so a caller can report it.
+inline std::string read_text(const std::filesystem::path& p, bool* ok = nullptr) {
+  std::ifstream in(p, std::ios::binary);
+  if (ok) *ok = static_cast<bool>(in);
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
 
 // The parts with sep between them.
 inline std::string join(const std::vector<std::string>& parts, const std::string& sep) {

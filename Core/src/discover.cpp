@@ -133,12 +133,11 @@ ojson discover(const DiscoverInputs& in) {
       found[v->name].charges.emplace_back(day, a);
     }
   for (const auto& f : in.hosts) {
-    std::ifstream hs(f);
-    if (!hs) throw IrError(f.string() + ": cannot open");
-    std::stringstream ss;
-    ss << hs.rdbuf();
+    bool ok = false;
+    const std::string text = read_text(f, &ok);
+    if (!ok) throw IrError(f.string() + ": cannot open");
     std::vector<std::string> list;
-    const json j = json::parse(ss.str(), nullptr, false);
+    const json j = json::parse(text, nullptr, false);
     if (!j.is_discarded()) {  // the observer's destinations.json: per process, its destinations
       std::function<void(const json&)> walk = [&](const json& x) {
         if (x.is_string() && x.get<std::string>().find('.') != std::string::npos) list.push_back(x.get<std::string>());
@@ -152,7 +151,7 @@ ojson discover(const DiscoverInputs& in) {
       };
       walk(j);
     } else {
-      std::istringstream lines(ss.str());
+      std::istringstream lines(text);
       for (std::string l; std::getline(lines, l);)
         if (!l.empty() && l.find_first_not_of(" \t\r") != std::string::npos) list.push_back(l.substr(0, l.find_last_not_of(" \t\r") + 1));
     }

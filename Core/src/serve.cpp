@@ -22,6 +22,7 @@
 
 #include "optum/ir.hpp"
 #include "optum/suite.hpp"
+#include "optum/text.hpp"
 
 #define CPPHTTPLIB_THREAD_POOL_COUNT 16
 #if defined(__GNUC__)
@@ -162,11 +163,10 @@ struct State {
 };
 
 std::string read_file(const std::filesystem::path& p) {
-  std::ifstream in(p, std::ios::binary);
-  if (!in) throw IrError(p.string() + ": cannot open");
-  std::ostringstream s;
-  s << in.rdbuf();
-  return s.str();
+  bool ok = false;
+  std::string text = read_text(p, &ok);
+  if (!ok) throw IrError(p.string() + ": cannot open");
+  return text;
 }
 
 // What the suite is built from, as one string: a change to any of it is a change to this.
