@@ -2,6 +2,7 @@
 #include "optum/app.hpp"
 #include "optum/assistant.hpp"
 #include "optum/dashboard.hpp"
+#include "optum/plans.hpp"
 #include "optum/window.hpp"
 
 #include <algorithm>
@@ -850,19 +851,61 @@ int run_app(const AppOptions& opt) {
     send_json(res, {{"stopped", assistant.stop(field(b, "run", ""))}});
   });
 
-  // The Dashboard: use from the scan, prices and verdicts from the last report, joined in dashboard().
-  svr.Get("/api/dashboard", [&](const httplib::Request&, httplib::Response& res) {
-    std::lock_guard<std::mutex> l(mu);
+  // The Dashboard: use from the scan, prices and verdicts from the last report, joined in dashboard(). With
+  // the Plans: what could go and the steps to it, from the same rows; what's ticked off counts as saved.
+  auto last_audit = [&] {  // with mu held
+    const json& rep = store.state().value("report", json());
+    return rep.is_object() && rep.contains("folder") ? read_json_file(fs::path(rep["folder"].get<std::string>()) / "audit.json", json()) : json();
+  };
+  auto dashboard_now = [&](const json& audit) {  // with mu held
     DashboardInputs di;
     di.detected = store.detected();
     di.tools = store.tools();
-    const json& rep = store.state().value("report", json());
-    if (rep.is_object() && rep.contains("folder")) di.audit = read_json_file(fs::path(rep["folder"].get<std::string>()) / "audit.json", json());
+    di.audit = audit;
     // The weeks end at the scan (its sessions go no further), else today.
     di.as_of = !opt.as_of.empty() ? opt.as_of : di.detected.value("as_of", today());
-    json out = dashboard(di);
-    out["report_stamp"] = field(rep, "stamp", json());
+    return dashboard(di);
+  };
+  auto plans_now = [&](const json& audit, const json& dash) {  // with mu held
+    PlansInputs pi;
+    pi.dashboard = dash;
+    pi.audit = audit;
+    pi.done = store.state().value("plan_done", json::object());
+    json out = plans(pi);
+    out["report_stamp"] = field(store.state().value("report", json()), "stamp", json());
+    return out;
+  };
+  svr.Get("/api/dashboard", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    const json audit = last_audit();
+    json out = dashboard_now(audit);
+    out["report_stamp"] = field(store.state().value("report", json()), "stamp", json());
+    if (out["money"].is_object()) out["money"]["saved_monthly"] = plans_now(audit, out)["saved_monthly"];
     send_json(res, out);
+  });
+  svr.Get("/api/plans", [&](const httplib::Request&, httplib::Response& res) {
+    std::lock_guard<std::mutex> l(mu);
+    const json audit = last_audit();
+    send_json(res, plans_now(audit, dashboard_now(audit)));
+  });
+  // A step ticked off (done: true, dated today) or not. Only a step of the plans shown now.
+  svr.Post("/api/plans/step", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    const std::string id = field(b, "id", "");
+    if (!b.is_object() || !b.contains("done") || !b["done"].is_boolean()) return send_json(res, {{"error", "id: a step, and done: true or false"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    const json audit = last_audit();
+    bool known = false;
+    const json now = plans_now(audit, dashboard_now(audit));  // kept: a loop over a temporary's member reads freed memory
+    for (const auto& p : now["plans"])
+      for (const auto& s : p["steps"]) known = known || s["id"] == id;
+    if (!known) return send_json(res, {{"error", "no step \"" + id + "\" in your plans"}}, 400);
+    json& d = store.state()["plan_done"];
+    if (!d.is_object()) d = json::object();
+    if (b["done"].get<bool>()) d[id] = opt.as_of.empty() ? today() : opt.as_of;
+    else d.erase(id);
+    store.save();
+    send_json(res, plans_now(audit, dashboard_now(audit)));
   });
 
   svr.Post("/api/statement", [&](const httplib::Request& req, httplib::Response& res) {

@@ -47,6 +47,8 @@ function go(view) {
   if (location.hash !== "#/" + view) history.replaceState(null, "", "#/" + view);
   if (view === "dashboard") renderDashboard();
   if (view === "assistant") renderAssistant();
+  if (view === "findings") renderFindings();
+  if (view === "plans") renderPlans();
   if (view === "settings") renderSettings();
   if (view === "audit") renderTools();
   window.scrollTo(0, 0);
@@ -135,6 +137,9 @@ async function renderDashboard() {
     tiles.push(["You could save", money(all, cur) + " a month",
       `${money(m.saving_monthly || 0, cur)} by cancelling or merging, ${money(m.build_saving_monthly || 0, cur)} more by building your own`, true]);
     tiles.push(["You pay a month", money(m.monthly_spend, cur), `for the ${d.counts.included === 1 ? "tool" : d.counts.included + " tools"} in your audit`]);
+  }
+  if (m && typeof m.saved_monthly === "number") {
+    tiles.push(["Saved so far", money(m.saved_monthly, cur) + " a month", m.saved_monthly ? "from the steps you've done in Plans" : "tick off the steps in Plans as you go"]);
   }
   tiles.push(["Time on your tools", hoursText(d.hours), `on ${d.active_days} days in the last ${d.weeks.length} weeks`, !m]);
   tiles.push(["In your audit", d.counts.included === 1 ? "1 tool" : `${d.counts.included} tools`, `${d.counts.found} found · ${d.counts.skipped} skipped · ${d.counts.personal} personal`]);
@@ -278,6 +283,136 @@ window.addEventListener("resize", () => {
   clearTimeout(window.__dashResize);
   window.__dashResize = setTimeout(() => { if (dash && !$("#dash-body").hidden && !document.querySelector('[data-view="dashboard"]').hidden) renderWeekChart(dash); }, 150);
 });
+
+// ---------------------------------------------------------------------------- findings and plans
+
+// From the last audit: what could go and why, and the steps to it. Grouped, ordered and summed in C++
+// (/api/plans); this draws them, and ticks steps off.
+const GROUPS = {
+  unused: ["Not used", "Paid for, and not used in the weeks Optum looked at."],
+  same_job: ["Doing the same job", "Another of your tools does this too, and you use that one more."],
+  build: ["Could be your own", "Mostly keeping records and running simple steps: software your AI builds could do it."],
+  keep: ["Keep", "Worth keeping: they handle money or regulated work, are shared with other people, or do what only they can."],
+  decide: ["Your call", "Optum doesn't know these well enough to say: decide what they're for."],
+};
+let plansData = null;
+
+async function loadPlans() {
+  try { plansData = await json("/api/plans"); } catch (e) { showError(e); return null; }
+  return plansData;
+}
+
+function evidence(it) {
+  const parts = [];
+  if (typeof it.hours === "number") parts.push(it.hours ? `${hoursText(it.hours)} on ${it.active_days} day${it.active_days === 1 ? "" : "s"}` : "not used");
+  if (it.last_used) parts.push("last used " + day(it.last_used, true));
+  if (it.renews) parts.push("renews " + day(it.renews, true));
+  return parts.join(" · ");
+}
+
+async function renderFindings() {
+  const p = await loadPlans();
+  if (!p) return;
+  const box = $("#fi-groups"), cur = p.currency;
+  box.replaceChildren();
+  $("#fi-next").hidden = !p.plans.length;
+  if (!p.findings.length) {
+    $("#fi-lead").textContent = "Nothing yet: make your audit, and what could go shows up here, with why.";
+    return;
+  }
+  $("#fi-lead").textContent = `From your audit of ${day(p.report_stamp, true)}: what could go, and why. The evidence is what Optum saw on this computer.`;
+  for (const g of p.findings) {
+    const [title, sub] = GROUPS[g.group] || [g.group, ""];
+    const panel = el("section", "panel finding " + g.group);
+    const h = el("h2", "", title);
+    if (typeof g.monthly === "number" && g.group !== "keep") h.append(el("span", "small", ` ${money(g.monthly, cur)} a month`));
+    panel.append(h, el("p", "small", sub));
+    const ul = el("ul", "finding-list");
+    for (const it of g.items) {
+      const li = el("li");
+      const head = el("div", "finding-head");
+      head.append(el("strong", "", it.vendor), el("span", "num", typeof it.monthly === "number" ? money(it.monthly, cur) + " a month" : ""));
+      li.append(head);
+      const ev = evidence(it);
+      if (ev) li.append(el("div", "small", ev));
+      const why = [it.why, it.also].filter(Boolean).join(". ");
+      if (why) li.append(el("p", "", why.charAt(0).toUpperCase() + why.slice(1) + "."));
+      ul.append(li);
+    }
+    panel.append(ul);
+    box.append(panel);
+  }
+}
+
+// A step in words: what to do, to which tool, by when.
+function stepText(s) {
+  if (s.step === "cancel") return `Cancel ${s.tool}` + (s.by ? ` before it renews on ${day(s.by, true)}` : "");
+  if (s.step === "move") return `Move what you keep in ${s.tool} into ${s.into || "the tool you keep"}`;
+  if (s.step === "seats") return `Drop the seats nobody uses in ${s.tool}`;
+  if (s.step === "brief") return "Give your AI the brief from your report";
+  if (s.step === "trial") return "Use what it builds alongside your tools for two weeks, until you trust it";
+  return s.step;
+}
+function planTitle(p) {
+  if (p.kind === "cancel") return `Cancel ${p.tools[0]}`;
+  if (p.kind === "consolidate") return `Merge ${p.tools[0]} into ${(p.steps[0] && p.steps[0].into) || "another tool"}`;
+  if (p.kind === "seats") return `Fewer seats in ${p.tools[0]}`;
+  if (p.kind === "build") return `Build your own, instead of ${p.tools.join(", ")}`;
+  return p.kind;
+}
+
+async function renderPlans() {
+  const d = await loadPlans();
+  if (!d) return;
+  drawPlans(d);
+}
+function drawPlans(d) {
+  const list = $("#pl-list"), cur = d.currency, tiles = $("#pl-tiles");
+  list.replaceChildren();
+  tiles.replaceChildren();
+  $("#pl-note").hidden = !d.plans.length;
+  if (!d.plans.length) {
+    $("#pl-lead").textContent = d.findings.length ? "Nothing to do: Optum found nothing to cancel, merge or build." :
+      "Nothing to plan yet: make your audit, and its findings turn into steps here.";
+    return;
+  }
+  const steps = d.plans.flatMap((p) => p.steps), done = steps.filter((s) => s.done).length;
+  $("#pl-lead").textContent = "The steps from your findings, cancelling first. Tick each one off once you've done it.";
+  for (const [label, value, sub, hero] of [
+    ["Saved so far", money(d.saved_monthly, cur) + " a month", `of ${money(d.possible_monthly, cur)} a month in your plan`, true],
+    ["Steps done", `${done} of ${steps.length}`, `${d.plans.filter((p) => p.done).length} of ${d.plans.length} plans finished`]]) {
+    const t = el("div", hero ? "tile hero" : "tile");
+    t.append(el("span", "", label), el("strong", "", value), el("small", "", sub));
+    tiles.append(t);
+  }
+  for (const p of d.plans) {
+    const li = el("li", "panel plan" + (p.done ? " done" : ""));
+    const head = el("div", "plan-head");
+    head.append(el("h2", "", planTitle(p)), el("span", "small", typeof p.monthly === "number" ? `saves ${money(p.monthly, cur)} a month` : ""));
+    li.append(head);
+    const ul = el("ul", "plan-steps");
+    for (const s of p.steps) {
+      const row = el("li");
+      const label = el("label");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = !!s.done;
+      box.addEventListener("change", async () => {
+        box.disabled = true;
+        try { drawPlans(plansData = await json("/api/plans/step", { method: "POST", body: { id: s.id, done: box.checked } })); }
+        catch (e) { showError(e); box.checked = !box.checked; box.disabled = false; }
+      });
+      label.append(box, el("span", "", stepText(s)));
+      row.append(label);
+      if (s.step === "brief") row.append(actionLink("Get the brief", () => download("brief-for-your-ai.md").catch(showError)));
+      const meta = [s.done ? "done " + day(s.done) : "", typeof s.saves === "number" ? `saves ${money(s.saves, cur)} a month` : ""].filter(Boolean).join(" · ");
+      if (meta) row.append(el("span", "small", meta));
+      ul.append(row);
+    }
+    li.append(ul);
+    list.append(li);
+  }
+}
 
 // ---------------------------------------------------------------------------- the assistant
 
