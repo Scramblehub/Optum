@@ -282,7 +282,7 @@ window.addEventListener("resize", () => {
 // ---------------------------------------------------------------------------- the assistant
 
 // A conversation with the person's own AI. The app's server runs it and turns each provider's output into
-// the same events; this draws them. The transcript lives on this page only.
+// the same events; this draws them, as they come and again from a saved conversation.
 const as = { info: null, conversation: null, run: null, after: 0, bubble: null, text: "", chips: {}, starters: true };
 const STARTERS = ["Which of my tools look personal rather than work?", "Suggest decisions for the tools I haven't decided yet",
   "Which tools do I barely use?"];
@@ -339,7 +339,49 @@ async function renderAssistant() {
   }
   sel.value = as.info.provider;
   renderSetup();
+  renderConversations();
   if (!$("#as-log").children.length) renderStarters();
+}
+
+// The saved conversations, newest first: open one to read it again and carry on, or delete it.
+function renderConversations() {
+  const list = (as.info && as.info.conversations) || [], ul = $("#as-list");
+  $("#as-history").hidden = !list.length;
+  ul.replaceChildren();
+  for (const c of list) {
+    const name = (as.info.providers.find((p) => p.id === c.provider) || {}).name || c.provider;
+    const li = el("li", c.id === as.conversation ? "current" : "");
+    const open = button("link", c.title || "(untitled)", () => openConversation(c.id).catch(showError));
+    if (c.id === as.conversation) open.setAttribute("aria-current", "true");
+    const del = button("", "Delete", () => busy(del, async () => {
+      as.info = await json("/api/assistant/conversation/delete", { method: "POST", body: { id: c.id } });
+      if (c.id === as.conversation) { as.conversation = null; renderStarters(); }
+      renderConversations();
+    }));
+    li.append(open, el("span", "small", `${day(c.updated, true)} · ${name} · ${c.turns} message${c.turns === 1 ? "" : "s"}`), del);
+    ul.append(li);
+  }
+}
+
+async function openConversation(id) {
+  if (as.run) return;
+  const c = await json("/api/assistant/conversation?id=" + encodeURIComponent(id));
+  if (c.provider && c.provider !== $("#as-provider").value) {  // a conversation keeps its AI
+    as.info = await json("/api/assistant/settings", { method: "POST", body: { provider: c.provider } });
+    $("#as-provider").value = c.provider;
+    renderSetup();
+  }
+  $("#as-log").replaceChildren();
+  as.starters = false;
+  for (const t of c.turns) {
+    bubble("me").append(el("p", "", t.you));
+    startReply();
+    drawEvents(t.events);
+    endReply();
+  }
+  as.conversation = id;
+  renderConversations();
+  scrollDown();
 }
 
 function current() { return as.info && as.info.providers.find((p) => p.id === $("#as-provider").value); }
@@ -425,13 +467,8 @@ async function send() {
   const p = current(), input = $("#as-input"), message = input.value.trim();
   if (!p || !p.ready || !message || as.run) return;
   input.value = "";
-  const mine = bubble("me");
-  mine.append(el("p", "", message));
-  as.bubble = bubble("ai");
-  as.text = "";
-  as.chips = {};
-  const body = el("div", "msg-text"), status = el("p", "msg-status", "Thinking…");
-  as.bubble.append(status, body);
+  bubble("me").append(el("p", "", message));
+  const status = startReply();
   scrollDown();
   let r;
   try {
@@ -450,8 +487,27 @@ async function poll() {
   let r;
   try { r = await json(`/api/assistant/run?id=${encodeURIComponent(run)}&after=${as.after}`); }
   catch (e) { finishRun("Lost the conversation: " + (e.message || e)); return; }
+  drawEvents(r.events);
+  as.after = r.next;
+  scrollDown();
+  if (r.done) { finishRun(); return; }
+  setTimeout(poll, 250);
+}
+
+// The AI's reply bubble, empty: its status line and its text. Returns the status line.
+function startReply() {
+  as.bubble = bubble("ai");
+  as.text = "";
+  as.chips = {};
+  const status = el("p", "msg-status", "Thinking…");
+  as.bubble.append(status, el("div", "msg-text"));
+  return status;
+}
+
+// Events into the reply bubble: the same for a reply as it comes and for one saved.
+function drawEvents(events) {
   const b = as.bubble, body = b.querySelector(".msg-text"), status = b.querySelector(".msg-status");
-  for (const e of r.events) {
+  for (const e of events) {
     if (e.k === "start") as.conversation = e.conversation;
     else if (e.k === "thinking") { if (!as.text) status.textContent = "Thinking…"; }
     else if (e.k === "text") { as.text += e.t; status.hidden = true; chatMarkdown(body, as.text); }
@@ -475,13 +531,10 @@ async function poll() {
     } else if (e.k === "error") { const p = el("p", "msg-error", e.t); b.append(p); }
     else if (e.k === "stopped") b.append(el("p", "msg-status", "Stopped."));
   }
-  as.after = r.next;
-  scrollDown();
-  if (r.done) { finishRun(); return; }
-  setTimeout(poll, 250);
 }
 
-function finishRun(problem) {
+// The reply bubble's status, once it has ended: hidden when there's an answer, else why not.
+function endReply(problem) {
   if (as.bubble) {
     const status = as.bubble.querySelector(".msg-status");
     if (status && as.text) status.hidden = true;
@@ -489,9 +542,15 @@ function finishRun(problem) {
     else if (status && !as.text) status.hidden = true;
     if (problem) as.bubble.append(el("p", "msg-error", problem));
   }
+}
+
+function finishRun(problem) {
+  endReply(problem);
   as.run = null;
   $("#as-stop").hidden = true;
   renderSetup();
+  // Saved now: the list shows it (or its new time).
+  json("/api/assistant").then((info) => { as.info = info; renderConversations(); }, () => {});
 }
 
 function wireAssistant() {
@@ -500,11 +559,12 @@ function wireAssistant() {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   $("#as-stop").addEventListener("click", () => { if (as.run) json("/api/assistant/stop", { method: "POST", body: { run: as.run } }).catch(() => {}); });
-  $("#as-new").addEventListener("click", () => { if (as.run) return; as.conversation = null; renderStarters(); $("#as-input").focus(); });
+  $("#as-new").addEventListener("click", () => { if (as.run) return; as.conversation = null; renderStarters(); renderConversations(); $("#as-input").focus(); });
   $("#as-provider").addEventListener("change", async () => {
     try { as.info = await json("/api/assistant/settings", { method: "POST", body: { provider: $("#as-provider").value } }); } catch (e) { showError(e); }
     as.conversation = null;  // a conversation keeps its AI
     renderStarters();
+    renderConversations();
     renderSetup();
   });
   $("#as-service").addEventListener("change", () => {

@@ -762,7 +762,8 @@ int run_app(const AppOptions& opt) {
   Assistant assistant(ao);
   auto assistant_view = [&] {  // with mu held
     const json settings = store.state().value("assistant", json::object());
-    return json{{"providers", assistant.providers(settings)}, {"provider", settings.value("provider", "claude-code")}};
+    return json{{"providers", assistant.providers(settings)}, {"provider", settings.value("provider", "claude-code")},
+                {"conversations", assistant.conversations()}};
   };
   svr.Get("/api/assistant", [&](const httplib::Request&, httplib::Response& res) {
     std::lock_guard<std::mutex> l(mu);
@@ -831,6 +832,18 @@ int run_app(const AppOptions& opt) {
     const json r = assistant.poll(id, after);
     if (r.is_null()) return send_json(res, {{"error", "no such run"}}, 404);
     send_json(res, r);
+  });
+  // Saved conversations: one to show again, or delete.
+  svr.Get("/api/assistant/conversation", [&](const httplib::Request& req, httplib::Response& res) {
+    const json c = assistant.conversation(req.has_param("id") ? req.get_param_value("id") : "");
+    if (c.is_null()) return send_json(res, {{"error", "no such conversation"}}, 404);
+    send_json(res, c);
+  });
+  svr.Post("/api/assistant/conversation/delete", [&](const httplib::Request& req, httplib::Response& res) {
+    const json b = json::parse(req.body, nullptr, false);
+    if (!assistant.forget(field(b, "id", ""))) return send_json(res, {{"error", "no such conversation, or it's still answering"}}, 400);
+    std::lock_guard<std::mutex> l(mu);
+    send_json(res, assistant_view());
   });
   svr.Post("/api/assistant/stop", [&](const httplib::Request& req, httplib::Response& res) {
     const json b = json::parse(req.body, nullptr, false);

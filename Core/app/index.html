@@ -107,6 +107,11 @@
         sent only to this service's address. It is never shown again. <button type="button" class="link inline" id="as-forget-key">Forget the key</button></p>
      </form>
     </div>
+    <details class="panel as-history" id="as-history" hidden>
+     <summary>Earlier conversations</summary>
+     <p class="small">Kept on this computer, in Optum's data folder, until you delete them.</p>
+     <ul class="as-list" id="as-list"></ul>
+    </details>
     <div class="chat-log" id="as-log" aria-live="polite"></div>
     <form class="composer" id="as-form">
      <textarea id="as-input" rows="2" placeholder="Ask about your tools. Enter sends; Shift+Enter for a new line." maxlength="8000"></textarea>
