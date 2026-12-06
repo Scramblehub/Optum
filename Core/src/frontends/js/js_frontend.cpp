@@ -34,6 +34,7 @@ using frontends::parallel_for;
 using frontends::http_external_node;
 using frontends::read_file;
 using frontends::sql_store_node;
+using frontends::sql_store_attrs;
 using frontends::to_upper;
 
 // ===================================================================== pass 1 data
@@ -1611,14 +1612,7 @@ class Linker {
       std::string name = store_id.substr(4);  // without "sql:"
       Node n = sql_store_node(std::move(store_id), std::move(name), "js");
       std::string to = n.id;
-      nlohmann::json attrs = nlohmann::json::object();
-      for (const auto& [tbl, cols] : t.columns) {
-        if (tbl == table) attrs["columns"] = cols;
-      }
-      for (const auto& [tbl, keys] : t.keys) {
-        if (tbl == table) attrs["keys"] = keys;  // declared PRIMARY KEY / UNIQUE: identity keys
-      }
-      emit(id(cs.attr), std::move(to), kind, Confidence::Exact, cs.line, std::move(attrs), std::move(n));
+      emit(id(cs.attr), std::move(to), kind, Confidence::Exact, cs.line, sql_store_attrs(t, table), std::move(n));
     };
     for (const auto& r : t.reads) store(r, EdgeKind::Reads);
     for (const auto& w : t.writes) store(w, EdgeKind::Writes);

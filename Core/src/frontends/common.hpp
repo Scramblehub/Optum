@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "optum/ir.hpp"
+#include "optum/sql.hpp"
 
 namespace optum::frontends {
 
@@ -137,6 +138,18 @@ inline optum::Node sql_store_node(std::string node_id, std::string name, std::st
   n.name = std::move(name);
   n.frontend = std::move(frontend);
   return n;
+}
+
+// The edge attributes for one table of a statement: the columns it names and its declared keys.
+inline nlohmann::json sql_store_attrs(const optum::SqlTables& t, const std::string& table) {
+  nlohmann::json attrs = nlohmann::json::object();
+  for (const auto& [tbl, cols] : t.columns) {
+    if (tbl == table) attrs["columns"] = cols;
+  }
+  for (const auto& [tbl, keys] : t.keys) {
+    if (tbl == table) attrs["keys"] = keys;  // declared PRIMARY KEY / UNIQUE: identity keys
+  }
+  return attrs;
 }
 
 // Records the other rules that resolve this same edge as `attrs.also_via` (sorted, no duplicates,
