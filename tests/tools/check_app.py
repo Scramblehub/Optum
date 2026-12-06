@@ -462,6 +462,23 @@ with tempfile.TemporaryDirectory() as d:
               f"HubSpot: its price and verdict from the report, its weeks add up: {hs}")
         check(dash.get("money", {}).get("monthly_spend", 0) > 0 and dash.get("report_stamp") == rep.get("stamp"), f"the report's figures: {dash.get('money')}")
         check("hubspot.com" not in json.dumps(dash) and "chatgpt" not in json.dumps(dash), "no address in the dashboard")
+        # Findings and Plans, from the same report: steps ticked off are dated and counted as saved, on the Dashboard too.
+        st, pl = c.j("GET", "/api/plans")
+        steps = [x for p in pl.get("plans", []) for x in p["steps"]] if st == 200 else []
+        found = {i["vendor"] for g in pl.get("findings", []) for i in g["items"]} if st == 200 else set()
+        check(found and "OpenAI" not in found and "Salesforce" not in found, f"findings: only the tools included: {sorted(found)}")
+        saver = next((x for x in steps if isinstance(x.get("saves"), (int, float)) and x["saves"] > 0), None)
+        check(saver is not None and pl.get("saved_monthly") == 0, f"a step that saves money, none done yet: {steps}")
+        if saver:
+            st, pl2 = c.j("POST", "/api/plans/step", {"id": saver["id"], "done": True})
+            done = next((x for p in pl2.get("plans", []) for x in p["steps"] if x["id"] == saver["id"]), {})
+            check(st == 200 and done.get("done") == "2026-11-30" and pl2.get("saved_monthly") == saver["saves"], f"ticked off: dated, and saved: {done} {pl2.get('saved_monthly')}")
+            st, dash2 = c.j("GET", "/api/dashboard")
+            check(dash2.get("money", {}).get("saved_monthly") == saver["saves"], f"the Dashboard counts it: {dash2.get('money')}")
+            st, pl3 = c.j("POST", "/api/plans/step", {"id": saver["id"], "done": False})
+            check(st == 200 and pl3.get("saved_monthly") == 0, "and unticked")
+        check(c.j("POST", "/api/plans/step", {"id": "cancel:Nothing", "done": True})[0] == 400 and c.j("POST", "/api/plans/step", {"id": "x"})[0] == 400,
+              "only a step of the plans shown, with done: true or false")
     finally:
         p.terminate()
         p.wait(timeout=10)
