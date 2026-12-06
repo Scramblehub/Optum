@@ -253,3 +253,22 @@ button.link { background: none; border: 0; padding: 0; color: var(--blue); text-
 .as-model select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 button.link.inline { display: inline; margin: 0; }
 .as-model input { font: inherit; font-size: .95rem; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+
+/* Findings and Plans: one panel per group or plan; plans tick off step by step. */
+.finding h2, .plan h2 { margin: 0 0 4px; font-size: 1.1rem; }
+.finding h2 .small { font-weight: 400; margin-left: 6px; }
+.finding-list, .plan-steps { list-style: none; margin: 8px 0 0; padding: 0; }
+.finding-list li { padding: 10px 0; border-top: 1px solid var(--line); }
+.finding-list p { margin: 4px 0 0; }
+.finding-head, .plan-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.finding.unused { border-left: 3px solid var(--warn); }
+.finding.same_job, .finding.build { border-left: 3px solid var(--sky); }
+.finding.keep { border-left: 3px solid var(--good); }
+.plan-list { list-style: none; padding: 0; margin: 0; }
+.plan { margin: 0 0 12px; }
+.plan.done { opacity: .75; }
+.plan.done h2::after { content: " ✓"; color: var(--good); }
+.plan-steps li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+.plan-steps label { display: flex; align-items: baseline; gap: 10px; flex: 1 1 22em; cursor: pointer; }
+.plan-steps input { width: 1.1em; height: 1.1em; flex: none; position: relative; top: 2px; }
+.plan-steps a { font-size: .9rem; }

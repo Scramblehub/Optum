@@ -221,17 +221,19 @@
    </section>
 
    <!-- Not built yet: each says what it will hold -->
-   <section class="view soon" data-view="findings" hidden>
+   <section class="view findings" data-view="findings" hidden>
     <h1>Findings</h1>
-    <p class="lead">What could go, and why: tools doing the same job, licences and features nobody uses, the same data kept in several
-      places, each with its evidence and how sure Optum is.</p>
-    <p class="note">Coming to the app. Today it's the Workshop's <code>optum diagnose</code> and <code>optum model</code>, on Linux.</p>
+    <p class="lead" id="fi-lead"></p>
+    <div id="fi-groups"></div>
+    <p id="fi-next" hidden><a class="text-link" href="#/plans">See the steps in your plan &rarr;</a></p>
    </section>
-   <section class="view soon" data-view="plans" hidden>
+   <section class="view plans" data-view="plans" hidden>
     <h1>Plans</h1>
-    <p class="lead">Replacing a tool in stages: what the replacement must do, the service built from it, replayed against your real work
-      and checked before anything switches, with two people's approval at each step.</p>
-    <p class="note">Coming to the app. Today it's <code>plan-service</code>, <code>generate</code>, <code>replay</code> and <code>gate</code>, on Linux.</p>
+    <p class="lead" id="pl-lead"></p>
+    <div class="tiles" id="pl-tiles"></div>
+    <ol class="plan-list" id="pl-list"></ol>
+    <p class="small" id="pl-note" hidden>Optum never cancels anything for you. Tick a step off once you've done it; the saving counts from then.
+      Your ticks stay when you make the audit again.</p>
    </section>
    <section class="view soon" data-view="safety" hidden>
     <h1>Safety</h1>
