@@ -70,6 +70,20 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+// A button (never a form's submit) that runs onClick.
+function button(cls, label, onClick) {
+  const b = el("button", cls, label);
+  b.type = "button";
+  if (onClick) b.addEventListener("click", onClick);
+  return b;
+}
+// A link that runs onClick instead of going anywhere.
+function actionLink(text, onClick) {
+  const a = el("a", "", text);
+  a.href = "#";
+  a.addEventListener("click", (e) => { e.preventDefault(); onClick(); });
+  return a;
+}
 function svg(tag, attrs) {
   const e = document.createElementNS(SVGNS, tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -140,12 +154,7 @@ async function renderDashboard() {
 function renderAttention(d) {
   const ul = $("#dash-attention"), cur = d.money && d.money.currency;
   ul.replaceChildren();
-  const action = (label, step) => {
-    const b = el("button", "", label);
-    b.type = "button";
-    b.addEventListener("click", () => { go("audit"); if (step === "review") renderTools(); show(step); });
-    return b;
-  };
+  const action = (label, step) => button("", label, () => { go("audit"); if (step === "review") renderTools(); show(step); });
   for (const a of d.attention) {
     const li = el("li");
     let text = "", btn = null;
@@ -363,10 +372,8 @@ function renderSetup() {
     let change = $("#as-change");
     if (p.ready && form.hidden) {
       if (!change) {
-        change = el("button", "", "Change");
-        change.type = "button";
+        change = button("", "Change", () => { $("#as-setup").dataset.editing = "1"; renderSetup(); });
         change.id = "as-change";
-        change.addEventListener("click", () => { $("#as-setup").dataset.editing = "1"; renderSetup(); });
         $("#as-detail").after(change);
       }
       change.hidden = false;
@@ -400,12 +407,7 @@ function renderStarters() {
   log.replaceChildren();
   const box = el("div", "chat-empty");
   box.append(el("p", "", "Ask your AI about the tools Optum found. It can look at them and suggest what to include; you decide."));
-  for (const q of STARTERS) {
-    const b = el("button", "starter", q);
-    b.type = "button";
-    b.addEventListener("click", () => { $("#as-input").value = q; send(); });
-    box.append(b);
-  }
+  for (const q of STARTERS) box.append(button("starter", q, () => { $("#as-input").value = q; send(); }));
   log.append(box);
   as.starters = true;
 }
@@ -467,10 +469,7 @@ async function poll() {
         if (e.error) c.chip.classList.add("failed");
         c.chip.append(el("pre", "", e.t));
         if (c.name === "propose_decision" && !e.error) {
-          const go2 = el("button", "link", "Review it in the Audit");
-          go2.type = "button";
-          go2.addEventListener("click", () => { go("audit"); renderTools(); show("review"); });
-          c.chip.after(go2);
+          c.chip.after(button("link", "Review it in the Audit", () => { go("audit"); renderTools(); show("review"); }));
         }
       }
     } else if (e.k === "error") { const p = el("p", "msg-error", e.t); b.append(p); }
@@ -549,9 +548,7 @@ function wireAssistant() {
 let ai = null;
 
 function copyButton(text) {
-  const b = el("button", "copy", "Copy");
-  b.type = "button";
-  b.addEventListener("click", async () => {
+  const b = button("copy", "Copy", async () => {
     try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
     catch (e) { b.textContent = "Select and copy it"; }
     setTimeout(() => { b.textContent = "Copy"; }, 1800);
@@ -701,12 +698,8 @@ async function renderUpdates() {
   s.replaceChildren();
   if (state.updates_possible) {  // answered or not: Settings can always turn it on or off
     s.append(document.createTextNode(state.updates ? " New-version check: on. " : " New-version check: off. "));
-    const a = Object.assign(document.createElement("a"), { href: "#", textContent: state.updates ? "Turn it off" : "Turn it on" });
-    a.addEventListener("click", (e) => {
-      e.preventDefault();
-      json("/api/updates", { method: "POST", body: { check: !state.updates } }).then((s2) => { state = s2; renderUpdates(); }, showError);
-    });
-    s.append(a);
+    s.append(actionLink(state.updates ? "Turn it off" : "Turn it on", () =>
+      json("/api/updates", { method: "POST", body: { check: !state.updates } }).then((s2) => { state = s2; renderUpdates(); }, showError)));
   }
   $("#update").hidden = true;
   if (!state.update_url) return;
@@ -728,12 +721,8 @@ function renderConsent() {
   if (!state.telemetry_possible) { s.textContent = "This copy of Optum never sends usage data."; return; }
   if (!asked) return;
   s.append(document.createTextNode(state.telemetry ? " Anonymous usage data: on. " : " Anonymous usage data: off. "));
-  const a = Object.assign(document.createElement("a"), { href: "#", textContent: state.telemetry ? "Turn it off" : "Turn it on" });
-  a.addEventListener("click", (e) => {
-    e.preventDefault();
-    json("/api/telemetry", { method: "POST", body: { consent: !state.telemetry } }).then((s2) => { state = s2; renderConsent(); relay(); }, showError);
-  });
-  s.append(a);
+  s.append(actionLink(state.telemetry ? "Turn it off" : "Turn it on", () =>
+    json("/api/telemetry", { method: "POST", body: { consent: !state.telemetry } }).then((s2) => { state = s2; renderConsent(); relay(); }, showError)));
 }
 
 // ---------------------------------------------------------------------------- your tools
@@ -755,31 +744,20 @@ function renderTools() {
   else if (read.length)
     lead += ` Read: ${[...new Set(read)].join(", ")} history.`;
   $("#review-lead").textContent = lead;
+  // A decision, from one of the buttons: the person's own, or their AI's suggestion they accept.
+  const decide = (b, body) => busy(b, async () => {
+    state = await json("/api/decide", { method: "POST", body });
+    renderTools();
+  });
   for (const t of tools) {
-    const li = document.createElement("li");
-    li.className = "tool " + (t.decision || "") + (t.website_only ? " website-only" : "");
-    const h = document.createElement("h3");
-    h.textContent = t.vendor;
-    if (PATH_WORDS[t.path]) {
-      const p = document.createElement("span");
-      p.className = "path";
-      p.textContent = PATH_WORDS[t.path];
-      h.append(p);
-    }
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    meta.textContent = (t.category ? t.category + ". " : "") + (t.added ? "Added by you." : t.evidence || "");
-    const ask = document.createElement("div");
-    ask.className = "ask";
+    const li = el("li", "tool " + (t.decision || "") + (t.website_only ? " website-only" : ""));
+    const h = el("h3", "", t.vendor);
+    if (PATH_WORDS[t.path]) h.append(el("span", "path", PATH_WORDS[t.path]));
+    const meta = el("div", "meta", (t.category ? t.category + ". " : "") + (t.added ? "Added by you." : t.evidence || ""));
+    const ask = el("div", "ask");
     for (const [d, label] of [["include", "Include"], ["exclude", "Skip"], ["personal", "Personal"]]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
+      const b = button("", label, () => decide(b, { vendor: t.vendor, decision: d }));
       b.setAttribute("aria-pressed", String(t.decision === d));
-      b.addEventListener("click", () => busy(b, async () => {
-        state = await json("/api/decide", { method: "POST", body: { vendor: t.vendor, decision: d } });
-        renderTools();
-      }));
       ask.append(b);
     }
     li.append(h, ask, meta);
@@ -787,23 +765,13 @@ function renderTools() {
     const p = t.proposal;
     if (p && p.decision !== t.decision) {
       const words = { include: "include it", exclude: "skip it", personal: "mark it personal" };
-      const ai = document.createElement("div");
-      ai.className = "ai-suggestion";
-      ai.textContent = `Your AI suggests: ${words[p.decision] || p.decision}. ${p.reason || ""}` + (t.sensitive ? " (This one involves money, people or security: worth a second look.)" : "");
-      const ok = document.createElement("button");
-      ok.type = "button";
-      ok.textContent = "Accept";
-      ok.addEventListener("click", () => busy(ok, async () => {
-        state = await json("/api/decide", { method: "POST", body: { vendor: t.vendor, decision: p.decision, by: "ai" } });
-        renderTools();
-      }));
+      const ai = el("div", "ai-suggestion", `Your AI suggests: ${words[p.decision] || p.decision}. ${p.reason || ""}` +
+                    (t.sensitive ? " (This one involves money, people or security: worth a second look.)" : ""));
+      const ok = button("", "Accept", () => decide(ok, { vendor: t.vendor, decision: p.decision, by: "ai" }));
       ai.append(" ", ok);
       li.append(ai);
     } else if (t.decided_by) {
-      const by = document.createElement("div");
-      by.className = "ai-suggestion done";
-      by.textContent = "Decided by " + t.decided_by + ".";
-      li.append(by);
+      li.append(el("div", "ai-suggestion done", "Decided by " + t.decided_by + "."));
     }
     list.append(li);
   }
@@ -819,17 +787,12 @@ function renderStatements() {
   const ul = $("#statements");
   ul.replaceChildren();
   for (const s of state.statements) {
-    const li = document.createElement("li");
-    const span = document.createElement("span");
-    span.textContent = `${s.name}: ${s.rows} rows`;
-    const rm = document.createElement("button");
-    rm.type = "button";
-    rm.textContent = "Remove";
-    rm.addEventListener("click", () => busy(rm, async () => {
+    const li = el("li");
+    const rm = button("", "Remove", () => busy(rm, async () => {
       state = await json("/api/statement/remove", { method: "POST", body: { name: s.name } });
       renderStatements();
     }));
-    li.append(span, rm);
+    li.append(el("span", "", `${s.name}: ${s.rows} rows`), rm);
     ul.append(li);
   }
 }
@@ -891,13 +854,7 @@ function renderResults(rep) {
   $("#saved-to").textContent = `Saved on this computer in ${rep.folder}`;
   const files = $("#files");
   files.replaceChildren();
-  for (const f of rep.files) {
-    const a = document.createElement("a");
-    a.href = "#";
-    a.textContent = f.label;
-    a.addEventListener("click", (e) => { e.preventDefault(); download(f.name).catch(showError); });
-    files.append(a);
-  }
+  for (const f of rep.files) files.append(actionLink(f.label, () => download(f.name).catch(showError)));
 }
 
 // ---------------------------------------------------------------------------- wiring
