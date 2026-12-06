@@ -467,6 +467,12 @@ with tempfile.TemporaryDirectory() as d:
         steps = [x for p in pl.get("plans", []) for x in p["steps"]] if st == 200 else []
         found = {i["vendor"] for g in pl.get("findings", []) for i in g["items"]} if st == 200 else set()
         check(found and "OpenAI" not in found and "Salesforce" not in found, f"findings: only the tools included: {sorted(found)}")
+        tm = pl.get("time", {})
+        names = {x for pr in tm.get("pairs", []) for x in (pr["a"], pr["b"])}
+        check(tm.get("hours_week", 0) > 0 and tm.get("switches", 0) > 0 and names and "OpenAI" not in names,
+              f"time: hours and switching, only between the tools included (OpenAI is personal): {tm}")
+        check(all("time_back_week" in x for x in pl.get("plans", [])), "each plan says the back-and-forth it removes")
+        check(c.j("GET", "/api/dashboard")[1].get("time", {}).get("switches") == tm.get("switches"), "the Dashboard has the same time")
         saver = next((x for x in steps if isinstance(x.get("saves"), (int, float)) and x["saves"] > 0), None)
         check(saver is not None and pl.get("saved_monthly") == 0, f"a step that saves money, none done yet: {steps}")
         if saver:

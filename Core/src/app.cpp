@@ -879,6 +879,7 @@ int run_app(const AppOptions& opt) {
     pi.dashboard = dash;
     pi.audit = audit;
     pi.done = store.state().value("plan_done", json::object());
+    pi.switches = store.detected().value("switches", json::array());
     json out = plans(pi);
     out["report_stamp"] = field(store.state().value("report", json()), "stamp", json());
     return out;
@@ -888,7 +889,9 @@ int run_app(const AppOptions& opt) {
     const json audit = last_audit();
     json out = dashboard_now(audit);
     out["report_stamp"] = field(store.state().value("report", json()), "stamp", json());
-    if (out["money"].is_object()) out["money"]["saved_monthly"] = plans_now(audit, out)["saved_monthly"];
+    const json pl = plans_now(audit, out);
+    if (out["money"].is_object()) out["money"]["saved_monthly"] = pl["saved_monthly"];
+    out["time"] = pl["time"];
     send_json(res, out);
   });
   svr.Get("/api/plans", [&](const httplib::Request&, httplib::Response& res) {

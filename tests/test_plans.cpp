@@ -101,3 +101,38 @@ TEST_CASE("plans: no report yet, nothing to plan") {
   CHECK(out["plans"].empty());
   CHECK(out["saved_monthly"] == 0);
 }
+
+TEST_CASE("plans: time — hours, switching and back-and-forth, only between tools included") {
+  PlansInputs in = base();
+  in.dashboard = {{"weeks", json::array({"w1", "w2", "w3", "w4"})}, {"active_days", 10},
+                  {"tools", json::array({{{"vendor", "HubSpot"}, {"decision", "include"}, {"hours", 8}},
+                                         {{"vendor", "Calendly"}, {"decision", "include"}, {"hours", 2}},
+                                         {{"vendor", "Typeform"}, {"decision", "include"}, {"hours", 0}},
+                                         {{"vendor", "Netflix"}, {"decision", "personal"}, {"hours", 30}}})}};
+  in.switches = json::array({{{"a", "Calendly"}, {"b", "HubSpot"}, {"switches", 30}, {"days", 8}, {"back_and_forth", 12}, {"back_and_forth_seconds", 1440}},
+                             {{"a", "HubSpot"}, {"b", "Netflix"}, {"switches", 50}, {"days", 9}, {"back_and_forth", 20}, {"back_and_forth_seconds", 9000}}});
+  const json out = plans(in);
+  const json& t = out["time"];
+  CHECK(t["weeks"] == 4);
+  CHECK(t["hours_week"].get<double>() == Approx(2.5));  // 10 h over 4 weeks; the personal tool isn't counted
+  CHECK(t["switches"] == 30);                          // nor switching to it
+  CHECK(t["switches_per_day"].get<double>() == Approx(3));
+  CHECK(t["back_minutes_week"].get<double>() == Approx(6));  // 24 minutes over 4 weeks
+  REQUIRE(t["pairs"].size() == 1);
+  CHECK(t["pairs"][0]["a"] == "Calendly");
+  CHECK(t["pairs"][0]["minutes_week"].get<double>() == Approx(6));
+  json groups = json::array();
+  for (const auto& g : t["could_go"]) groups.push_back(g["group"]);
+  CHECK(groups == json::array({"unused", "same_job", "build"}));
+  CHECK(t["could_go"][1]["hours_week"].get<double>() == Approx(0.5));  // Calendly, merging into HubSpot: 2 h over 4 weeks
+  // Merging Calendly away removes its back-and-forth with HubSpot; cancelling Typeform removes none.
+  CHECK((*plan(out, "consolidate:Calendly"))["time_back_week"].get<double>() == Approx(6));
+  CHECK((*plan(out, "cancel:Typeform"))["time_back_week"] == 0);
+}
+
+TEST_CASE("plans: time with no scan of switches is all zero, not missing") {
+  const json out = plans(base());
+  CHECK(out["time"]["switches"] == 0);
+  CHECK(out["time"]["pairs"].empty());
+  CHECK(out["time"]["back_minutes_week"] == 0);
+}

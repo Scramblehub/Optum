@@ -108,6 +108,32 @@ with tempfile.TemporaryDirectory() as d:
     check(any(s.get("browser") == "Chrome" and s.get("matched") == 7 for s in srcs), f"the Chrome file read: {srcs}")
     check(any("error" in s and s.get("profile") == "broken" for s in srcs), f"a file that isn't a history file: reported: {srcs}")
     check(os.listdir(tmp) == [], f"the temporary copies are gone: {os.listdir(tmp)}")
+
+    # Switching: a visit to another tool within five minutes of the last one's end; A, B, A is a back-and-forth.
+    # By pair of tools, with the days and the back-and-forth's time; nothing else about the visits.
+    sw = os.path.join(d, "switching", "History")
+    os.makedirs(os.path.dirname(sw))
+    db = sqlite3.connect(sw)
+    db.executescript("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT); CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, visit_duration INTEGER);")
+    db.executemany("INSERT INTO urls VALUES (?, ?)", [(1, "https://app.hubspot.com/x"), (2, "https://calendly.com/y"), (3, "https://chatgpt.com/c"),
+                                                       (4, "https://www.hubspot.com/pricing")])
+    t1 = END - 5 * DAY - 10 * 3600
+    seq = [(1, t1, 60), (2, t1 + 100, 30), (4, t1 + 150, 10), (1, t1 + 200, 60),  # HubSpot, Calendly, HubSpot: a back-and-forth (its website: not a visit to the app)
+           (3, t1 + 2000, 60),                                                    # half an hour later: not a switch
+           (2, t1 + 2100, 30)]                                                    # ChatGPT, then Calendly
+    db.executemany("INSERT INTO visits (url, visit_time, visit_duration) VALUES (?, ?, ?)", [(u, chrome_us(t), int(x * 1e6)) for u, t, x in seq])
+    db.commit()
+    db.close()
+    out2 = os.path.join(d, "switching.json")
+    r = subprocess.run([OPTUM, "detect", "--catalog", CATALOG, "--history", sw, "--apps-dir", os.path.join(d, "none"), "--as-of", AS_OF, "-f", "json", "-o", out2],
+                       capture_output=True, text=True, env=env)
+    pairs = {(x["a"], x["b"]): x for x in json.load(open(out2)).get("switches", [])} if r.returncode == 0 else {}
+    ch = pairs.get(("Calendly", "HubSpot"), {})
+    check(ch.get("switches") == 2 and ch.get("back_and_forth") == 1 and ch.get("back_and_forth_seconds") == 100 and ch.get("days") == 1,
+          f"HubSpot and Calendly: two switches, one back-and-forth of 100 seconds (in Calendly, then back): {ch} {r.stderr[-200:]}")
+    co = pairs.get(("Calendly", "OpenAI"), {})
+    check(co.get("switches") == 1 and co.get("back_and_forth") == 0 and len(pairs) == 2, f"ChatGPT then Calendly: one switch; nothing else: {pairs}")
+    check("calendly.com" not in open(out2).read().split('"switches"')[1], "the switches hold tool names, never addresses")
     check(hashlib.sha256(open(hist, "rb").read()).hexdigest() == before, "the original history file is unchanged")
 
     # A write-ahead log that's there but can't be copied: recent visits would be missing, so it's an error.
