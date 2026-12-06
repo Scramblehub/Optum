@@ -27,6 +27,7 @@ struct DiscoverInputs {
   std::vector<std::string> leave_out;              // vendors the person left out (skipped, personal): not reported, whatever the inputs say
   std::string as_of;                               // YYYY-MM-DD: "now" for activity and renewals (default: the latest date seen)
   int active_days = 30;                            // a user is active if seen in this many days before as_of
+  std::string currency;                            // the expenses' currency when none of them says (the person's own); "" leaves it unknown
 };
 
 nlohmann::ordered_json discover(const DiscoverInputs& in);

@@ -253,3 +253,5 @@ button.link { background: none; border: 0; padding: 0; color: var(--blue); text-
 .as-model select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 button.link.inline { display: inline; margin: 0; }
 .as-model input { font: inherit; font-size: .95rem; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+
+.settings select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); margin-left: 8px; max-width: 100%; }

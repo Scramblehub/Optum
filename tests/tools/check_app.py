@@ -501,6 +501,33 @@ with tempfile.TemporaryDirectory() as d:
         p.terminate()
         p.wait(timeout=10)
 
+    # The person's currency: their region's (from the locale), or their choice; for statements that don't say theirs.
+    cenv = {k: v for k, v in os.environ.items() if k not in ("LC_ALL", "LC_MONETARY")}
+    cenv.update(LANG="en_US.UTF-8", OPTUM_TELEMETRY_URL="off", OPTUM_UPDATE_URL="off")
+    p, host, token = start(d, os.path.join(d, "data-currency"), cenv)
+    try:
+        c = Client(host, token)
+        st, s = c.j("GET", "/api/state")
+        check(s.get("currency") == "USD" and s.get("currency_auto") == "USD" and s.get("currency_set") is None, f"en_US: dollars: {s.get('currency')}")
+        c.j("POST", "/api/scan", {"browsers": True, "apps": True})
+        c.j("POST", "/api/decide", {"vendor": "HubSpot", "decision": "include"})
+        c.j("POST", "/api/statement?name=plain.csv", "Date,Description,Amount\n2026-10-03,HUBSPOT INC,45\n2026-11-03,HUBSPOT INC,45\n", raw=True)
+        st, rep = c.j("POST", "/api/report", {})
+        check(st == 200 and "$45" in rep.get("markdown", ""), "a statement with no currency: priced in the person's own")
+        check(c.j("POST", "/api/currency", {"currency": "usd"})[0] == 400 and c.j("POST", "/api/currency", {"currency": "EURO"})[0] == 400, "three capital letters")
+        st, s = c.j("POST", "/api/currency", {"currency": "EUR"})
+        check(st == 200 and s.get("currency") == "EUR" and s.get("currency_set") == "EUR", f"chosen: {s.get('currency')}")
+        st, rep = c.j("POST", "/api/report", {})
+        check(st == 200 and "€45" in rep.get("markdown", ""), "the choice is used")
+        c.j("POST", "/api/statement?name=plain.csv", "Date,Description,Amount,Currency\n2026-10-03,HUBSPOT INC,45,GBP\n2026-11-03,HUBSPOT INC,45,GBP\n", raw=True)
+        st, rep = c.j("POST", "/api/report", {})
+        check(st == 200 and "£45" in rep.get("markdown", ""), "a statement that says its currency keeps it")
+        st, s = c.j("POST", "/api/currency", {"currency": ""})
+        check(st == 200 and s.get("currency") == "USD" and s.get("currency_set") is None, "back to the region's")
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
     # Beta usage data, to a stand-in address.
     data2 = os.path.join(d, "data2")
     tenv = dict(os.environ, OPTUM_TELEMETRY_URL="https://telemetry.example.test/v1/events", OPTUM_UPDATE_URL="off")

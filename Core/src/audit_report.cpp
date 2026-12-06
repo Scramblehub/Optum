@@ -262,7 +262,7 @@ std::string money_text(double v, const std::string& cur) {
     out += whole[k];
   }
   out += n.substr(n.find('.'));
-  const std::string sym = cur == "GBP" ? "£" : cur == "USD" ? "$" : cur == "EUR" ? "€" : "";
+  const std::string sym = cur == "GBP" ? "£" : cur == "USD" ? "$" : cur == "EUR" ? "€" : cur == "JPY" ? "¥" : cur == "INR" ? "₹" : "";
   return (v < 0 ? "-" : "") + (sym.empty() ? out + (cur.empty() ? "" : " " + cur) : sym + out);
 }
 std::string money_of(const ojson& v, const std::string& cur) { return v.is_number() ? money_text(v.get<double>(), cur) : "–"; }

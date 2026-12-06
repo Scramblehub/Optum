@@ -61,6 +61,7 @@ add_library(optum_audit_lib STATIC
   src/dashboard.cpp
   src/detect.cpp
   src/discover.cpp
+  src/locale.cpp
   src/audit_report.cpp
   src/activity_log.cpp
   src/path_template.cpp

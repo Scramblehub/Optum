@@ -11,6 +11,7 @@ add_executable(optum_tests
   test_proposal.cpp
   test_usage.cpp
   test_dashboard.cpp
+  test_locale.cpp
   test_assistant.cpp
   test_person.cpp
   test_scorecard.cpp

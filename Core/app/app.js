@@ -52,9 +52,13 @@ function go(view) {
   window.scrollTo(0, 0);
 }
 
-function money(x, cur) {
-  try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "GBP", maximumFractionDigits: 0 }).format(x); }
-  catch (e) { return String(Math.round(x)); }
+// Amounts in their currency (a statement's, else the person's own); a plain number when neither is known.
+function money(x, cur) { return moneyIn(x, cur, 0); }
+function moneyIn(x, cur, digits) {
+  const c = cur || (state && state.currency);
+  try { if (c) return new Intl.NumberFormat(undefined, { style: "currency", currency: c, maximumFractionDigits: digits }).format(x); }
+  catch (e) { /* not a currency Intl knows */ }
+  return x.toLocaleString(undefined, { maximumFractionDigits: digits }) + (c ? " " + c : "");
 }
 
 // ---------------------------------------------------------------------------- the dashboard
@@ -100,10 +104,7 @@ function day(iso, withYear) {
   if (withYear) o.year = "numeric";
   return new Date(iso.slice(0, 10) + "T00:00:00Z").toLocaleDateString(undefined, o);
 }
-function moneyCents(x, cur) {
-  try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "GBP", maximumFractionDigits: x < 10 ? 2 : 0 }).format(x); }
-  catch (e) { return x.toFixed(2); }
-}
+function moneyCents(x, cur) { return moneyIn(x, cur, x < 10 ? 2 : 0); }
 // A round step for an axis reaching max: 1, 2 or 5 times a power of ten, about four ticks.
 function niceStep(max) {
   const raw = Math.max(max, 0.5) / 4, p = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -699,9 +700,24 @@ function renderAI() {
 
 function renderSettings() {
   $("#data-dir").textContent = state.data_dir || "";
+  renderCurrency();
   renderAIConnections();
   renderConsent();
   renderUpdates();
+}
+
+// The person's currency: their region's unless they choose. Used where a statement doesn't say its own.
+const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "NZD", "CHF", "JPY", "INR", "CNY", "HKD", "SGD", "SEK", "NOK", "DKK", "PLN", "CZK",
+  "HUF", "RON", "ZAR", "BRL", "MXN", "KRW", "ILS", "AED", "TRY"];
+function renderCurrency() {
+  const sel = $("#currency");
+  const name = (c) => { try { return new Intl.DisplayNames(undefined, { type: "currency" }).of(c); } catch (e) { return c; } };
+  const auto = state.currency_auto;
+  const opts = [["", auto ? `Automatic: ${name(auto)} (${auto}), from your region` : "Automatic: from your region (not known here)"]];
+  const list = CURRENCIES.includes(state.currency_set) || !state.currency_set ? CURRENCIES : [state.currency_set, ...CURRENCIES];
+  for (const c of list) opts.push([c, `${name(c)} (${c})`]);
+  sel.replaceChildren(...opts.map(([v, t]) => Object.assign(el("option", "", t), { value: v })));
+  sel.value = state.currency_set || "";
 }
 
 async function forgetAll(button) {
@@ -994,6 +1010,10 @@ addEventListener("DOMContentLoaded", async () => {
   $("#back-costs").addEventListener("click", () => { renderStatements(); show("costs"); });
   $("#forget").addEventListener("click", (e) => forgetAll(e.target));
   $("#forget-settings").addEventListener("click", (e) => forgetAll(e.target));
+  $("#currency").addEventListener("change", async (e) => {
+    try { state = await json("/api/currency", { method: "POST", body: { currency: e.target.value } }); } catch (err) { showError(err); }
+    renderCurrency();
+  });
   $("#dash-go").addEventListener("click", () => go("audit"));
   addEventListener("hashchange", () => go(location.hash.replace(/^#\//, "")));
   if (state.report) { renderResults(state.report); show("results"); }
