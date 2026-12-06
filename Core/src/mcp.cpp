@@ -363,9 +363,9 @@ std::vector<McpTool> mcp_polish_tools(const McpPolishOptions& opt) {
                      const std::string rel = inside(a.value("path", ""));
                      if (rel.empty()) throw IrError("not a path inside the stack");
                      if (const std::string why = secret_or_values(rel); !why.empty()) throw IrError(rel + ": not served: " + why);
-                     std::ifstream f(no_links(stack, rel), std::ios::binary);
-                     if (!f) throw IrError(rel + ": no such file");
-                     std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                     bool ok = false;
+                     std::string text = read_text(no_links(stack, rel), &ok);
+                     if (!ok) throw IrError(rel + ": no such file");
                      if (text.size() > 256 * 1024) throw IrError(rel + ": over 256 KB");
                      return text;
                    }});

@@ -514,10 +514,8 @@ ojson generate_js(const GenerateInputs& in, const std::vector<std::string>& who,
     if (entry.empty()) refuse("a system of kind " + kind);
     if (!entries.count(entry)) throw IrError("generate: the store has no JavaScript " + entry);
     if (used.insert(entry).second) {
-      std::ifstream f(fs::path(entries[entry]["path"].get<std::string>()) / "code.js");
-      std::stringstream ss;
-      ss << f.rdbuf();
-      js << "// --- from the function store: " << entry << " (" << entries[entry]["origin"].get<std::string>() << ", JavaScript)\n" << ss.str() << "\n";
+      const std::string code = read_text(fs::path(entries[entry]["path"].get<std::string>()) / "code.js");
+      js << "// --- from the function store: " << entry << " (" << entries[entry]["origin"].get<std::string>() << ", JavaScript)\n" << code << "\n";
     }
   }
   js << "// The clients, through one object (a test or a drill can stand in for them).\nconst clients = {";
@@ -847,10 +845,7 @@ ojson generate_service(const GenerateInputs& in) {
   if (in.language != "python") throw IrError("generate: no generator for " + in.language + " (python or js)");
   auto store_code = [&](const std::string& name) {
     if (!entries.count(name)) throw IrError("generate: the store has no " + name);
-    std::ifstream f(fs::path(entries[name]["path"].get<std::string>()) / "code.py");
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
+    return read_text(fs::path(entries[name]["path"].get<std::string>()) / "code.py");
   };
 
   const std::string case_name = plan["case"].get<std::string>();

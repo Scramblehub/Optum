@@ -1,4 +1,5 @@
 #include "optum/clones.hpp"
+#include "optum/text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -201,10 +202,7 @@ std::vector<CloneGroup> find_clones(const Graph& g, const fs::path& root, const 
     const auto path = locate(root, file);
     const TSLanguage* lang = path ? language_of(*path) : nullptr;
     if (!lang) continue;
-    std::ifstream in(*path, std::ios::binary);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    const std::string src = ss.str();
+    const std::string src = read_text(*path);
     const bool generated = generated_header(src);
     ts_parser_set_language(parser.get(), lang);
     ts::TreePtr tree(ts_parser_parse_string(parser.get(), nullptr, src.data(), static_cast<uint32_t>(src.size())));

@@ -407,13 +407,12 @@ ojson store_verify(const fs::path& store, const fs::path& code_root, const std::
   bool ok = true;
   for (const auto& e : store_list(store)) {
     const fs::path dir = e["path"].get<std::string>();
-    std::ifstream code_in(dir / "code.py"), cases_in(dir / "cases.json");
-    std::stringstream code;
-    code << code_in.rdbuf();
+    std::ifstream cases_in(dir / "cases.json");
+    const std::string code = read_text(dir / "code.py");
     const json cases = json::parse(cases_in);
     json args = json::array(), want = json::array();
     for (const auto& c : cases) args.push_back(c["args"]), want.push_back(c["result"]);
-    const json got = run_cases(python, code.str(), e["name"].get<std::string>(), args);
+    const json got = run_cases(python, code, e["name"].get<std::string>(), args);
     std::size_t pass = 0;
     if (got.contains("results")) {
       for (std::size_t i = 0; i < want.size() && i < got["results"].size(); ++i) pass += got["results"][i] == want[i] ? 1 : 0;

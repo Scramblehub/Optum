@@ -66,11 +66,10 @@ std::string read_locked(const fs::path& p, LockedFile& lf) {
 }
 
 std::string read_file(const fs::path& p) {
-  std::ifstream in(p, std::ios::binary);
-  if (!in) throw IrError("cannot read " + p.string());
-  std::ostringstream ss;
-  ss << in.rdbuf();
-  return ss.str();
+  bool ok = false;
+  std::string text = read_text(p, &ok);
+  if (!ok) throw IrError("cannot read " + p.string());
+  return text;
 }
 
 std::vector<std::string> split_lines(const std::string& text) {

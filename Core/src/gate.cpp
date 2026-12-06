@@ -11,6 +11,7 @@
 #include "optum/ir.hpp"
 #include "optum/process.hpp"
 #include "optum/provenance.hpp"
+#include "optum/text.hpp"
 
 namespace optum {
 namespace {
@@ -18,11 +19,6 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 using ojson = nlohmann::ordered_json;
-
-std::string read_all(const fs::path& p) {
-  std::ifstream f(p, std::ios::binary);
-  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-}
 
 // The hooks, run: the service started on a stand-in platform (no database, no network but its own
 // port), in a clean environment (none of the operator's variables, so no secret of theirs reaches it),
@@ -226,8 +222,8 @@ ojson gate(const GateInputs& in) {
   const bool feature = !fs::exists(in.service / "plan.json") && fs::exists(in.service / "feature.json");
   if (!fs::exists(code_file) || (!feature && !fs::exists(in.service / "plan.json")))
     throw IrError(in.service.string() + ": not a generated service or a feature service (no service file, plan.json or feature.json)");
-  const std::string code = read_all(code_file);
-  const json plan = feature ? json{{"steps", json::array()}} : json::parse(read_all(in.service / "plan.json"));
+  const std::string code = read_text(code_file);
+  const json plan = feature ? json{{"steps", json::array()}} : json::parse(read_text(in.service / "plan.json"));
   ojson checks = ojson::array();
   const std::string no_plan = "a feature service has no plan: built by people (feature.json)";
 
@@ -344,7 +340,7 @@ ojson gate(const GateInputs& in) {
   if (in.replay_report.empty()) {
     checks.push_back(check("replay", "every recorded case equivalent", ojson::array(), "no replay report given (optum replay run -f json, then --replay)"));
   } else {
-    const json rr = json::parse(read_all(in.replay_report), nullptr, false);
+    const json rr = json::parse(read_text(in.replay_report), nullptr, false);
     if (rr.is_discarded() || !rr.contains("summary")) throw IrError(in.replay_report.string() + ": not a replay report (optum replay run -f json)");
     ojson rf = ojson::array();
     for (const auto& c : rr.value("cases", json::array()))
@@ -365,7 +361,7 @@ ojson gate(const GateInputs& in) {
     if (feature) {
       event_path = "/events";
     } else if (fs::exists(in.service / "answers.json")) {
-      const json ans = json::parse(read_all(in.service / "answers.json"), nullptr, false);
+      const json ans = json::parse(read_text(in.service / "answers.json"), nullptr, false);
       if (ans.is_object() && ans.contains("trigger") && ans["trigger"].contains("event") && ans["trigger"]["event"].contains("path"))
         event_path = ans["trigger"]["event"]["path"].get<std::string>();
     }
